@@ -4,21 +4,18 @@ Units are metres. Team 0 attacks +x, team 1 attacks -x.
 """
 import numpy as np
 
+from onball.schema import MEDIUM_M, length_label
+
 CONTROL, TRAP, SHORT, LONG, HIGH, HEADER, SHOT, DEFLECT, CATCH, INTERFERE, TRIP, SLIDE = range(2, 14)
 PASSES = {SHORT, LONG, HIGH}
 SETPIECES = {1: "kickoff", 2: "goal_kick", 3: "free_kick", 4: "corner", 5: "throw_in", 6: "penalty"}
 
 HALF_X, HALF_Y = 55.0, 36.0
 POST_Y, BAR_Z = 3.66, 2.44
-MEDIUM_M, LONG_M = 15.0, 30.0    # short < 15 m <= medium < 30 m <= long
 CARRY_M = 5.0
 PRESSURE_M = 4.0
 SMOTHER_M, SMOTHER_S = 2.0, 0.25  # a kick stopped this close and this soon is a duel, not a pass
 KEEPER = 0
-
-
-def length_label(metres):
-    return "short" if metres < MEDIUM_M else "medium" if metres < LONG_M else "long"
 
 
 def _merge(touches):
