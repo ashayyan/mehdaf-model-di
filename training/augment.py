@@ -15,7 +15,8 @@ class Look:
         self.hue, self.sat = int(rng.integers(-10, 11) * s), rng.uniform(1 - 0.5 * s, 1 + 0.4 * s)
         self.blur = rng.uniform(0.4, 1.3) if rng.random() < 0.4 * s else 0
         self.quality = int(rng.integers(25, 80)) if rng.random() < 0.4 * s else 0
-        self.noise = rng.uniform(2, 9) if rng.random() < 0.3 * s else 0
+        self.noise = rng.uniform(2, 14) if rng.random() < 0.4 * s else 0
+        self.sharpen = rng.uniform(0.5, 2.0) if not self.blur and rng.random() < 0.5 * s else 0
 
     def colour(self, img):
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
@@ -28,6 +29,8 @@ class Look:
             img = cv2.GaussianBlur(img, (0, 0), self.blur)
         if self.noise:
             img = np.clip(img + rng.standard_normal(img.shape, np.float32) * self.noise, 0, 255).astype(np.uint8)
+        if self.sharpen:
+            img = cv2.addWeighted(img, 1 + self.sharpen, cv2.GaussianBlur(img, (0, 0), 1.0), -self.sharpen, 0)
         if self.quality:
             img = cv2.imdecode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, self.quality])[1], 1)
         return img
@@ -36,7 +39,7 @@ class Look:
         return self.grain(self.colour(img), rng)
 
 
-def zoom_flip(img, rng, low=0.7, high=1.8):
+def zoom_flip(img, rng, low=0.7, high=2.8):
     """Random zoom, shift and mirror. Returns the picture and the 2x3 matrix that moved it."""
     h, w = img.shape[:2]
     s = float(np.exp(rng.uniform(np.log(low), np.log(high))))

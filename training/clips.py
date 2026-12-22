@@ -36,7 +36,7 @@ def load_clip(match, start, length, rng, style=None):
     look, mirror, zoom = None, False, 1.0
     if rng is not None:
         s = rng if style is None else np.random.default_rng(style)
-        look, mirror, zoom = Look(s), s.random() < 0.5, float(np.exp(s.uniform(np.log(0.75), np.log(1.6))))
+        look, mirror, zoom = Look(s), s.random() < 0.5, float(np.exp(s.uniform(np.log(0.75), np.log(2.4))))
     crops, views, where = [], [], []
     for f in range(start, start + length):
         ball, conf, valid = match.xy[f].astype(float), 1.0, 1.0
