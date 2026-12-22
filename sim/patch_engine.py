@@ -69,3 +69,29 @@ sub('src/systems/graphics/rendering/opengl_renderer3d.cpp', '''                 
 # 7. a depth clear needs depth writes on; only the overlay code used to restore that
 sub('src/systems/graphics/rendering/opengl_renderer3d.cpp', '  if (clearDepth) mask |= GL_DEPTH_BUFFER_BIT;',
     '  if (clearDepth) {\n    SetDepthMask(true);\n    mask |= GL_DEPTH_BUFFER_BIT;\n  }')
+# 8. optional: more of the actions the simulated teams rarely produce (GF_RESTARTS and GF_CLEARANCES are chances)
+r='src/onthepitch/referee.cpp'
+sub(r,'          buffer.restartPos = Vector3(pitchHalfW * 0.92 * -lastSide, 0, 0);\n          buffer.teamID = 1 - lastTouchTeam->GetID();',
+'''          buffer.restartPos = Vector3(pitchHalfW * 0.92 * -lastSide, 0, 0);
+          buffer.teamID = 1 - lastTouchTeam->GetID();
+          if (boostrandom(0.0f, 1.0f) < GfEnvF("GF_RESTARTS", 0.0f)) {
+            buffer.desiredSetPiece = e_GameMode_Corner;
+            buffer.restartPos = Vector3(pitchHalfW * -lastSide, ballPos.coords[1] > 0 ? pitchHalfH : -pitchHalfH, 0);
+            buffer.teamID = lastTouchTeam->GetID();
+          }''')
+sub(r,'      buffer.restartPos = foul.foulPosition;','''      buffer.restartPos = foul.foulPosition;
+      if (boostrandom(0.0f, 1.0f) < GfEnvF("GF_RESTARTS", 0.0f)) {
+        buffer.desiredSetPiece = e_GameMode_ThrowIn;
+        buffer.restartPos.coords[0] = clamp(foul.foulPosition.coords[0], -pitchHalfW + 0.6f, pitchHalfW - 0.6f);
+        buffer.restartPos.coords[1] = foul.foulPosition.coords[1] > 0 ? pitchHalfH : -pitchHalfH;
+        buffer.restartPos.coords[2] = 0;
+      }''')
+sub('src/onthepitch/player/controller/elizacontroller.cpp','  // panic\n  float mindSet','''  if (CastPlayer()->GetDynamicFormationEntry().role != e_PlayerRole_GK &&
+      fabs(CastPlayer()->GetPosition().coords[0] - pitchHalfW * team->GetDynamicSide()) < 34.0f &&
+      boostrandom(0.0f, 1.0f) < GfEnvF("GF_CLEARANCES", 0.0f)) {
+    Player *near = AI_GetClosestPlayer(match->GetTeam(1 - team->GetID()), CastPlayer()->GetPosition(), false, 0);
+    if (near && (near->GetPosition() - CastPlayer()->GetPosition()).GetLength() < 3.8f) _AddPanicPass(commandQueue);
+  }
+
+  // panic
+  float mindSet''')

@@ -37,7 +37,8 @@ def main():
     cam = {"ZOOM": rng.uniform(0.35, 0.85), "HEIGHT": rng.uniform(0.15, 0.6),
            "FOV": rng.uniform(0.2, 0.7), "ANGLEFACTOR": rng.uniform(0.0, 0.6)}
     os.environ.update({f"GF_CAM_{k}": f"{v:.4f}" for k, v in cam.items()})
-    os.environ.update({"GF_PLAYER_KITS": "1", "GF_NO_HUD": "1", "GFOOTBALL_DATA_DIR": data, "MESA_GL_VERSION_OVERRIDE": "3.2",
+    os.environ.update({"GF_PLAYER_KITS": "1", "GF_NO_HUD": "1",
+                       "GF_RESTARTS": "0.5", "GF_CLEARANCES": "0.12", "GFOOTBALL_DATA_DIR": data, "MESA_GL_VERSION_OVERRIDE": "3.2",
                        "MESA_GLSL_VERSION_OVERRIDE": "150", "SDL_VIDEODRIVER": "dummy",
                        "GFOOTBALL_FONT": os.path.join(a.engine, "..", "fonts", "AlegreyaSansSC-ExtraBold.ttf")})
     lib = os.environ.get("GF_LIB", os.path.join(a.engine, "b"))

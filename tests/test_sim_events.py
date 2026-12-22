@@ -118,6 +118,15 @@ def test_same_kick_without_pressure_is_a_pass():
     assert only(s.events(), "pass")["success"] is False
 
 
+def test_long_kick_from_own_half_is_never_a_shot():
+    s = Scene().ball(10, -45).ball(60, -5).touch(10, 0, 4, SHOT).touch(60, 1, 6, TRAP)
+    assert [e["type"] for e in s.events() if e["frame"] == 10] == ["pass"]
+    s.place(1, 9, -43, 0)
+    ev = s.events()
+    assert only(ev, "clearance")["frame"] == 10
+    assert not [e for e in ev if e["type"] in ("shot", "block", "save")]
+
+
 def test_carry_needs_five_metres():
     far = Scene().ball(10, 0).ball(60, 9).touch(10, 0, 8, TRAP).touch(35, 0, 8, CONTROL).touch(60, 0, 8, SHORT)
     near = Scene().ball(10, 0).ball(60, 3).touch(10, 0, 8, TRAP).touch(35, 0, 8, CONTROL).touch(60, 0, 8, SHORT)

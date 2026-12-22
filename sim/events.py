@@ -70,6 +70,9 @@ def _smothered(ball, a, b, fps):
 def derive_events(rec, fps):
     ball, players, mode = np.asarray(rec["ball"], float), rec["players"], rec["mode"]
     touches = _merge(rec["touches"])
+    for t in touches:       # the simulator's shot kick, used by a defender to get rid of the ball
+        if t["fn"] == SHOT and ball[t["frame"], 0] * (1 if t["team"] == 0 else -1) < 0:
+            t["fn"] = HIGH
     last = len(ball) - 1
     events, consumed = [], -1
 
