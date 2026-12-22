@@ -8,7 +8,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 torch.set_num_threads(2)
 from onball.nets import Encoder, Locator, Temporal  # noqa: E402
-from training.export import export  # noqa: E402
+from onball.onnx_export import export  # noqa: E402
 
 
 def test_locator_shapes_and_ranges():

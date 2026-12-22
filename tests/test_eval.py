@@ -1,6 +1,6 @@
 import pytest
 
-from training.evaluate import match_events, score
+from onball.score import match_events, score
 
 
 def test_each_truth_is_used_once():

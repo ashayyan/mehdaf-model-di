@@ -17,9 +17,9 @@ import torch
 from onball.engine import _answers, analyse, sequence
 from onball.nets import Encoder, Locator, Temporal
 from onball.schema import ACTIONS
-from onball.train import OUTPUTS, fit_temporal, predict
+from onball.train import OUTPUTS, fit_temporal, predict, save_half
 from training.clips import load_clip, matches
-from training.export import export
+from onball.onnx_export import export
 from training.tune import best_thresholds, temperature
 
 VALIDATION = range(800, 900)
@@ -100,7 +100,7 @@ def main():
         if step % 250 == 0:
             print(f"step {step}/{steps} loss {value:.3f}", flush=True)
     fit_temporal(temporal, sequences, a.steps, batch=16, lr=1.5e-3, on_step=report)
-    torch.save(temporal.state_dict(), a.work / "temporal.pt")
+    save_half(temporal, a.models / "temporal.pt")
 
     outs = [logits(f, b) for _, f, b, _ in held]
     for key in OUTPUTS:

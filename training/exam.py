@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from onball.schema import HAS_LENGTH, HAS_RESTART, HAS_SUCCESS, HAS_TARGET
-from training.evaluate import match_events, score
+from onball.score import match_events, score
 
 NAMES = {"length": HAS_LENGTH, "success": HAS_SUCCESS, "on_target": HAS_TARGET, "setpiece": HAS_RESTART}
 

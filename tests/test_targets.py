@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from onball.schema import ACTIONS, LENGTHS, RESTARTS
-from training.prepare import event_targets, frame_targets
+from onball.targets import event_targets
+from training.prepare import frame_targets
 
 
 def ev(kind, frame, **k):

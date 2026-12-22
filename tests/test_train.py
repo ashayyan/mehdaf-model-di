@@ -1,6 +1,8 @@
 import os
 
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+import json
+
 import numpy as np
 import pytest
 
@@ -8,7 +10,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 torch.set_num_threads(1)
 from onball.nets import Temporal  # noqa: E402
-from onball.train import empty_targets, fit_temporal, predict  # noqa: E402
+from onball.train import empty_targets, fit_temporal, lessons, predict, quick  # noqa: E402
 
 
 def toy(n, seed):
@@ -49,3 +51,81 @@ def test_prediction_does_not_depend_on_where_windows_fall():
     x = toy(700, 2)["x"]
     whole, part = predict(net, x), predict(net, x[128:])
     assert np.abs(whole["action"][300:500] - part["action"][172:372]).max() < 0.05
+
+
+# Training from the user's labels
+
+@pytest.fixture
+def labelled(tmp_path):
+    """A project with one analysed video whose features show passes clearly, and a base model that knows nothing."""
+    from onball.engine import sequence
+    from onball.project import Project
+    from onball.onnx_export import export
+    n, rng = 3000, np.random.default_rng(5)
+    features, ball = rng.normal(0, .3, (n, 8)).astype(np.float16), np.zeros((n, 4), np.float32)
+    at = np.arange(30, n - 30, 40)
+    features[at, 0] += 4
+    torch.manual_seed(1)
+    net, models = Temporal(dim=8, width=32, drop=0.0), tmp_path / "models"
+    models.mkdir()
+    for name in ("locator.onnx", "encoder.onnx"):
+        (models / name).write_bytes(name.encode())
+    export(net, models / "temporal.onnx")
+    torch.save(net.state_dict(), models / "temporal.pt")
+    from onball.schema import ACTIONS
+    (models / "meta.json").write_text(json.dumps(dict(version="1", feature_dim=8, width=32, unsure=.6, temperature={},
+                                                      thresholds=dict.fromkeys(ACTIONS, .5))))
+    np.savez(tmp_path / "1.npz", features=features, ball=ball, version="1")
+    project = Project(tmp_path / "p.db")
+    video = project.add_video("match.mp4")
+    assert sequence(features, ball).shape == (n, 12)
+    yield dict(project=project, video=video, at=at, caches={video: tmp_path / "1.npz"}, models=models,
+               out=tmp_path / "new", n=n)
+    project.close()
+
+
+def label(d, count):
+    from onball.schema import new_event
+    for f in d["at"][:count]:
+        d["project"].save_label(None, d["video"], new_event("pass", f / 12.5, team="A", success=True))
+
+
+def test_quick_training_learns_from_labels_and_keeps_the_old_model(labelled):
+    d = labelled
+    label(d, 73)
+    d["project"].set_reviewed(d["video"], 0, d["n"] / 12.5)
+    before = {f.name: f.read_bytes() for f in d["models"].iterdir()}
+    seen = []
+    r = quick(d["project"], d["caches"], d["models"], d["out"], on_progress=lambda a, b: seen.append((a, b)))
+    assert r["new"]["pass"]["matched"] >= 0.8 * r["new"]["pass"]["truth"] > 0
+    assert r["old"]["pass"]["matched"] < r["new"]["pass"]["matched"]
+    assert r["new"]["pass"]["truth"] == r["old"]["pass"]["truth"] < 25        # only the part kept out
+    assert {f.name: f.read_bytes() for f in d["models"].iterdir()} == before
+    assert {f.name for f in d["out"].iterdir()} == set(before)
+    assert seen[-1][0] == seen[-1][1]
+
+
+def test_too_few_labels_says_how_many_are_needed(labelled):
+    label(labelled, 7)
+    with pytest.raises(ValueError, match="20.*7"):
+        quick(labelled["project"], labelled["caches"], labelled["models"], labelled["out"])
+    assert not labelled["out"].exists()
+
+
+def test_stopping_writes_nothing(labelled):
+    label(labelled, 40)
+    r = quick(labelled["project"], labelled["caches"], labelled["models"], labelled["out"], cancelled=lambda: True)
+    assert r == {"old": {}, "new": {}}
+    assert not labelled["out"].exists()
+
+
+def test_which_time_teaches_what():
+    from onball.schema import new_event
+    events = [dict(new_event("pass", 4.0), status="confirmed"), dict(new_event("shot", 8.0), status="rejected"),
+              dict(new_event("pass", 12.0), status="candidate"), dict(new_event("pass", 16.0), status="candidate")]
+    use, t = lessons(events, [(11.0, 14.0)], 250)
+    assert use[50] and t["action"][50] == 1             # the confirmed pass
+    assert use[100] and t["action"][100] == 0           # surely no shot
+    assert not use[75] and not use[200]                 # never looked at
+    assert use[140] and t["action"][140] == 0           # watched and quiet
+    assert not use[150]                                 # watched, but the app's guess was not answered

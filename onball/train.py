@@ -1,11 +1,23 @@
-"""Fit the temporal network. Needs PyTorch; runs on NVIDIA, on AMD with the ROCm build, or on the processor."""
+"""Fit the temporal network, also to the user's labels. Needs PyTorch; runs on NVIDIA, on AMD with the ROCm build, or on the processor."""
 import os
 
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")   # spinning threads make this many times slower on a busy PC
 os.environ.setdefault("KMP_BLOCKTIME", "0")
+import json
+import shutil
+from pathlib import Path
+
 import numpy as np
 import torch
 import torch.nn.functional as F
+
+from .engine import sequence
+from .nets import Temporal
+from .onnx_export import export
+from .schema import FPS
+from .score import score
+from .spot import pick
+from .targets import event_targets
 
 torch.set_flush_denormal(True)
 CLIP, CONTEXT = 256, 64
@@ -117,3 +129,118 @@ def predict(net, x):
         clips = np.stack([_pad(x, s, CLIP) for s in starts[at:at + 16]]).astype(np.float32)
         parts.append([o[:, CONTEXT:-CONTEXT].flatten(0, 1).cpu().numpy() for o in net(torch.from_numpy(clips).to(dev))])
     return {k: np.concatenate([p[i] for p in parts])[:n] for i, k in enumerate(OUTPUTS)}
+
+
+# From the user's labels
+
+NEEDED = 20                    # labels before training makes sense
+HELD_OUT = 0.2                 # share of the labels kept for the before and after scores
+NEAR_S, GUESS_S = 0.3, 0.5     # time around an answer, or around a guess nobody answered, that it speaks for
+
+
+def lessons(events, watched, n):
+    """(use, targets) for n images. Only what the user answered or watched teaches anything."""
+    use = np.zeros(n, bool)
+
+    def mark(start_s, end_s, value):
+        use[max(round(start_s * FPS), 0):max(round(end_s * FPS) + 1, 0)] = value
+    for start, end in watched:
+        mark(start, end, True)
+    for status, width, value in (("candidate", GUESS_S, False), ("rejected", NEAR_S, True), ("confirmed", NEAR_S, True)):
+        for e in events:
+            if e["status"] == status:
+                mark(e["time_s"] - width, e["time_s"] + width, value)
+    known = [dict(e, frame=round(e["time_s"] * FPS)) for e in events if e["status"] == "confirmed"]
+    return use, event_targets(known, n)
+
+
+def _split(videos):
+    """Keep some labels out: a whole match if there are enough, else the last part of each match by time.
+
+    videos is {id: {"use", "events", ...}}. Returns {id: image from which on it is kept out}.
+    """
+    count = {v: sum(e["status"] == "confirmed" for e in d["events"]) for v, d in videos.items()}
+    whole = [v for v, c in count.items() if c >= NEEDED / 2 and sum(count.values()) - c >= NEEDED]
+    if whole:
+        out = min(whole, key=count.get)
+        return {v: 0 if v == out else len(d["use"]) for v, d in videos.items()}
+    ends = {}
+    for v, d in videos.items():
+        times = sorted(e["time_s"] for e in d["events"] if e["status"] == "confirmed")
+        first = times[-max(round(len(times) * HELD_OUT), 1)] if times else np.inf
+        ends[v] = min(round(max(first - NEAR_S, 0) * FPS), len(d["use"])) if times else len(d["use"])
+    return ends
+
+
+def _scores(net, videos, start, meta):
+    """Per action {"matched", "truth", "predicted"} on the kept-out images that the user answered or watched."""
+    total = {}
+    for v, d in videos.items():
+        if start[v] >= len(d["use"]):
+            continue
+        out = predict(net, d["x"])
+        z = out["action"] / meta["temperature"].get("action", 1)
+        prob = np.exp(z - z.max(1, keepdims=True))
+        prob /= prob.sum(1, keepdims=True)
+        found = [dict(type=a, time_s=t) for f, t, a, _ in pick(prob, out["offset"], meta["thresholds"])
+                 if f >= start[v] and d["use"][f]]
+        true = [e for e in d["events"] if e["status"] == "confirmed" and round(e["time_s"] * FPS) >= start[v]]
+        for kind, row in score(found, true).items():
+            sums = total.setdefault(kind, dict(matched=0, truth=0, predicted=0))
+            for k in sums:
+                sums[k] += row[k]
+    return total
+
+
+def quick(project, caches, models_dir, out_dir, on_progress=None, cancelled=None, steps=400):
+    """Teach the temporal network the user's labels, using the image vectors stored by the analysis.
+
+    caches is {video id: the file analyse() wrote}. Writes a complete models folder to out_dir and leaves models_dir
+    alone. Returns {"old", "new"}: scores of both on labels that were kept out of the training.
+    """
+    models, out = Path(models_dir), Path(out_dir)
+    meta = json.loads((models / "meta.json").read_text(encoding="utf-8"))
+    videos = {}
+    for v, file in caches.items():
+        events = project.events(v)
+        with np.load(file) as z:
+            if str(z["version"]) != str(meta["version"]):
+                continue                      # analysed by another version: the vectors do not fit
+            x = sequence(z["features"], z["ball"])
+        use, targets = lessons(events, project.reviewed(v), len(x))
+        videos[v] = dict(x=x, use=use, targets=targets, events=events)
+    labels = sum(e["status"] == "confirmed" for d in videos.values() for e in d["events"])
+    if labels < NEEDED:
+        raise ValueError(f"it needs at least {NEEDED} checked moments in matches analysed with this version, "
+                         f"and there are {labels}")
+    start = _split(videos)
+    train = [dict(d, use=d["use"] & (np.arange(len(d["use"])) < start[v])) for v, d in videos.items() if start[v]]
+    net = Temporal(meta["feature_dim"], width=meta.get("width", 192))
+    net.load_state_dict({k: w.float() for k, w in torch.load(models / "temporal.pt", weights_only=True).items()})
+    old = _scores(net.to(device()), videos, start, meta)
+    if cancelled and cancelled():
+        return {"old": {}, "new": {}}
+    fit_temporal(net, train, steps, batch=8, lr=5e-4, on_step=on_progress and (lambda s, n, _: on_progress(s, n)),
+                 cancelled=cancelled)
+    if cancelled and cancelled():
+        return {"old": {}, "new": {}}
+    new = _scores(net, videos, start, meta)
+    _write(net, models, out, meta)
+    return {"old": old, "new": new}
+
+
+def _write(net, models, out, meta):
+    """A complete models folder, which appears under its final name only when it is whole."""
+    part = out.with_name(out.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    shutil.copytree(models, part)
+    net = net.cpu()
+    export(net, part / "temporal.onnx")
+    save_half(net, part / "temporal.pt")
+    (part / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    part.rename(out)
+
+
+def save_half(net, path):
+    """Weights at half size, enough to continue training from."""
+    torch.save({k: v.half() if v.is_floating_point() else v for k, v in net.state_dict().items()}, path)

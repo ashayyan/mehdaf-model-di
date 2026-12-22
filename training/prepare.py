@@ -10,39 +10,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from onball.schema import ACTIONS, FPS, FRAME_H, FRAME_W, LENGTHS, OVER_H, OVER_W, RESTARTS
+from onball.schema import FPS, FRAME_H, FRAME_W, OVER_H, OVER_W
+from onball.targets import event_targets
 from sim.camera import player_boxes, project
 from sim.events import derive_events
 
 STORE = 192            # stored crop, larger than the network's so training can shift it
 LOCATOR_EVERY = 15     # one image in this many is kept for the locator
-RARE = ("shot", "save", "block", "clearance", "interception", "tackle", "pass", "carry")
-
-
-def event_targets(events, n):
-    """Per-image answers. action 0 = nothing; -1 anywhere else = do not train on this."""
-    t = dict(action=np.zeros(n, np.int8), offset=np.zeros(n, np.float32),
-             **{k: np.full(n, -1, np.int8) for k in ("length", "success", "on_target", "restart")})
-
-    def put(at, e, centre):
-        t["action"][at], t["offset"][at] = 1 + ACTIONS.index(e["type"]), (centre - at) / FPS
-        t["length"][at] = -1 if e["length"] is None else LENGTHS.index(e["length"])
-        t["success"][at] = -1 if e["success"] is None or e["type"] not in ("pass", "carry", "tackle") else e["success"]
-        t["on_target"][at] = -1 if e["on_target"] is None else e["on_target"]
-        if e["type"] in ("pass", "shot"):
-            t["restart"][at] = 0 if e["setpiece"] is None else 1 + RESTARTS.index(e["setpiece"])
-
-    events = sorted((e for e in events if 0 <= e["frame"] < n), key=lambda e: RARE.index(e["type"]))
-    for e in events:            # own image first, or the nearest free one when two actions share it
-        for at in (e["frame"], e["frame"] + 1, e["frame"] - 1):
-            if 0 <= at < n and t["action"][at] == 0:
-                put(at, e, e["frame"])
-                break
-    for e in events:
-        for at in (e["frame"] - 1, e["frame"] + 1):
-            if 0 <= at < n and t["action"][at] == 0:
-                put(at, e, e["frame"])
-    return t
 
 
 def frame_targets(ball, players, kits):

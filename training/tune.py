@@ -3,7 +3,7 @@ import numpy as np
 
 from onball.schema import ACTIONS
 from onball.spot import pick
-from training.evaluate import score
+from onball.score import score
 
 
 def temperature(logits, answers):
