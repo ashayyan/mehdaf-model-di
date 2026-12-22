@@ -16,9 +16,11 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, IterableDataset
 
 from onball.nets import Locator
+from onball.schema import FRAME_H, FRAME_W
 from training.augment import Look, zoom_flip
 
 HOLD_OUT = range(800, 1000)
+WINDOW = (320, 192)
 
 
 def _splat(grid, x, y, sigma):
@@ -30,15 +32,28 @@ def _splat(grid, x, y, sigma):
                    out=grid[y0:y1, x0:x1])
 
 
-def targets(ball, boxes):
+def window(img, ball, boxes, rng):
+    """A part of the picture, three times in four around the ball: most of a picture is empty grass."""
+    size, room = np.array(WINDOW), np.array([img.shape[1], img.shape[0]]) - WINDOW
+    at = rng.integers(0, room + 1)
+    if ball is not None and rng.random() < 0.75:
+        at = np.clip(ball - rng.uniform(0.05, 0.95, 2) * size, 0, room).astype(int)
+    if ball is not None:
+        ball = ball - at
+        if (ball < 0).any() or (ball >= size).any():
+            ball = None
+    return img[at[1]:at[1] + size[1], at[0]:at[0] + size[0]], ball, boxes - np.r_[at, at]
+
+
+def targets(ball, boxes, size=(FRAME_W, FRAME_H)):
     """Heat maps for one image. ball is (x, y) or None, boxes is (k, 4) in pixels."""
-    b, p, box, on = np.zeros((90, 160), np.float32), np.zeros((45, 80), np.float32), np.zeros((4, 45, 80), np.float32), \
-        np.zeros((45, 80), np.float32)
+    w, h = size[0] // 8, size[1] // 8
+    b, p, box, on = (np.zeros(s, np.float32) for s in ((h * 2, w * 2), (h, w), (4, h, w), (h, w)))
     if ball is not None:
         _splat(b, ball[0] / 4, ball[1] / 4, 1.0)
     for x0, y0, x1, y1 in boxes:
         cx, cy = (x0 + x1) / 16, (y0 + y1) / 16
-        if 0 <= cx < 80 and 0 <= cy < 45 and y1 - y0 > 5:
+        if 0 <= cx < w and 0 <= cy < h and y1 - y0 > 5:
             _splat(p, cx, cy, 0.8)
             i, j = int(cy), int(cx)
             box[:, i, j], on[i, j] = (cx - j, cy - i, x1 - x0, y1 - y0), 1
@@ -64,13 +79,15 @@ class Pictures(IterableDataset):
         boxes = boxes[np.isfinite(boxes).all(1)]
         if self.train:
             img, m = zoom_flip(img, rng)
-            img = Look(rng)(img, rng)
             a, b = boxes[:, :2] @ m[:, :2].T + m[:, 2], boxes[:, 2:] @ m[:, :2].T + m[:, 2]
             boxes = np.c_[np.minimum(a, b), np.maximum(a, b)]
             ball = None if ball is None else m[:, :2] @ ball + m[:, 2]
-        if ball is not None and not (0 <= ball[0] < 640 and 0 <= ball[1] < 360):
+        if ball is not None and not (0 <= ball[0] < FRAME_W and 0 <= ball[1] < FRAME_H):
             ball = None
-        return (img[..., ::-1].transpose(2, 0, 1).copy(), *targets(ball, boxes),
+        if self.train:
+            img, ball, boxes = window(img, ball, boxes, rng)
+            img = Look(rng)(img, rng)
+        return (img[..., ::-1].transpose(2, 0, 1).copy(), *targets(ball, boxes, img.shape[1::-1]),
                 np.array(ball if ball is not None else (-1, -1), np.float32))
 
     def __iter__(self):
@@ -132,7 +149,7 @@ def main():
     ap.add_argument("--weights")
     ap.add_argument("--start", type=Path, help="continue from this checkpoint")
     ap.add_argument("--minutes", type=float, default=60)
-    ap.add_argument("--batch", type=int, default=12)
+    ap.add_argument("--batch", type=int, default=24)
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--workers", type=int, default=1)
