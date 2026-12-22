@@ -1,0 +1,118 @@
+"""The three networks. Only training needs this file; the finished product runs their ONNX exports."""
+import timm
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+from .schema import ACTIONS, LENGTHS, RESTARTS
+
+BACKBONE = "mobilenetv3_small_100"
+MEAN, STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+
+
+class _Normalise(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("mean", torch.tensor(MEAN).view(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor(STD).view(1, 3, 1, 1))
+
+    def forward(self, x):
+        return (x - self.mean) / self.std
+
+
+def _backbone(weights):
+    net = timm.create_model(BACKBONE, features_only=True)
+    if weights:
+        state = torch.load(weights, map_location="cpu", weights_only=True)
+        missing = net.load_state_dict(state, strict=False).missing_keys
+        if missing:
+            raise ValueError(f"backbone weights do not fit: {missing[:3]}")
+    return net
+
+
+def _sep(cin, cout):
+    return nn.Sequential(nn.Conv2d(cin, cin, 3, padding=1, groups=cin, bias=False), nn.BatchNorm2d(cin), nn.ReLU(),
+                         nn.Conv2d(cin, cout, 1, bias=False), nn.BatchNorm2d(cout), nn.ReLU())
+
+
+class Locator(nn.Module):
+    """Ball heat map at 1/4 size; player centre map and boxes at 1/8 size."""
+    inputs, outputs = ("image",), ("ball", "player", "box")
+    example = ((1, 3, 360, 640),)
+
+    def __init__(self, width=48, weights=None):
+        super().__init__()
+        self.norm, self.body = _Normalise(), _backbone(weights)
+        self.lat = nn.ModuleList(nn.Conv2d(c, width, 1) for c in (16, 24, 48, 576))
+        self.mix = nn.ModuleList(_sep(width, width) for _ in range(3))
+        self.ball = nn.Sequential(_sep(width, width), nn.Conv2d(width, 1, 1))
+        self.player = nn.Sequential(_sep(width, width), nn.Conv2d(width, 5, 1))
+        for head in (self.ball, self.player):
+            nn.init.constant_(head[-1].bias, 0)
+            nn.init.constant_(head[-1].bias[:1], -4.6)
+
+    def raw(self, image):
+        """Logits, for training."""
+        _, s4, s8, s16, s32 = self.body(self.norm(image))
+        x = self.lat[3](s32)
+        for skip, lat, mix in ((s16, self.lat[2], self.mix[2]), (s8, self.lat[1], self.mix[1])):
+            x = mix(F.interpolate(x, size=skip.shape[-2:], mode="nearest") + lat(skip))
+        p = self.player(x)
+        x = self.mix[0](F.interpolate(x, size=s4.shape[-2:], mode="nearest") + self.lat[0](s4))
+        return self.ball(x), p[:, :1], torch.cat([p[:, 1:3], F.softplus(p[:, 3:]) * 8], 1)
+
+    def forward(self, image):
+        ball, player, box = self.raw(image)
+        return ball.sigmoid(), player.sigmoid(), box
+
+
+class Encoder(nn.Module):
+    """One vector per image from a sharp crop at the ball and a small view of the whole picture."""
+    inputs, outputs = ("crop", "overview"), ("feature",)
+    example = ((1, 3, 128, 128), (1, 3, 112, 200))
+
+    def __init__(self, dim=256, weights=None):
+        super().__init__()
+        self.dim, self.norm = dim, _Normalise()
+        self.near, self.far = _backbone(weights), _backbone(weights)
+        self.near_out, self.far_out = nn.Conv2d(576, 64, 1), nn.Conv2d(576, 48, 1)
+        self.join = nn.Sequential(nn.Hardswish(), nn.Linear(64 * 16 + 48 * 28, dim), nn.LayerNorm(dim))
+
+    def forward(self, crop, overview):
+        a = self.near_out(self.near(self.norm(crop))[-1]).flatten(1)
+        b = self.far_out(self.far(self.norm(overview))[-1]).flatten(1)
+        return self.join(torch.cat([a, b], 1))
+
+
+class _Block(nn.Module):
+    def __init__(self, width, dilation, drop):
+        super().__init__()
+        self.conv = nn.Conv1d(width, width * 2, 3, padding=dilation, dilation=dilation)
+        self.out, self.norm, self.drop = nn.Linear(width, width), nn.LayerNorm(width), nn.Dropout(drop)
+
+    def forward(self, x):
+        a, b = self.conv(self.norm(x).transpose(1, 2)).transpose(1, 2).chunk(2, -1)
+        return x + self.drop(self.out(a * b.sigmoid()))
+
+
+class Temporal(nn.Module):
+    """Reads the sequence of image vectors and answers every question at every image."""
+    inputs, outputs = ("sequence",), ("action", "offset", "length", "success", "on_target", "restart")
+
+    def __init__(self, dim=256, width=192, drop=0.2):
+        super().__init__()
+        self.dim = dim
+        self.enter = nn.Sequential(nn.Linear(dim + 4, width), nn.Dropout(drop))
+        self.blocks = nn.Sequential(*[_Block(width, d, drop) for d in (1, 2, 4, 8, 16, 32, 1, 2, 4, 8)])
+        self.norm = nn.LayerNorm(width)
+        self.sizes = (len(ACTIONS) + 1, 1, len(LENGTHS), 1, 1, len(RESTARTS) + 1)
+        self.head = nn.Linear(width, sum(self.sizes))
+
+    @property
+    def example(self):
+        return ((1, 256, self.dim + 4),)
+
+    def forward(self, sequence):
+        action, offset, length, success, target, restart = self.head(
+            self.norm(self.blocks(self.enter(sequence)))).split(self.sizes, -1)
+        return action, offset.squeeze(-1), length, success.squeeze(-1), target.squeeze(-1), restart
