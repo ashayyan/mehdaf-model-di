@@ -94,6 +94,14 @@ def test_keeper_stops_shot_heading_for_goal():
     assert not [e for e in ev if e["type"] == "interception"]
 
 
+def test_shot_the_keeper_only_touches_is_a_goal():
+    s = Scene().ball(10, 40).ball(20, 53.5).ball(23, 57, 1).touch(10, 0, 9, SHOT).touch(20, 1, 0, DEFLECT)
+    ev = s.events()
+    e = only(ev, "shot")
+    assert (e["outcome"], e["on_target"], e["success"], e["end_frame"]) == ("goal", True, True, 22)
+    assert not [e for e in ev if e["type"] == "save"]
+
+
 def test_defender_blocks_shot():
     s = Scene().ball(10, 35).ball(16, 40).ball(30, 35, 9).touch(10, 0, 9, SHOT).touch(16, 1, 4, INTERFERE)
     ev = s.events()

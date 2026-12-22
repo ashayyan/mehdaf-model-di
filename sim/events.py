@@ -67,6 +67,16 @@ def _smothered(ball, a, b, fps):
         and np.linalg.norm(ball[b["frame"], :2] - ball[a["frame"], :2]) < SMOTHER_M
 
 
+def _through_keeper(ball, shot, keeper, after, side):
+    """Frame at which a shot goes in although the keeper touched it, or None. after is the next touch, if any."""
+    if keeper is None or keeper["team"] == shot["team"] or keeper["player"] != KEEPER:
+        return None
+    out = _first_out(ball, keeper["frame"], after["frame"] if after else len(ball) - 1)
+    if out is None or ball[out, 0] * side <= HALF_X or not _on_frame(ball, keeper["frame"], out, side):
+        return None
+    return out
+
+
 def derive_events(rec, fps):
     ball, players, mode = np.asarray(rec["ball"], float), rec["players"], rec["mode"]
     touches = _merge(rec["touches"])
@@ -96,7 +106,7 @@ def derive_events(rec, fps):
                 and _setpiece(mode, t["frame"]) is None:
             if prev["fn"] == SHOT:
                 keeper = t["player"] == KEEPER
-                if keeper and _on_frame(ball, prev["frame"], t["frame"], -side):
+                if keeper and _through_keeper(ball, prev, t, nxt, -side) is None and _on_frame(ball, prev["frame"], t["frame"], -side):
                     add("save", t, t["frame"], success=True)
                 elif not keeper:
                     add("block", t, t["frame"], success=True)
@@ -108,6 +118,10 @@ def derive_events(rec, fps):
         # What did the player then do with it?
         if t["fn"] == SHOT:
             goal = out is not None and ball[out, 0] * side > HALF_X and _on_frame(ball, t["frame"], out, side)
+            late = None if out is not None else _through_keeper(ball, t, nxt, touches[i + 2] if i + 2 < len(touches)
+                                                                else None, side)
+            if late is not None:
+                goal, stop = True, late
             if goal:
                 outcome = "goal"
             elif out is not None or nxt is None:
