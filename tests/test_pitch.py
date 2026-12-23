@@ -115,6 +115,13 @@ def test_nothing_is_said_without_a_pitch():
     assert said[0] is not None and said[-1] is None and said[0].sure > said[3].sure
 
 
+def test_a_camera_that_shows_no_line_at_all_is_no_reason_to_fail():
+    f, true = p.Follower(), pose()
+    f.add(*picture(true)[::-1])
+    f.x[2] += 40                                       # the pitch is far beside the picture
+    f.add(np.zeros((p.POINTS, 45, 80), np.float32), picture(true)[0])
+
+
 def test_the_size_of_the_pitch_is_learned_and_survives_a_cut():
     f = p.Follower()
     for i in range(40):

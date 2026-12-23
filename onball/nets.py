@@ -70,26 +70,38 @@ class Locator(nn.Module):
         return ball.sigmoid(), player.sigmoid(), box
 
 
+class _Wider(nn.Module):
+    """Looks further around without getting smaller."""
+
+    def __init__(self, width, dilation):
+        super().__init__()
+        self.net = nn.Sequential(nn.Conv2d(width, width, 3, padding=dilation, dilation=dilation, groups=width, bias=False),
+                                 nn.BatchNorm2d(width), nn.ReLU(), nn.Conv2d(width, width, 1, bias=False), nn.BatchNorm2d(width))
+
+    def forward(self, x):
+        return F.relu(x + self.net(x))
+
+
 class PitchHead(nn.Module):
     """Where each marked point of the pitch is: for every point shares of 1 over the cells at 1/8 size.
 
     What is missing to 1 is the share for "not in this picture".
     """
 
-    def __init__(self, width=48):
+    def __init__(self, wide=96, width=48):
         super().__init__()
-        self.lat = nn.ModuleList(nn.Conv2d(c, width, 1) for c in (24, 48, 576))
-        self.whole = nn.Linear(576, width)
-        self.mix16 = nn.Sequential(_sep(width, width), _sep(width, width))
+        self.lat32, self.whole = nn.Conv2d(576, wide, 1), nn.Linear(576, wide)
+        self.lat16, self.lat8 = nn.Conv2d(48, wide, 1), nn.Conv2d(24, width, 1)
+        self.mix16 = nn.Sequential(*[_Wider(wide, d) for d in (1, 2, 4)], nn.Conv2d(wide, width, 1))
         self.mix8 = nn.Sequential(_sep(width, width), _sep(width, width), nn.Conv2d(width, POINTS, 1))
         self.none = nn.Linear(576, POINTS)
 
     def raw(self, s8, s16, s32):
         """Logits (N, POINTS, cells + 1); the last one stands for "not in this picture"."""
         mean = s32.mean((2, 3))
-        x = self.lat[2](s32) + self.whole(mean)[:, :, None, None]
-        x = self.mix16(F.interpolate(x, size=s16.shape[-2:], mode="nearest") + self.lat[1](s16))
-        x = self.mix8(F.interpolate(x, size=s8.shape[-2:], mode="nearest") + self.lat[0](s8))
+        x = self.lat32(s32) + self.whole(mean)[:, :, None, None]
+        x = self.mix16(F.interpolate(x, size=s16.shape[-2:], mode="nearest") + self.lat16(s16))
+        x = self.mix8(F.interpolate(x, size=s8.shape[-2:], mode="nearest") + self.lat8(s8))
         return torch.cat([x.flatten(2), self.none(mean)[:, :, None]], 2)
 
     def forward(self, s8, s16, s32):

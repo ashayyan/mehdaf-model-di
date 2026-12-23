@@ -1,7 +1,9 @@
 """Teach the finder where the points of the pitch are. The finder itself does not change.
 
 python -m training.train_pitch look FINDER.pt FOLDER --data ST2 --sim SIM       pictures -> what the finder sees in them
-python -m training.train_pitch train FOLDER OUT.pt --minutes 30                 only the new head learns
+python -m training.train_pitch train FOLDER HEAD.pt --minutes 30                only the new head learns
+python -m training.train_pitch join FINDER.pt HEAD.pt OUT.onnx                  the finder with its new answer
+python -m training.train_pitch measure OUT.onnx --data ST2 --halves 850 851     metres off on real matches
 """
 import os
 
@@ -14,8 +16,10 @@ import cv2
 import numpy as np
 import torch
 
-from onball.nets import Locator, PitchHead
-from onball.pitch import FLIP, POINTS, STRIDE, marks, points
+from onball.nets import Locator, PitchFinder, PitchHead
+from onball.onnx_export import export
+from onball.pitch import FLIP, POINTS, STRIDE, Follower, marks, points
+from onball.runtime import load
 from onball.schema import FRAME_H, FRAME_W
 from training.augment import Look
 from training.scene import SIM_ARC, scene
@@ -51,8 +55,8 @@ def inside(at):
     return np.where(ok[:, None], at, np.nan)
 
 
-def vary(img, at, rng):
-    """Another zoom, side, camera angle and look for a picture and its points.
+def another(rng):
+    """Another zoom, side and camera angle: the 3x3 matrix that moves the picture, and whether it mirrors it.
 
     One in ten is a close-up, in which there is little or nothing to see of the pitch.
     """
@@ -70,7 +74,12 @@ def vary(img, at, rng):
     mirror = rng.random() < 0.5
     if mirror:
         corners = corners * [-1, 1] + [FRAME_W - 1, 0]
-    m = cv2.getPerspectiveTransform(source.astype(np.float32), corners.astype(np.float32))
+    return cv2.getPerspectiveTransform(source.astype(np.float32), corners.astype(np.float32)), mirror
+
+
+def vary(img, at, rng):
+    """A picture and its points from another angle and with another look."""
+    m, mirror = another(rng)
     img = cv2.warpPerspective(img, m, (FRAME_W, FRAME_H), borderValue=[int(rng.integers(0, 60))] * 3)
     moved = np.c_[at, np.ones(len(at))] @ m.T
     with np.errstate(invalid="ignore"):
@@ -153,8 +162,8 @@ def train(folder, out, minutes, batch, lr, matches=None):
     torch.manual_seed(0)
     head, rng = PitchHead(), np.random.default_rng(0)
     opt = torch.optim.AdamW(head.parameters(), lr, weight_decay=1e-2)
-    begin, step, total = time.time(), 0, 0.0
-    while (done := (time.time() - begin) / minutes / 60) < 1:
+    begin, step, total = time.process_time(), 0, 0.0
+    while (done := (time.process_time() - begin) / minutes / 60) < 1:
         for g in opt.param_groups:
             g["lr"] = lr * min(1, (step + 1) / 50) * (0.02 + 0.98 * 0.5 * (1 + np.cos(np.pi * done)))
         parts, at = seen.batch(rng.choice(pool, batch, replace=False))
@@ -174,6 +183,45 @@ def train(folder, out, minutes, batch, lr, matches=None):
     torch.save(head.state_dict(), out)
 
 
+def join(finder, head):
+    """The finder with its new answer, from two files of weights."""
+    net = PitchFinder().eval()
+    net.load_state_dict(torch.load(finder, weights_only=True) |
+                        {f"pitch.{k}": v for k, v in torch.load(head, weights_only=True).items()})
+    return net
+
+
+# ---- how good it is
+
+def compare(camera, s, i):
+    """Metres between where the camera has the visible players and lines of image i of a scene, and where they are."""
+    metres, feet = s.standing(i)[:2]
+    line = np.concatenate(s.lines(2.0))
+    out = []
+    for true, at in ((metres, feet), (line, s.image(i, line))):
+        ok = np.isfinite(inside(at)).all(1)
+        out.append(np.nan_to_num(np.linalg.norm(camera.to_metres(at[ok]) - true[ok], axis=1), nan=99))
+    return out
+
+
+def measure(net, video, s, runs=6, length=50):
+    """Follow a few runs of images of a video. Returns metres off for players and lines, and the images with an answer."""
+    cap, players, on_lines, said, seen = cv2.VideoCapture(str(video)), [], [], 0, 0
+    follower = Follower()
+    for start in np.linspace(0.04, 0.93, runs) * len(s.window):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(start))
+        follower.reset()
+        for i in range(int(start), int(start) + length):
+            image = cap.read()[1][..., ::-1].copy()
+            heat = net(image.transpose(2, 0, 1)[None].astype(np.float32) / 255)[3][0]
+            camera, seen = follower.add(heat, image), seen + 1
+            if camera:
+                said += 1
+                for out, off in zip((players, on_lines), compare(camera, s, i)):
+                    out.append(off)
+    return np.concatenate(players), np.concatenate(on_lines), said, seen
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
@@ -185,15 +233,32 @@ def main():
     two = sub.add_parser("train")
     two.add_argument("folder", type=Path)
     two.add_argument("out", type=Path)
-    two.add_argument("--minutes", type=float, default=30)
+    two.add_argument("--minutes", type=float, default=30, help="of computing")
     two.add_argument("--batch", type=int, default=32)
-    two.add_argument("--lr", type=float, default=3e-3)
+    two.add_argument("--lr", type=float, default=4e-3)
     two.add_argument("--matches", type=int, nargs="+", help="learn from these matches only")
+    three = sub.add_parser("join")
+    for name in ("finder", "head", "out"):
+        three.add_argument(name, type=Path)
+    four = sub.add_parser("measure")
+    four.add_argument("net", type=Path)
+    four.add_argument("--data", type=Path, required=True)
+    four.add_argument("--halves", type=int, nargs="+", default=CHECK)
     a = ap.parse_args()
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
     if a.what == "train":
         return train(a.folder, a.out, a.minutes, a.batch, a.lr, a.matches)
+    if a.what == "join":
+        return export(join(a.finder, a.head), a.out)
+    if a.what == "measure":
+        net = load(a.net, "cpu", 1)
+        for name in a.halves:
+            players, on_lines, said, seen = measure(net, a.data / f"real/rendered/match_{name:04d}.mp4",
+                                                    scene(a.data, a.data / "real", None, name))
+            print(f"{name}: answer for {said} of {seen} images; metres off (half, 90%): players {np.median(players):.2f} "
+                  f"{np.percentile(players, 90):.2f}, lines {np.median(on_lines):.2f} {np.percentile(on_lines, 90):.2f}", flush=True)
+        return
     net, rng = Locator().eval(), np.random.default_rng(0)
     net.load_state_dict(torch.load(a.finder, weights_only=True))
     for job, names in (("check", CHECK), ("train", REAL + SIM)):

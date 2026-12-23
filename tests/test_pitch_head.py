@@ -93,3 +93,27 @@ def test_the_head_learns(monkeypatch):
         opt.step()
         losses.append(float(loss))
     assert losses[-1] < 0.8 * losses[0]
+
+
+def test_finder_and_head_are_joined(tmp_path):
+    finder, head = Locator().eval(), PitchHead().eval()
+    torch.save(finder.state_dict(), tmp_path / "f.pt")
+    torch.save(head.state_dict(), tmp_path / "h.pt")
+    net, x = t.join(tmp_path / "f.pt", tmp_path / "h.pt"), torch.rand(1, 3, 360, 640)
+    with torch.no_grad():
+        *old, pitch = net(x)
+        assert all(torch.equal(a, b) for a, b in zip(old, finder(x)))
+        assert torch.equal(pitch, head(*finder.body(finder.norm(x))[2:]))
+
+
+def test_a_right_camera_is_no_metre_off():
+    class Scene:
+        size = (105, 68)
+        image = staticmethod(lambda i, m: np.asarray(m) * 5 + [320, 180])
+        lines = staticmethod(lambda step: [np.array([[0.0, 0], [50, 0], [90, 0]])])
+        standing = staticmethod(lambda i: (np.array([[1.0, 2], [80, 0]]), np.array([[325.0, 190], [720, 180]])))
+
+    class Camera:
+        to_metres = staticmethod(lambda xy: (xy - [320, 180]) / 5 + [0.5, 0])
+    players, on_lines = t.compare(Camera, Scene, 0)
+    assert players == pytest.approx([0.5]) and on_lines == pytest.approx([0.5, 0.5])
