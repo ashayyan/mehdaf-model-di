@@ -202,3 +202,14 @@ def test_a_pitch_that_is_hardly_known_changes_little():
     ball, bend, vague = [(*p, .2) for p in way], [(*ARC, .6)] * 120, Pitch()
     vague.sure = 0.05
     assert share_at(ball_on([vague] * 120, ball, bend), ARC) > 0.95
+
+
+@pytest.mark.parametrize("sure", [0.8, 0.6, 0.5])
+def test_a_ball_high_in_the_air_is_not_a_ball_outside_the_pitch(sure):
+    """In the picture it is above the far line, and even in the sky, but it moves."""
+    class Low(Pitch):
+        def to_metres(self, xy):
+            return np.where(np.asarray(xy)[:, 1:] < 5, np.nan, super().to_metres(xy))
+    rise = 180 * np.sin(np.linspace(0, np.pi, 25))
+    way = np.c_[np.linspace(100, 460, 100), 182 - np.r_[np.zeros(40), rise, np.zeros(35)]]
+    assert (way[:, 1] < 5).any() and share_at(ball_on([Low()] * 100, [(*p, sure) for p in way]), way) == 1

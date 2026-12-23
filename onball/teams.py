@@ -32,7 +32,7 @@ USUAL = np.array([50, -29, 27, 10, 0, 0]), np.array([8.5, 8.5, 12, 2, 25, 15])  
 LOOK_FINEST, LOOK_APART = 0.8, 2.6             # as FINEST and APART, in units of EVEN_OUT: four real halves, whole or in pieces
                                                # of 3 minutes, had 3.0 to 4.5; one team with keepers and referee mostly 0 to 2.3, seldom 3
 STIFF = 0.05                                   # holds back how much colours shift with the light
-MOST, ENOUGH = 3000, 8                         # looks that are used, and of one player if there are many of them
+MOST, ENOUGH = 6000, 8                         # looks that are used, and of one player if there are many of them
 VIEWS = 4.0                                    # many looks at one player tell no more than so many independent ones
 FLOOR = 5.0                                    # one look that fits nobody makes nobody much less likely
 EARLY = 8, 30                                  # turns before the light, and before the spread of each team, is fitted
@@ -141,8 +141,8 @@ class TeamModel:
         if len(x) < 20:
             return self
         same = None if tracks is None or not wide else np.asarray(tracks)[ok]
-        if len(x) > MOST:
-            some = rng.choice(len(x), MOST, replace=False) if same is None else _some(same, rng, MOST)
+        if len(x) > (MOST if same is not None else 3000):
+            some = rng.choice(len(x), 3000, replace=False) if same is None else _some(same, rng, MOST)
             x, light, same = x[some], light[some], None if same is None else same[some]
         if same is not None:
             same = np.unique(same, return_inverse=True)[1]

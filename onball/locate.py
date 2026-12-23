@@ -22,6 +22,7 @@ PAINT = 2.0                           # metres around a corner or bend of the li
 PASSING = 4                           # on paint so many times fewer images are enough to say that something lies still
 STAY, SPOT = int(4 * FPS), 1.5        # lies still: was there in most of so many images, within these metres
 OUTSIDE, BESIDE = 1.5, (1.5, 4.5)     # beyond the lines: nothing at the first number of metres, all of it at the second
+FLYING = 0.4                          # and only this part of it for what does not lie still
 
 
 def _balls(heat):
@@ -144,18 +145,20 @@ class BallPath:
         if pitch is None or not len(balls):
             self.before[now] = np.inf
             return np.zeros(len(balls))
-        metres = np.nan_to_num(pitch.to_metres(balls[:, :2]), nan=999.0)      # the sky is far outside
-        beyond = np.linalg.norm(np.maximum(np.abs(metres) - np.array(pitch.size) / 2, 0), axis=1)
+        metres = pitch.to_metres(balls[:, :2])
+        beyond = np.linalg.norm(np.maximum(np.abs(np.nan_to_num(metres, nan=999.0)) - np.array(pitch.size) / 2, 0), axis=1)
         painted = np.linalg.norm(np.abs(metres)[:, None] - _paint(pitch.size), axis=2).min(1) < PAINT
         stayed = (np.linalg.norm(metres[:, None, None] - self.before, axis=3).min(2) < SPOT).sum(1)
         self.before[now] = np.inf
-        self.before[now, :len(balls)] = metres[:BALLS]
+        self.before[now, :len(balls)] = np.nan_to_num(metres[:BALLS], nan=np.inf)      # the sky is no place
         # A ball that lies still for a free kick is mostly seen clearly; bends and corners of lines seldom look that sure.
         faint = np.clip((CLEAR[1] - balls[:, 2]) / (CLEAR[1] - CLEAR[0]), 0, 1)
         # A ball that only rolls across a bend is not there for long, unlike the bend.
         still = np.where(painted, PASSING * stayed / STAY - 0.4, 2 * stayed / STAY - 0.6)
         doubt = DOUBT * faint * np.clip(still, 0, 1)
-        return pitch.sure * (doubt + OUTSIDE * np.clip((beyond - BESIDE[0]) / (BESIDE[1] - BESIDE[0]), 0, 1))
+        # What moves there may be a ball high in the air, which hides a place far behind it.
+        far = np.clip((beyond - BESIDE[0]) / (BESIDE[1] - BESIDE[0]), 0, 1) * np.clip(2 * stayed / STAY, FLYING, 1)
+        return pitch.sure * (doubt + OUTSIDE * far)
 
     def _extend(self, balls, doubt):
         """One more image. A path goes to one of the balls, or on without a ball from where it was.
