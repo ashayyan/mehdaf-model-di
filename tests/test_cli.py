@@ -167,5 +167,5 @@ def test_broken_onnxruntime_is_explained(match, tmp_path, broken):
 def test_arabic_paths_print_on_an_old_console(match, models, tmp_path):
     done = run("import sys, onball.__main__ as m; sys.exit(m.main())", "analyse", str(match), "--out",
                str(tmp_path / "نتائج"), "--models", str(models), "--device", "cpu", PYTHONIOENCODING="cp1252")
-    assert (done.returncode, done.stderr) == (0, "")
+    assert done.returncode == 0 and "Error" not in done.stderr        # ONNX Runtime may write warnings of its own
     assert (tmp_path / "نتائج" / "counts.csv").is_file()

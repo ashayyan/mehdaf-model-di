@@ -145,6 +145,16 @@ def test_a_silent_step_down_to_cpu_is_noticed(session, monkeypatch, model):
     assert runtime.load(model).device == "cpu"
 
 
+def test_what_the_library_prints_does_not_reach_our_output(session, monkeypatch, model, capsys):
+    def noisy(*args, **kwargs):
+        print("*** EP Error ***")
+        return FakeSession(*args, **kwargs)
+    monkeypatch.setattr(session, "works", ("CPUExecutionProvider",))
+    monkeypatch.setattr(runtime.ort, "InferenceSession", noisy)
+    runtime.load(model, "cpu")
+    assert capsys.readouterr().out == ""
+
+
 def test_directml_gets_the_settings_it_needs(session, monkeypatch, model):
     monkeypatch.setattr(session, "works", ("DmlExecutionProvider", "CPUExecutionProvider"))
     assert runtime.load(model, threads=2).device == "directml"

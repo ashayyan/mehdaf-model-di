@@ -1,4 +1,6 @@
 """Run ONNX models on the graphics card or the processor, whichever is fastest and gives the right numbers."""
+import contextlib
+import io
 import time
 
 import numpy as np
@@ -59,7 +61,8 @@ def _load(path, device, threads):
     try:
         if device == "cuda" and hasattr(ort, "preload_dlls"):
             ort.preload_dlls()               # finds the CUDA files that were installed with pip
-        session = ort.InferenceSession(str(path), options, providers=providers)
+        with contextlib.redirect_stdout(io.StringIO()):      # it prints there when a device does not start
+            session = ort.InferenceSession(str(path), options, providers=providers)
     except Exception as e:                   # ONNX Runtime has no common error type
         raise RuntimeError(f"cannot load {path} on {device}: {e}") from e
     if provider not in session.get_providers():
