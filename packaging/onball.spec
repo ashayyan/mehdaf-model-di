@@ -41,6 +41,7 @@ launcher = BUILD / "launch.py"
 launcher.write_text(LAUNCHER)
 
 datas = [(str(path), "models") for path in MODELS]
+datas += [(str(path), "licences") for path in (ROOT / "licences").iterdir()]
 datas += [(str(path), str(path.parent.relative_to(ROOT))) for path in (ROOT / "onball").rglob("*")
           if path.is_file() and path.suffix not in (".py", ".pyc")]
 datas += collect_data_files("onnxruntime", includes=["LICENSE", "*.txt"])      # licence texts, here and below
