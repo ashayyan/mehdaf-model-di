@@ -37,7 +37,8 @@ Live streaming input, offside or tactics analysis, automatic real names for play
   signed agreement. First training data therefore comes from a football simulator (Google Research Football,
   Apache-2.0) patched to log every ball touch. Its players almost never force a corner or a throw-in or clear the
   ball, so in training matches half of the goal kicks become corners, some fouls become throw-ins and pressed defenders
-  sometimes kick the ball away. Four of the test matches (900-903) are left as the simulator plays them.
+  sometimes kick the ball away. Matches 900-903 are left as the simulator plays them. It has no real kick-off: what
+  starts play there is not taught as anything.
 - One labelled real clip of 30 s is reachable (SoccerTrack v2 demo, CC BY 4.0). It is used as a check, never for
   training: too short for a score, long enough to see whether the simulator-trained networks work on real pictures.
 - No GPU on the build machine. GPU paths can be written and checked for loading, not measured.
@@ -71,6 +72,12 @@ video -> 12.5 images/s at 640x360
 ```
 
 - All networks are plain 2-D/1-D convolutions so they run on DirectML, CUDA and CPU from the same ONNX files.
+- The locator names up to six places per image that may be the ball. The likeliest path through them is followed: staying
+  put and going on at the same speed are free, a change of speed, a jump and an image without a ball cost. A place is
+  final 2 s later. On four simulated validation matches this put the ball right in 91% of the images where it can be
+  seen; the single best place per image does that in 73%.
+- The locator is also trained on parts of pictures around its own false alarms, and the temporal network also on what the
+  engine really saw, mistakes included.
 - If the ball is not found, the crop stays at the last known place and the confidence input tells the network so.
 - Success is read from the seconds after the action, not from the key image.
 
@@ -111,7 +118,8 @@ sorted by how unsure the model is, counts, train button, export to CSV/JSON. Eve
 ## Checking it
 
 - Rules, counting, decoding, tracking, storage: unit tests.
-- Model: whole simulated matches kept apart from training, with their own kits, camera and light. Report per action:
+- Model: whole simulated matches kept apart from training, with their own kits, camera and light. Matches 800-899 are for
+  progress checks, tuning and thresholds. The final exam is on 904-907, which were never looked at before. Report per action:
   precision, recall and F1 within 1 s; accuracy of length, success and on target; error of the final counts.
 - Exported ONNX must match PyTorch. Windows app is built and started on a Windows machine in CI.
 - Real footage: reported as untested until the owner labels some.
