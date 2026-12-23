@@ -15,21 +15,13 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, IterableDataset
 
+from onball.heatmaps import focal, targets
 from onball.nets import Locator
 from onball.schema import FRAME_H, FRAME_W
 from training.augment import Look, zoom_flip
 
 HOLD_OUT = range(800, 1000)
 WINDOW = (320, 192)
-
-
-def _splat(grid, x, y, sigma):
-    h, w = grid.shape
-    x0, x1, y0, y1 = max(int(x) - 4, 0), min(int(x) + 5, w), max(int(y) - 4, 0), min(int(y) + 5, h)
-    if x1 > x0 and y1 > y0:
-        yy, xx = np.mgrid[y0:y1, x0:x1]
-        np.maximum(grid[y0:y1, x0:x1], np.exp(-((xx - int(x)) ** 2 + (yy - int(y)) ** 2) / (2 * sigma ** 2)),
-                   out=grid[y0:y1, x0:x1])
 
 
 def window(img, ball, boxes, rng):
@@ -43,21 +35,6 @@ def window(img, ball, boxes, rng):
         if (ball < 0).any() or (ball >= size).any():
             ball = None
     return img[at[1]:at[1] + size[1], at[0]:at[0] + size[0]], ball, boxes - np.r_[at, at]
-
-
-def targets(ball, boxes, size=(FRAME_W, FRAME_H)):
-    """Heat maps for one image. ball is (x, y) or None, boxes is (k, 4) in pixels."""
-    w, h = size[0] // 8, size[1] // 8
-    b, p, box, on = (np.zeros(s, np.float32) for s in ((h * 2, w * 2), (h, w), (4, h, w), (h, w)))
-    if ball is not None:
-        _splat(b, ball[0] / 4, ball[1] / 4, 1.0)
-    for x0, y0, x1, y1 in boxes:
-        cx, cy = (x0 + x1) / 16, (y0 + y1) / 16
-        if 0 <= cx < w and 0 <= cy < h and y1 - y0 > 5:
-            _splat(p, cx, cy, 0.8)
-            i, j = int(cy), int(cx)
-            box[:, i, j], on[i, j] = (cx - j, cy - i, x1 - x0, y1 - y0), 1
-    return b[None], p[None], box, on[None]
 
 
 class Pictures(IterableDataset):
@@ -105,13 +82,6 @@ class Pictures(IterableDataset):
             pool = [x for f in rng.choice(files, min(6, len(files)), replace=False) for x in self.load(f)]
             for k in rng.permutation(len(pool)):
                 yield self.item(*pool[k], rng)
-
-
-def focal(logit, target):
-    p, hit = logit.sigmoid(), (target > 0.999).float()
-    pos = -F.logsigmoid(logit) * (1 - p) ** 2 * hit
-    neg = -F.logsigmoid(-logit) * p ** 2 * (1 - target) ** 4 * (1 - hit)
-    return (pos.sum() + neg.sum()) / hit.sum().clamp(min=1)
 
 
 def loss_fn(net, batch):

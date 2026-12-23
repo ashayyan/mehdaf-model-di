@@ -154,7 +154,7 @@ def lessons(events, watched, n):
     return use, event_targets(known, n)
 
 
-def _split(videos):
+def split(videos):
     """Keep some labels out: a whole match if there are enough, else the last part of each match by time.
 
     videos is {id: {"use", "events", ...}}. Returns {id: image from which on it is kept out}.
@@ -172,7 +172,7 @@ def _split(videos):
     return ends
 
 
-def _scores(net, videos, start, meta):
+def scores(net, videos, start, meta):
     """Per action {"matched", "truth", "predicted"} on the kept-out images that the user answered or watched."""
     total = {}
     for v, d in videos.items():
@@ -200,43 +200,60 @@ def quick(project, caches, models_dir, out_dir, on_progress=None, cancelled=None
     """
     models, out = Path(models_dir), Path(out_dir)
     meta = json.loads((models / "meta.json").read_text(encoding="utf-8"))
+    videos = load_videos(project, caches, meta["version"])
+    start = split(videos)
+    net = load_temporal(models, meta)
+    old = scores(net, videos, start, meta)
+    fit_labels(net, videos, start, steps, on_progress and (lambda s, n, _: on_progress(s, n)), cancelled)
+    if cancelled and cancelled():
+        return {"old": {}, "new": {}}
+    new = scores(net, videos, start, meta)
+    write_models(models, out, meta, temporal=net)
+    return {"old": old, "new": new}
+
+
+def load_videos(project, caches, version):
+    """{video id: {"x", "use", "targets", "events"}} for the analysed videos. ValueError if the labels are too few."""
     videos = {}
     for v, file in caches.items():
         events = project.events(v)
         with np.load(file) as z:
-            if str(z["version"]) != str(meta["version"]):
+            if str(z["version"]) != str(version):
                 continue                      # analysed by another version: the vectors do not fit
-            x = sequence(z["features"], z["ball"])
+            ball, x = z["ball"], sequence(z["features"], z["ball"])
         use, targets = lessons(events, project.reviewed(v), len(x))
-        videos[v] = dict(x=x, use=use, targets=targets, events=events)
+        videos[v] = dict(x=x, ball=ball, use=use, targets=targets, events=events)
     labels = sum(e["status"] == "confirmed" for d in videos.values() for e in d["events"])
     if labels < NEEDED:
         raise ValueError(f"it needs at least {NEEDED} checked moments in matches analysed with this version, "
                          f"and there are {labels}")
-    start = _split(videos)
-    train = [dict(d, use=d["use"] & (np.arange(len(d["use"])) < start[v])) for v, d in videos.items() if start[v]]
+    return videos
+
+
+def load_temporal(models, meta):
     net = Temporal(meta["feature_dim"], width=meta.get("width", 192))
-    net.load_state_dict({k: w.float() for k, w in torch.load(models / "temporal.pt", weights_only=True).items()})
-    old = _scores(net.to(device()), videos, start, meta)
-    if cancelled and cancelled():
-        return {"old": {}, "new": {}}
-    fit_temporal(net, train, steps, batch=8, lr=5e-4, on_step=on_progress and (lambda s, n, _: on_progress(s, n)),
+    net.load_state_dict(load_half(models / "temporal.pt"))
+    return net.to(device())
+
+
+def lesson_part(videos, start):
+    """What may be learned from: everything before the part that is kept out."""
+    return {v: dict(d, use=d["use"] & (np.arange(len(d["use"])) < start[v])) for v, d in videos.items() if start[v]}
+
+
+def fit_labels(net, videos, start, steps, on_step=None, cancelled=None):
+    fit_temporal(net, list(lesson_part(videos, start).values()), steps, batch=8, lr=5e-4, on_step=on_step,
                  cancelled=cancelled)
-    if cancelled and cancelled():
-        return {"old": {}, "new": {}}
-    new = _scores(net, videos, start, meta)
-    _write(net, models, out, meta)
-    return {"old": old, "new": new}
 
 
-def _write(net, models, out, meta):
+def write_models(models, out, meta, **nets):
     """A complete models folder, which appears under its final name only when it is whole."""
     part = out.with_name(out.name + ".part")
     shutil.rmtree(part, ignore_errors=True)
     shutil.copytree(models, part)
-    net = net.cpu()
-    export(net, part / "temporal.onnx")
-    save_half(net, part / "temporal.pt")
+    for name, net in nets.items():
+        export(net.cpu(), part / f"{name}.onnx")
+        save_half(net, part / f"{name}.pt")
     (part / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     part.rename(out)
 
@@ -244,3 +261,8 @@ def _write(net, models, out, meta):
 def save_half(net, path):
     """Weights at half size, enough to continue training from."""
     torch.save({k: v.half() if v.is_floating_point() else v for k, v in net.state_dict().items()}, path)
+
+
+def load_half(path):
+    return {k: v.float() if v.is_floating_point() else v
+            for k, v in torch.load(path, map_location="cpu", weights_only=True).items()}
