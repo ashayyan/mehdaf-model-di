@@ -21,7 +21,7 @@ def test_decode_finds_known_ball_and_boxes():
     ball[1, 0, 30, 100] = 0.8
     player[1, 0, 10, 20], player[1, 0, 10, 21] = 0.9, 0.7    # the weaker neighbour is the same player
     box[1, :, 10, 20] = 0.5, 0.25, 12, 30
-    box[1, :, 10, 21] = 0.5, 0.25, 12, 30
+    box[1, :, 10, 21] = 0.0, 0.25, 12, 30
     player[1, 0, 40, 70] = 0.6
     box[1, :, 40, 70] = 0.0, 0.0, 10, 20
     nothing, found = decode(ball, player, box)
@@ -62,6 +62,33 @@ def test_a_big_player_seen_as_an_upper_and_a_lower_part_gets_one_whole_box():
 def test_two_players_one_behind_the_other_keep_their_boxes():
     assert len(people((400, 100, 414, 134, .6), (401, 116, 416, 152, .5))) == 2
     assert len(people((400, 100, 420, 152, .6), (412, 130, 432, 184, .5))) == 2
+
+
+def crowd(*rows):
+    """The decoded boxes of cells (row, column, heat, x and y of the middle in pixels) that show people of 7 x 18."""
+    ball, player, box = heads()
+    for r, c, heat, x, y in rows:
+        player[0, 0, r, c] = heat
+        box[0, :, r, c] = x / 8 - c, y / 8 - r, 7, 18
+    return ball, player, box
+
+
+def test_small_players_side_by_side_are_all_found():
+    row = crowd((17, 42, 0.62, 338, 140), (17, 43, 0.86, 347, 139), (17, 44, 0.6, 356, 140), (16, 44, 0.55, 357, 133),
+                (17, 45, 0.45, 361, 140))
+    found = decode(*row)[0]["players"]
+    # the one above is the same person as the one below it, and what is not clearly seen is not a neighbour
+    assert np.sort((found[:, 0] + found[:, 2]) / 2) == pytest.approx([338, 347, 356]) and found[0, 4] == pytest.approx(0.86)
+    assert len(decode(*row, whole=False)[0]["players"]) == 1                       # version 1 stays as it was
+
+
+def test_a_big_player_that_fills_many_cells_is_still_one():
+    ball, player, box = heads()
+    for r in range(18, 22):
+        for c in range(38, 41):
+            player[0, 0, r, c] = 0.9 - 0.1 * abs(r - 20) - 0.12 * abs(c - 39)
+            box[0, :, r, c] = 0.5, 0.5, 34, 90
+    assert len(decode(ball, player, box)[0]["players"]) == 1
 
 
 def test_a_finder_of_version_1_gives_the_same_boxes_as_ever():

@@ -9,6 +9,7 @@ BALL_STRIDE, PLAYER_STRIDE = 4, 8     # pixels per cell; cell i covers pixels i*
 BALL_MIN, PLAYER_MIN = 0.05, 0.3
 BALLS = 6                             # places per image that may be the ball
 MAX_PLAYERS, SAME_PLAYER = 40, 0.45   # boxes kept per image, overlap (IoU) that means one player seen twice
+BESIDE_IT, APART = 0.5, 0.6            # cells next to a peak show another player if so sure and so many people away
 BIG, PARTS = 44, 0.28                 # a box of so many pixels may be half a player: then this overlap means the same
 SAME_BEFORE = 0.6                     # the overlap of version 1, for finders that do not see the pitch
 BRIDGE = int(0.5 * FPS)               # images
@@ -46,12 +47,20 @@ def _balls(heat):
 def _players(heat, box, whole):
     same, big = (SAME_PLAYER, BIG) if whole else (SAME_BEFORE, np.inf)
     peak = (heat >= PLAYER_MIN) & (heat >= cv2.dilate(heat, np.ones((3, 3), np.uint8)))
-    r, c = np.nonzero(peak)
-    order = np.argsort(-heat[r, c], kind="stable")[:MAX_PLAYERS]
+    r, c = np.nonzero(peak | (heat >= BESIDE_IT) if whole else peak)
+    order = np.argsort(-heat[r, c], kind="stable")
     r, c = r[order], c[order]
     dx, dy, w, h = box[:, r, c]
     x, y = (c + dx) * PLAYER_STRIDE, (r + dy) * PLAYER_STRIDE
     found = np.stack([x - w / 2, y - h / 2, x + w / 2, y + h / 2, heat[r, c]], 1).astype(np.float32)
+    if whole:                         # people far away stand closer than the cells of a peak: each cell tells its own
+        near = np.abs(x[:, None] - x) < APART * (w[:, None] + w) / 2
+        near &= np.abs(y[:, None] - y) < APART * (h[:, None] + h) / 2
+        own, first = np.zeros(len(r), bool), peak[r, c]
+        for k in range(len(r)):
+            own[k] = first[k] or not (near[k] & own).any()
+        found = found[own]
+    found = found[:MAX_PLAYERS]
     kept = []                         # the sure box, and what it became together with its other parts
     for b in found:
         for first, all_of_it in kept:
