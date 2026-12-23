@@ -71,7 +71,7 @@ def people(images, pitch=None, rate=FPS):
         deepest[:, goal_of] = around.mean(((d == first[image]) & (d < DEEP)).astype(float)[:, None])[:, 0] > OFTEN
         seen = lesson & deepest[:, goal_of]
         clothes.learn(KEEPER_A + goal_of, seen & stranger if (seen & stranger).sum() >= FEW else seen)
-    clothes.learn(REFEREE, lesson & stranger & (depth > DEEP).all(1), STRANGE * 1.2)
+    clothes.learn(REFEREE, lesson & stranger & (depth > DEEP).all(1), STRANGE * 1.1)
 
     prior = np.tile(SHARES, (len(ids), 1))
     prior[:, [KEEPER_A, KEEPER_B]] *= np.where(known[:, None], np.exp(-(np.nan_to_num(depth) / KEEPS) ** 2 / 2) * 3, 1) + 1e-3
@@ -86,6 +86,14 @@ def people(images, pitch=None, rate=FPS):
     team = np.where(chance.max(1) >= SURE, chance.argmax(1), -1)
     cuts = np.cumsum(count)[:-1]
     return list(zip(np.split(role, cuts), np.split(team, cuts), np.split(chance, cuts)))
+
+
+class Known:
+    """Stands in for a TeamModel in who.who_acts() when who.near_ball() was given the chances of people() as colours."""
+
+    @staticmethod
+    def chances(seen):
+        return np.array([0.5, 0.5]) if seen is None else np.asarray(seen, float)
 
 
 def _places(boxes, cuts, pitch):

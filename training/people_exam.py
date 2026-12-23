@@ -116,6 +116,18 @@ def follow(video, which, boxes, work):
         return list(zip(np.split(z["ids"], cuts), boxes, np.split(z["looks"], cuts), np.split(z["colours"], cuts)))
 
 
+def truths(scene, which, boxes, store):
+    """truth() of all images, and the places in metres that belong to the boxes. Kept in the file `store`."""
+    if not store.exists():
+        kind, team = (np.concatenate(x) for x in zip(*(truth(scene, i, b) for i, b in zip(which.ravel(), boxes))))
+        places = [scene.metres(i, np.c_[(b[:, 0] + b[:, 2]) / 2, b[:, 3]]) if len(b) else np.zeros((0, 2))
+                  for i, b in zip(which.ravel(), boxes)]
+        np.savez(store, kind=kind.astype("U8"), team=team, places=np.concatenate(places))
+    cuts = np.cumsum([len(b) for b in boxes])[:-1]
+    with np.load(store) as z:
+        return list(zip(np.split(z["kind"], cuts), np.split(z["team"], cuts))), np.split(z["places"], cuts)
+
+
 def colours_only(seen):
     """The engine of version 1: everybody is a player, and the shirt alone tells the team."""
     model = teams.TeamModel().fit(np.concatenate([c for *_, c in seen[::5]]))
@@ -128,23 +140,26 @@ def colours_only(seen):
 
 
 class Camera:
-    """The true camera of one image with an error of about a metre: a stand-in for the pitch that the engine finds."""
+    """The true camera of one image with an error of about a metre: a stand-in for the pitch that the engine finds.
+
+    It knows the places of the boxes of its image alone."""
     sure = 1.0
 
-    def __init__(self, scene, i, off):
-        self.scene, self.i, self.off, self.size = scene, i, off, scene.size
+    def __init__(self, places, size):
+        self.places, self.size = places, size
 
     def to_metres(self, xy):
-        return self.scene.metres(self.i, xy) + self.off
+        assert len(xy) == len(self.places)
+        return self.places
 
 
-def cameras(scene, which, seed=0):
+def cameras(places, size, seed=0):
     """A camera for each image. The error drifts: it is another one in every piece, and changes slowly in it."""
     rng = np.random.default_rng(seed)
-    ends = rng.normal(0, OFF, (len(which), 2, 2))
-    part = np.linspace(0, 1, which.shape[1])[:, None]
+    ends = rng.normal(0, OFF, (len(places) // LONG, 2, 2))
+    part = np.linspace(0, 1, LONG)[:, None]
     off = ends[:, :1] * np.cos(part * np.pi / 2) + ends[:, 1:] * np.sin(part * np.pi / 2)
-    return [Camera(scene, i, o) for i, o in zip(which.ravel(), off.reshape(-1, 2))]
+    return [Camera(p + o, size) for p, o in zip(places, off.reshape(-1, 2))]
 
 
 def count(true, said):
@@ -189,17 +204,17 @@ def main():
     ap.add_argument("--numbers", nargs="+", type=int, default=[850, 851, 852, 853])
     a = ap.parse_args()
     cv2.setNumThreads(1)
-    rows = {}
+    rows, code = {}, hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:10]
     for n in a.numbers:
         s, video = scene(a.data, a.out, None, n), a.out / f"rendered/match_{n:04d}.mp4"
         which = pieces(len(s.window))
         boxes = look(video, which, a.locator, a.work / f"boxes_{n:04d}.npz")
         seen = follow(video, which, boxes, a.work)
-        true = [truth(s, i, b) for i, b in zip(which.ravel(), boxes)]
+        true, places = truths(s, which, boxes, a.work / f"truth_{n:04d}_{code}.npz")
         if a.shirts:
             said = colours_only(seen)
         else:
-            said = people([one[:3] for one in seen], cameras(s, which) if a.pitch == "true" else None)
+            said = people([one[:3] for one in seen], cameras(places, s.size) if a.pitch == "true" else None)
         rows[f"{n:04d}"] = count(true, said)
     print(table(rows))
 

@@ -1,7 +1,8 @@
 import numpy as np
 
-from onball.people import people
+from onball.people import Known, people
 from onball.schema import FPS
+from onball.who import RULES, near_ball, who_acts
 
 KITS = {"a": (90, 0, -5, 85, 0, -3), "b": (45, 12, -48, 45, 5, -35), "ka": (50, 50, 20, 50, 30, 20),
         "kb": (75, -13, 45, 65, -20, 43), "ref": (15, 0, -5, 20, -2, 0), "post": (88, 0, -3, 88, 0, -3)}
@@ -98,3 +99,15 @@ def test_nobody_there():
     alone = np.array([3]), np.array([[10, 10, 20, 40, 0.9]]), np.full((1, 10), np.nan)
     r, t, _ = people([alone])[0]
     assert r.tolist() == [""] and t.tolist() == [-1]
+
+
+def test_chances_of_people_tell_who_acts():
+    """near_ball() may be given the chances in place of the colours. Who is in no team leaves the team open."""
+    boxes = np.array([[100, 100, 120, 150], [118, 100, 138, 150]], float)
+
+    def said(first, second):
+        near = [near_ball((112, 148), boxes, [3, 4], np.array([first, second]))] * 20
+        return who_acts([dict(type="pass", contact=10, success=None)], near, Known(), RULES)[0]
+    assert said((0.02, 0.98), (0.97, 0.03))[:2] == ("B", 3)
+    assert said((0, 0), (0, 0))[0] is None
+    assert said((np.nan, np.nan), (np.nan, np.nan))[0] is None
