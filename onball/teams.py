@@ -70,7 +70,10 @@ def _clothes(around, top, columns, box, part, ground):
 def _ground(around, columns):
     """What lies beside the player is the ground, whatever its colour in this light."""
     sides = np.concatenate([around[:, :columns[0]].reshape(-1, 3), around[:, columns[3]:].reshape(-1, 3)])
-    return np.median(sides, 0) if len(sides) else None
+    if not len(sides):
+        return None
+    sides, last = np.sort(sides, 0), len(sides) - 1        # the median: np.median takes three times as long for so few
+    return (sides[last // 2] + sides[len(sides) // 2]) / 2
 
 
 def shirt_colour(image, box):

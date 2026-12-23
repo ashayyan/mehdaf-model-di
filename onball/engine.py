@@ -287,7 +287,7 @@ def _place(scan, i):
     along, across = camera.to_metres(np.array([[x, y if scan.feet[i] is None else scan.feet[i]]]))[0]
     if not (abs(along) < camera.size[0] / 2 + BESIDE and abs(across) < camera.size[1] / 2 + BESIDE):     # or NaN
         return {}
-    return dict(x_m=round(float(along), 1), y_m=round(float(across), 1))
+    return dict(x_m=round(float(along), 1) + 0.0, y_m=round(float(across), 1) + 0.0)          # never -0.0
 
 
 def _length(path):
