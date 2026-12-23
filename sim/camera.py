@@ -27,3 +27,11 @@ def player_boxes(pose, feet, width, height, tall=1.85, wide=0.75):
     half = (low[:, 1] - top[:, 1]) * wide / tall / 2
     mid = (low[:, 0] + top[:, 0]) / 2
     return np.stack([mid - half, top[:, 1], mid + half, low[:, 1] + 0.08 * (low[:, 1] - top[:, 1])], 1)
+
+
+def ray(pose, pixels, width, height):
+    """The direction (k, 3) in which the camera sees a pixel. The other way round from project."""
+    pixels, pose = np.asarray(pixels, float), np.asarray(pose, float)
+    f = height / 2 / np.tan(np.radians(pose[7]) / 2)
+    d = np.stack([(pixels[:, 0] - width / 2) / f, (height / 2 - pixels[:, 1]) / f, np.full(len(pixels), -1.0)], 1)
+    return d @ _rotation(pose[:4]).T
