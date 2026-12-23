@@ -198,19 +198,14 @@ def paint(white, places, reach, scale, outward=0):
     return out
 
 
-def _outward(p, size, scale):
-    """1 or -1 for a line around the pitch: which side of it is outside. 0 for the lines inside."""
-    around = np.abs(np.abs(p).min(0) - np.array(size) / 2).min() < 1e-6
-    return around * np.sign((_across(p) * p).sum(1).mean() * scale.mean())
-
-
 def look(view, white, reach, step=1.0):
     """All places of the lines where paint is clear: metres, pixels where the view has them, across, distance."""
     out = []
     for p in lines(step, view.size):
         at, across = view.big(p), _across(p)
         scale = ((view.big(p + across / 2) - view.big(p - across / 2)) * _across(at)).sum(1)
-        off = paint(white, at, reach, np.abs(scale), _outward(p, view.size, scale))
+        around = np.abs(np.abs(p).min(0) - np.array(view.size) / 2).min() < 1e-6
+        off = paint(white, at, reach, np.abs(scale), around * np.sign((across * p).sum(1).mean() * scale.mean()))
         ok = np.isfinite(off)
         out.append(np.c_[p, at, _across(at), off][ok])
     return np.split(np.concatenate(out), [2, 4, 6], axis=1)
@@ -504,8 +499,8 @@ def miss(scene, i, image, reach=10):
         if inside.sum() < 4:
             continue
         p, at, across = p[inside], at[inside], across[inside]
-        scale = ((scene.image(i, p + across / 2) - scene.image(i, p - across / 2)) * _across(at)).sum(1)
-        off = paint(white, at, reach, np.abs(scale), _outward(p, scene.size, scale))
+        scale = np.abs(((scene.image(i, p + across / 2) - scene.image(i, p - across / 2)) * _across(at)).sum(1))
+        off = paint(white, at, reach, scale)
         out.append(np.c_[p, np.abs(off)][np.isfinite(off)])
     out = np.concatenate(out)
     return out[:, :2], out[:, 2]
