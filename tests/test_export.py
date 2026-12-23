@@ -1,0 +1,98 @@
+import csv
+import json
+import sys
+import types
+
+import numpy as np
+import pytest
+
+from onball import export
+from onball.export import stats_to_csv, to_csv, to_json
+from onball.schema import new_event
+from onball.stats import count_events
+
+
+def rows(path):
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_csv_has_every_column(tmp_path):
+    path = tmp_path / "أحداث المباراة.csv"
+    to_csv([new_event("pass", 754.26, team="A", player="محمد, صلاح", length="long", success=False, setpiece="corner",
+                      probs={"pass": 0.87654}, source="model"),
+            new_event("shot", 5, on_target=True, outcome="goal")], path)
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf")
+    first, second = rows(path)
+    assert first == {"time": "12:34.3", "seconds": "754.26", "team": "A", "player": "محمد, صلاح", "action": "pass",
+                     "length": "long", "successful": "no", "on target": "", "outcome": "", "restart": "corner",
+                     "confidence": "0.877", "source": "model"}
+    assert (second["time"], second["successful"], second["on target"]) == ("0:05.0", "", "yes")
+    assert second["outcome"] == "goal"
+    assert (second["team"], second["player"], second["confidence"]) == ("", "", "")
+
+
+def test_answers_that_do_not_apply_to_the_action_are_blank(tmp_path):
+    """A pass corrected to a shot can still carry the pass's length."""
+    to_csv([new_event("shot", 1, length="long", success=True, on_target=False, outcome="off_target"),
+            new_event("pass", 2, length="long", success=True, on_target=True, outcome="goal")], tmp_path / "e.csv")
+    keys = "length", "successful", "on target", "outcome"
+    assert [[r[k] for k in keys] for r in rows(tmp_path / "e.csv")] == [
+        ["", "", "no", "off_target"], ["long", "yes", "", ""]]
+
+
+def test_time_rounds_up_to_the_next_minute(tmp_path):
+    to_csv([new_event("pass", 59.96), new_event("pass", 5400)], tmp_path / "e.csv")
+    assert [r["time"] for r in rows(tmp_path / "e.csv")] == ["1:00.0", "90:00.0"]
+
+
+def test_json_round_trip(tmp_path):
+    path = tmp_path / "e.json"
+    event = new_event("pass", 1.5, player="محمد", probs={"pass": np.float32(0.5)})
+    to_json([event], path)
+    assert json.loads(path.read_text(encoding="utf-8")) == [event]
+    assert "محمد" in path.read_text(encoding="utf-8")
+
+
+def test_counts_table(tmp_path):
+    events = [new_event("pass", 1, team="A", player="10", length="long", success=True, setpiece="corner"),
+              new_event("pass", 2, team="A", player="7", length="short"),
+              new_event("shot", 3, team="A", on_target=True, outcome="goal"),
+              new_event("tackle", 4)]
+    path = tmp_path / "counts.csv"
+    stats_to_csv(count_events(events), path)
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf")
+    table = {(r["team"], r["player"], r["counted"]): r for r in rows(path)}
+    team = table["A", "all", "pass"]
+    assert [team[k] for k in ("total", "successful", "unsuccessful", "short", "medium", "long", "on target")] == [
+        "2", "1", "0", "1", "0", "1", ""]
+    shot = table["A", "all", "shot"]
+    assert [shot[k] for k in ("total", "successful", "on target", "off target", "goal")] == ["1", "", "1", "0", "1"]
+    assert table["A", "all", "restart: corner"]["total"] == "1"
+    assert table["A", "unknown", "shot"]["total"] == "1"
+    assert table["unknown", "all", "tackle"]["total"] == "1"
+    assert [k[:2] for k in table] == [("A", "all")] * 3 + [("A", "7"), ("A", "10"), ("A", "10"), ("A", "unknown"),
+                                                          ("unknown", "all"), ("unknown", "unknown")]
+
+
+@pytest.mark.parametrize("kept, first", [
+    ({"sList": ";", "sDecimal": ","}, "0:02.5;2,5;;10;pass;;;;;;0,5;model"),
+    ({"sList": ",", "sDecimal": "."}, "0:02.5,2.5,,10,pass,,,,,,0.5,model"),
+    ({}, "0:02.5,2.5,,10,pass,,,,,,0.5,model")])
+def test_excel_gets_the_signs_of_this_windows(tmp_path, monkeypatch, kept, first):
+    class Key:
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *_: None
+
+    def value(key, name):
+        if name not in kept:
+            raise FileNotFoundError(name)
+        return kept[name], 1
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(
+        HKEY_CURRENT_USER=1, OpenKey=lambda root, path: Key(), QueryValueEx=value))
+    monkeypatch.setattr(export, "sys", types.SimpleNamespace(platform="win32"), raising=False)
+    event = new_event("pass", 2.5, player="10", probs={"type": 0.5}, source="model")
+    to_csv([event], tmp_path / "e.csv")
+    assert (tmp_path / "e.csv").read_text("utf-8-sig").splitlines()[1] == first
+    stats_to_csv(count_events([event]), tmp_path / "c.csv")
+    assert (tmp_path / "c.csv").read_text("utf-8-sig").splitlines()[1].count(first[6]) == 13
