@@ -153,5 +153,10 @@ def derive_events(rec, fps):
                 kept = touches[j]["fn"] in PASSES | {SHOT} or after is None or after["team"] == t["team"]
                 add("carry", t, done, success=bool(kept),
                     length_m=float(np.linalg.norm(ball[done, :2] - ball[t["frame"], :2])))
+    kicks = [e for e in sorted(events, key=lambda e: e["frame"]) if e["type"] in ("pass", "shot")]
+    for restart in (0, *np.flatnonzero(np.diff(rec["score"], axis=0).any(1)) + 1):
+        first = next((e for e in kicks if e["frame"] >= restart), None)
+        if first:       # the simulator starts play with a run, not with a kick-off: nobody can say what this kick is
+            first["probs"] = {"setpiece": 0.0}
     order = {"interception": 0, "tackle": 0, "block": 0, "save": 0}
     return sorted(events, key=lambda e: (e["frame"], order.get(e["type"], 1)))

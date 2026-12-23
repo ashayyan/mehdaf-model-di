@@ -22,17 +22,19 @@ def _team_names(pred, truth, pairs):
 
 def exam(matches, tol_s=1.0):
     """matches = [(predicted events, true events)]. Everything a reader needs to judge the product."""
-    actions, rows, counts = {}, {k: [] for k in (*NAMES, "team")}, {}
+    actions, rows, counts, one_team = {}, {k: [] for k in (*NAMES, "team")}, {}, 0
     for pred, truth in matches:
         for kind, r in score(pred, truth, tol_s).items():
             a = actions.setdefault(kind, Counter())
             a.update({k: r[k] for k in ("matched", "truth", "predicted")})
         pairs = match_events(pred, truth, tol_s)
         names = _team_names(pred, truth, pairs)
+        one_team += max(Counter(truth[j]["team"] for _, j in pairs).values(), default=0)
         for i, j in pairs:
             rows["team"].append((names.get(pred[i]["team"]), truth[j]["team"]))
             for k, kinds in NAMES.items():
-                if truth[j]["type"] in kinds and (k == "setpiece" or truth[j][k] is not None):
+                known = truth[j].get("probs", {}).get(k, 1) >= 0.6 if k == "setpiece" else truth[j][k] is not None
+                if truth[j]["type"] in kinds and known:
                     sure = k != "setpiece" or pred[i].get("probs", {}).get(k, 1) >= 0.6
                     rows[k].append((pred[i][k] if sure else "unsure", truth[j][k]))
         for kind in {e["type"] for e in pred + truth}:
@@ -55,6 +57,8 @@ def exam(matches, tol_s=1.0):
             out["answers"][k] = dict(right=round(sum(g == t for g, t in said) / max(len(said), 1), 3),
                                      answered=round(len(said) / len(r), 3), of=len(r),
                                      always_most_common=round(Counter(t for _, t in r).most_common(1)[0][1] / len(r), 3))
+    if rows["team"]:       # the names are chosen per match, so the simplest answer may choose them too
+        out["answers"]["team"]["always_most_common"] = round(one_team / len(rows["team"]), 3)
     return out
 
 

@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("torch")
 pytest.importorskip("timm")
-from training.clips import Match, load_clip  # noqa: E402
+from training.clips import Match, load_clip, matches  # noqa: E402
 
 
 @pytest.fixture
@@ -58,3 +58,10 @@ def test_clips_of_one_style_look_alike(folder):
     b = load_clip(m, 4, 4, np.random.default_rng(2), style=7)
     assert np.array_equal(a["overview"][0], b["overview"][0])
     assert np.sign(a["facts"][0, 0]) == np.sign(b["facts"][0, 0])
+
+
+def test_exam_matches_stay_out_of_training_and_out_of_progress_checks(folder):
+    for name in ("0800", "0904"):
+        for end in (".img", ".npz"):
+            (folder / f"{name}{end}").write_bytes((folder / f"0100{end}").read_bytes())
+    assert [[m.name for m in matches(folder, train)] for train in (True, False)] == [["0100"], ["0800"]]

@@ -22,7 +22,8 @@ RESULTS
 the publisher is unknown, because the app is not signed. This version can do everything except training.
 
 **From the source, which can also train.** Install [Python 3.12](https://www.python.org/downloads/) and
-[Git](https://git-scm.com/downloads/win), then:
+[Git](https://git-scm.com/downloads/win). Then open **Command Prompt** (`cmd`, not PowerShell, which may refuse the
+`activate` line) and run:
 
 ```
 git clone https://github.com/ashayyan/mehdaf-model-di
@@ -32,6 +33,8 @@ py -3.12 -m venv .venv
 python -m pip install -e ".[windows,app]"
 onball-app
 ```
+
+Next time, only `cd mehdaf-model-di`, `.venv\Scripts\activate` and `onball-app` are needed.
 
 `windows` works with every graphics card that supports DirectX 12: AMD, NVIDIA and Intel. For NVIDIA you can install
 `nvidia` in its place to use CUDA, and `cpu` for no graphics card. Install only one of the three. Do not use
@@ -89,9 +92,9 @@ Training needs the source version and PyTorch, in the same `.venv`:
   cards the app still runs on the card, but training runs on the processor.
 - **No graphics card:** nothing special.
 
-Then `python -m pip install -e ".[windows,app,train]"` and start `onball-app` again.
+Then `python -m pip install -e ".[app,train]"` and start `onball-app` again.
 
-- **Train on my answers** needs 20 checked moments or more, takes minutes and works on any PC.
+- **Train on my answers** needs 20 confirmed actions or more ("No action" does not count towards them), takes minutes and works on any PC.
 - **Full training** also learns how your matches look. It is made for a graphics card and can take hours without one.
   Mark the ball in 20 pictures or more first, best where the circle was wrong. Afterwards analyse your matches again.
 
@@ -106,7 +109,9 @@ keep.
   such and can add actions that did not happen.
 - Players are followed while the camera sees them. After a cut, or when they leave the picture, the same player can get a
   new number. Teams are more reliable than players.
-- Nothing is guessed in silence: an answer that is less than 60% sure is left open and marked with `?`.
+- A length, a result or a start that is less than 60% sure is left open. An action that is less than 60% sure gets a `?`
+  in the list, but it is counted until you reject it. **Counts** can also show only the moments that you checked.
+- Kick-offs are counted as open play until the app has learned them from you (key 9): the simulated matches have none.
 - Joined recordings whose clock jumps can give wrong times. Convert such a file once with a video converter.
 
 ## How it works
@@ -130,7 +135,7 @@ Three small networks do the work. They are plain ONNX files and run through Dire
 | `sim`, `training` | making simulated matches and the first version of the networks from them |
 | `packaging` | building the Windows app |
 
-Tests: `python -m pip install -e ".[cpu,app,train,test]"`, then `python -m pytest -q`.
+Tests: in a new `.venv`, `python -m pip install -e ".[cpu,app,train,test]"`, then `python -m pytest -q`.
 
 The work of others in OnBall and its licences: [licences/THIRD-PARTY.md](licences/THIRD-PARTY.md). Only analyse and train
 on videos that you may use.

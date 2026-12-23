@@ -19,8 +19,8 @@ from onball.heatmaps import focal, targets
 from onball.nets import Locator
 from onball.schema import FRAME_H, FRAME_W
 from training.augment import Look, zoom_flip
+from training.clips import CHECKS, HELD_OUT
 
-HOLD_OUT = range(800, 1000)
 WINDOW = (320, 192)
 
 
@@ -65,7 +65,8 @@ class Pictures(IterableDataset):
             yield blob[starts[k]:ends[k]], (z["xy"][i] if z["seen"][i] else None), z["loc_boxes"][k]
 
     def files(self):
-        return [f for f in sorted(self.folder.glob("*.npz")) if (int(f.stem) in HOLD_OUT) != self.train]
+        return [f for f in sorted(self.folder.glob("*.npz"))
+                if (int(f.stem) not in HELD_OUT if self.train else int(f.stem) in CHECKS)]
 
     def one(self, name, k):
         """Picture k of a match, as load() gives it."""

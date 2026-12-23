@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from onball.locate import LAG, BallPath, crops, decode, smooth_ball
 
@@ -74,6 +75,14 @@ def test_the_moving_ball_wins_over_brighter_places_that_come_and_go():
         dets.append(seen((*rng.uniform((0, 0), (640, 360)), 0.8), (50 + 5 * t, 100, 0.4)))
     path = smooth_ball(dets)
     assert (np.abs(path[:, :2] - [(50 + 5 * t, 100) for t in range(100)]).max(1) < 1).mean() > 0.95
+
+
+@pytest.mark.parametrize("step, sure, spot", [(25, .95, None), (15, .6, None), (40, .95, None), (20, .9, .5), (25, .9, .3)])
+def test_a_fast_ball_is_followed_even_past_a_spot_that_looks_like_a_ball(step, sure, spot):
+    x = np.r_[np.full(20, 20.0), 20 + step * np.arange(1, 15), np.full(20, 20.0 + step * 14)]
+    dets = [seen(*sorted([(a, 100, sure)] + ([(300, 300, spot)] if spot else []), key=lambda p: -p[2])) for a in x]
+    path = smooth_ball(dets)
+    assert (np.abs(path[:, 0] - x) < 1).sum() >= len(x) - 1 and path[:, 3].sum() >= len(x) - 1
 
 
 def test_before_the_ball_is_ever_seen():

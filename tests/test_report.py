@@ -32,6 +32,16 @@ def test_team_names_are_matched_to_the_better_order_per_match():
     assert (r["answers"]["team"]["right"], r["answers"]["team"]["answered"]) == (1.0, .75)
 
 
+def test_the_team_baseline_may_also_choose_its_names_per_match():
+    r = exam([([guess(1), guess(5)], [truth(1), truth(5)]), ([guess(1), guess(5)], [truth(1, team=1), truth(5, team=1)])])
+    assert r["answers"]["team"]["always_most_common"] == 1
+
+
+def test_a_start_that_the_truth_does_not_know_is_not_examined():
+    r = exam([([guess(1), guess(5)], [truth(1, probs={"setpiece": 0.0}), truth(5, setpiece="corner")])])
+    assert r["answers"]["setpiece"]["of"] == 1
+
+
 def test_counts_are_compared_per_team():
     r = exam([([guess(1), guess(5), guess(9)], [truth(1), truth(5), truth(13, team=1)])])
     assert r["team_counts"]["pass"] == dict(truth=3, counted=3, off_by=2)

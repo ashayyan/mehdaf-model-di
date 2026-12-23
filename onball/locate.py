@@ -11,7 +11,7 @@ BALLS = 6                             # places per image that may be the ball
 MAX_PLAYERS, SAME_PLAYER = 40, 0.6    # boxes kept per image, overlap (IoU) that means one player seen twice
 BRIDGE = int(0.5 * FPS)               # images
 LAG = int(2 * FPS)                     # images after this one that help to decide where the ball is
-STEP, JUMP, MISS = 15.0, 4.0, 1.5     # cost of the path: 1 per STEP pixels, at most JUMP; MISS per image without the ball
+STEP, JUMP, MISS = 15.0, 4.0, 1.5     # cost of the path: 1 per STEP pixels off, at most JUMP; MISS per image without ball
 HIDDEN = 4                            # paths without the ball that are followed at once
 
 
@@ -70,6 +70,7 @@ class BallPath:
 
     def __init__(self):
         self.places, self.ages, self.costs = np.array([CENTRE]), np.array([LAG]), np.zeros(1)
+        self.speeds = np.zeros((1, 2))
         self.steps = []              # per open image: places (N, 3), where each path came from
         self.last, self.gap = np.array([*CENTRE, 0.0]), BRIDGE + 1     # last sight of the ball, images since then
 
@@ -91,14 +92,22 @@ class BallPath:
         return np.array(rows).reshape(-1, 4)
 
     def _extend(self, balls):
-        """One more image. A path goes to one of the balls, or on without a ball from where it was."""
-        away = np.hypot(*(balls[:, None, :2] - self.places[None, :, :2]).transpose(2, 0, 1))
-        cost = self.costs + np.minimum(away / (STEP * (1 + self.ages)), JUMP)
-        came = cost.argmin(1)
+        """One more image. A path goes to one of the balls, or on without a ball from where it was.
+
+        Staying in place and going on at the same speed are free; what costs is a change.
+        """
+        gone = 1 + self.ages
+        move = balls[:, None, :2] - self.places
+        off = np.minimum(np.linalg.norm(move, axis=2), np.linalg.norm(move - self.speeds * gone[:, None], axis=2))
+        change = np.minimum(off / (STEP * gone), JUMP)
+        came = (self.costs + change).argmin(1)
+        to = np.arange(len(balls)), came
+        speeds = np.where(change[to][:, None] < JUMP, move[to] / gone[came][:, None], 0)      # a jump is not a speed
         hidden = np.argsort(self.costs, kind="stable")[:HIDDEN]
-        costs = np.concatenate([cost.min(1) - np.log(balls[:, 2].clip(1e-3)), self.costs[hidden] + MISS])
+        costs = np.concatenate([(self.costs + change)[to] - np.log(balls[:, 2].clip(1e-3)), self.costs[hidden] + MISS])
         self.steps.append((balls, np.concatenate([came, hidden])))
         self.places = np.concatenate([balls[:, :2], self.places[hidden]])
+        self.speeds = np.concatenate([speeds, self.speeds[hidden]])
         self.ages = np.concatenate([np.zeros(len(balls), int), self.ages[hidden] + 1])
         self.costs = costs - costs.min()
 

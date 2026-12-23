@@ -7,6 +7,7 @@ import os
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 os.environ.setdefault("KMP_BLOCKTIME", "0")
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import cv2
 import numpy as np
 import torch
 
+from onball import engine, locate
 from onball.engine import _answers, analyse, sequence
 from onball.nets import Encoder, Locator, Temporal
 from onball.schema import ACTIONS
@@ -22,7 +24,14 @@ from training.clips import load_clip, matches
 from onball.onnx_export import export
 from training.tune import best_thresholds, temperature
 
-VALIDATION = range(800, 900)
+
+
+def work_folder(work, *checkpoints):
+    """A folder for vectors that only these networks and this way of following the ball give."""
+    parts = [*checkpoints, engine.__file__, locate.__file__]
+    folder = work / hashlib.sha256(b"".join(Path(p).read_bytes() for p in parts)).hexdigest()[:12]
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 @torch.no_grad()
@@ -62,7 +71,7 @@ def main():
     torch.set_num_threads(a.threads)
     torch.manual_seed(0)
     cv2.setNumThreads(1)
-    a.work.mkdir(parents=True, exist_ok=True)
+    a.work = work_folder(a.work, a.locator, a.encoder)
     a.models.mkdir(parents=True, exist_ok=True)
 
     locator, encoder = Locator(), Encoder()
@@ -99,9 +108,8 @@ def main():
 
     held = []
     for m in matches(a.prepared, False):
-        if int(m.name) in VALIDATION:
-            z = seen_by_engine(m.name)
-            held.append((m, z["features"], z["ball"], truth(a.prepared, m.name)))
+        z = seen_by_engine(m.name)
+        held.append((m, z["features"], z["ball"], truth(a.prepared, m.name)))
 
     def runs(answer):
         return [(answer(f, b)["action"], answer(f, b)["offset"], t) for _, f, b, t in held]
@@ -121,7 +129,7 @@ def main():
             z = np.concatenate([o[key][:m.n] for o, (m, *_) in zip(outs, held)])
             y = np.concatenate([m.answers[key][:len(o[key])] for o, (m, *_) in zip(outs, held)])
             meta["temperature"][key] = round(temperature(z, y), 3)
-    export(temporal, a.models / "temporal.onnx")
+    export(temporal.cpu(), a.models / "temporal.onnx")
     from onball.runtime import load
     net = load(a.models / "temporal.onnx", "cpu")
     meta["thresholds"] = best_thresholds(runs(lambda f, b: _answers(net, f, b, meta["temperature"])))

@@ -14,7 +14,7 @@ class Scene:
     def __init__(self, n=200):
         self.n, self.touches, self.path = n, [], []
         self.players = np.zeros((n, 2, 11, 2), np.float32) + 500.0    # far away unless placed
-        self.mode = np.zeros(n, np.int8)
+        self.mode, self.score = np.zeros(n, np.int8), np.zeros((n, 2), np.int16)
 
     def ball(self, frame, x, y=0.0, z=0.1):
         self.path.append((frame, x, y, z))
@@ -33,7 +33,7 @@ class Scene:
         t = np.arange(self.n)
         ball = np.stack([np.interp(t, p[:, 0], p[:, k]) for k in (1, 2, 3)], 1)
         return derive_events(dict(touches=np.array(self.touches, np.int32), ball=ball, players=self.players,
-                                  mode=self.mode), fps=25)
+                                  mode=self.mode, score=self.score), fps=25)
 
 
 def only(events, kind):
@@ -174,3 +174,12 @@ def test_kick_smothered_at_once_is_not_a_pass():
 def test_one_two_metre_pass_to_a_teammate_still_counts():
     s = Scene().ball(10, 0).ball(16, 1.5).touch(10, 0, 5, SHORT).touch(16, 0, 7, TRAP)
     assert only(s.events(), "pass")["success"] is True
+
+
+def test_the_first_kick_after_the_start_and_after_a_goal_has_no_known_start():
+    m = Scene().ball(0, -10).ball(100, 30)
+    for i, frame in enumerate((10, 30, 50, 70)):
+        m.touch(frame, 0, 3 + i, SHORT)
+    m.score[60:, 1] = 1
+    unknown = [e.get("probs") for e in m.events() if e["type"] == "pass"]
+    assert unknown == [{"setpiece": 0.0}, None, None, {"setpiece": 0.0}]

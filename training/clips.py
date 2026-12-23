@@ -7,6 +7,7 @@ from training.augment import Look
 
 ANSWERS = ("action", "offset", "length", "success", "on_target", "restart")
 HELD_OUT = range(800, 1000)
+CHECKS = range(800, 900)          # for a look at progress; the rest is only for the final exam
 
 
 class Match:
@@ -25,7 +26,8 @@ class Match:
 
 
 def matches(folder, train):
-    return [Match(f) for f in sorted(folder.glob("*.npz")) if (int(f.stem) in HELD_OUT) != train]
+    return [Match(f) for f in sorted(folder.glob("*.npz"))
+            if (int(f.stem) not in HELD_OUT if train else int(f.stem) in CHECKS)]
 
 
 def load_clip(match, start, length, rng, style=None):
