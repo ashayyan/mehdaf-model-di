@@ -107,8 +107,9 @@ def main():
                 np.save(f, featurise(encoder, m, int(m.name) * 10 + k))
                 print("features", f.name, flush=True)
             sequences.append(dict(x=np.load(f), targets=dict(m.answers), use=m.answers["action"] >= 0))
-        z = seen_by_engine(m.name)
-        sequences.append(as_seen(z["features"], z["ball"], m.answers))
+        if (a.rendered / f"match_{m.name}.mp4").exists():       # else only the true ball is known
+            z = seen_by_engine(m.name)
+            sequences.append(as_seen(z["features"], z["ball"], m.answers))
 
     held = []
     for m in matches(a.prepared, False):
