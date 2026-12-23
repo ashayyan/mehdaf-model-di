@@ -174,3 +174,18 @@ def test_players_who_turn_link_the_lit_and_the_shaded_side_of_a_shirt():
     said = TeamModel().fit(every, tracks=tracks).all_chances(every).argmax(1)
     right = (said == np.arange(1800) // 900).mean()
     assert max(right, 1 - right) > 0.95
+
+
+def test_players_who_are_followed_for_long_do_not_push_out_the_others():
+    """Without a break in the video one player alone may give more looks than are used."""
+    rng = np.random.default_rng(6)
+    kits = ((90, 0, -5), (85, 0, -3)), ((45, 12, -48), (45, 5, -35))
+    for long, short in ((1800, 1800), (4000, 150), (1100, 20)):
+        many = [long] * 4 + [short] * 18
+        every = np.concatenate([looks(*kits[i % 2], n, rng, rng.uniform(0, 0.3, n)) for i, n in enumerate(many)])
+        tracks = np.repeat(np.arange(22), many)
+        said = TeamModel().fit(every, tracks=tracks).all_chances(every).argmax(1)
+        right = (said == tracks % 2).mean()
+        assert max(right, 1 - right) > 0.95, (long, short)
+    alone = looks(*kits[0], 3200, rng, np.zeros(3200))
+    assert TeamModel().fit(alone, tracks=np.zeros(3200)).centres is None
