@@ -78,6 +78,11 @@ video -> 12.5 images/s at 640x360
   seen; the single best place per image does that in 73%.
 - The locator is also trained on parts of pictures around its own false alarms, and the temporal network also on what the
   engine really saw, mistakes included.
+- Team and player: the shirts of a match form two crowds of colour, each with its own spread; other colours are referee,
+  keepers and mistakes. Kits that cannot be told apart stay unknown. Everybody near the ball is weighed by how close they
+  were in the images around the contact, with weights learned from the simulator's true actors. Then the actions before
+  and after count too: after a pass that worked, the same team acts next. How much this tells is learned from matches
+  that no network has seen, because on its own lessons the engine makes no mistakes.
 - If the ball is not found, the crop stays at the last known place and the confidence input tells the network so.
 - Success is read from the seconds after the action, not from the key image.
 
@@ -119,7 +124,8 @@ sorted by how unsure the model is, counts, train button, export to CSV/JSON. Eve
 
 - Rules, counting, decoding, tracking, storage: unit tests.
 - Model: whole simulated matches kept apart from training, with their own kits, camera and light. Matches 800-899 are for
-  progress checks, tuning and thresholds. The final exam is on 904-907, which were never looked at before. Report per action:
+  progress checks, tuning and thresholds. The first exam, on 904-907, showed that too many
+  actions got no team. That led to the team model below, so the final exam is on four new matches, 908-911. Report per action:
   precision, recall and F1 within 1 s; accuracy of length, success and on target; error of the final counts.
 - Exported ONNX must match PyTorch. Windows app is built and started on a Windows machine in CI.
 - Real footage: reported as untested until the owner labels some.

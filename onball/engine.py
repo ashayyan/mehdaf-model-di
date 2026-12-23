@@ -17,14 +17,11 @@ from .spot import pick
 from .teams import TeamModel
 from .tracks import Tracker, is_cut, small
 from .video import VideoReader
+from .who import RULES, distances, near_ball, who_acts
 
 BATCH = 8                      # images through the image networks at once
 WINDOW, CONTEXT = 256, 64      # images per run of the temporal network; the outer ones only give context
 REACH = 1.0                    # largest distance from ball to feet, in body heights; enough for a header
-KICK, CARRY, WIN = (-1, -2, -3, 0), (2, 0, 1, 3, 4), (0, 1, 2)
-# Images around the contact that show who acts, clearest first. A kicked ball has often left the foot by the contact.
-AT_BALL = {"pass": KICK, "shot": KICK, "clearance": KICK, "carry": CARRY}
-AGREE = 0.7                    # share of those images, times the sureness of the shirt, needed to name a team
 SAMPLE_EVERY = 5               # images between looks at all shirts for the team colours
 
 
@@ -114,7 +111,7 @@ class _Scan:
         self.path = BallPath()
         self.features = [np.zeros((0, dim), np.float16)]
         self.ball = [np.zeros((0, 4))]
-        self.holder, self.holder_colour = [], []       # per image: the track at the ball or -1, and its shirt
+        self.holder, self.near = [], []                # per image: the track at the ball or -1, and who is near it
         self.shirts = [np.zeros((0, 3))]
 
     def add(self, images):
@@ -146,7 +143,7 @@ class _Scan:
         for (_, boxes, ids, colours), (x, y, _, valid) in zip(self.waiting, path):
             i = holder((x, y), boxes) if valid else None
             self.holder.append(-1 if i is None else int(ids[i]))
-            self.holder_colour.append(np.full(3, np.nan) if i is None else colours[i])
+            self.near.append(near_ball((x, y) if valid else None, boxes, ids, colours))
         self.ball.append(path)
         del self.waiting[:count]
 
@@ -155,12 +152,8 @@ def holder(ball, boxes):
     """Index of the box whose feet area is nearest to the ball, or None if nobody is near."""
     if not len(boxes):
         return None
-    x0, y0, x1, y1 = np.asarray(boxes, float)[:, :4].T
-    height = np.maximum(y1 - y0, 1)
-    dx = np.maximum(np.maximum(x0 - ball[0], ball[0] - x1), 0)
-    dy = np.maximum(np.maximum(y1 - height / 3 - ball[1], ball[1] - y1), 0)
-    away = np.hypot(dx, dy) / height
-    nearest = int((away + 0.1 * np.abs((x0 + x1) / 2 - ball[0]) / height).argmin())      # in two boxes: the central one
+    away, off = distances(ball, boxes)
+    nearest = int((away + 0.1 * off).argmin())         # in two boxes: the central one
     return nearest if away[nearest] <= REACH else None
 
 
@@ -197,10 +190,10 @@ def _events(answers, scan, meta):
 
     A restart of None with a high probability means open play.
     """
-    teams, numbers, events = TeamModel().fit(scan.shirts), {}, []
-    for track in scan.holder:      # numbered by who comes to the ball first, so that another action model, or a run
-        if track >= 0:             # that goes further, gives everybody the same name again
-            numbers.setdefault(track, len(numbers) + 1)
+    numbers, events = {}, []
+    for at_ball, (near, *_) in zip(scan.holder, scan.near):    # numbered by who comes to the ball first, so that another
+        for track in ([at_ball] if at_ball >= 0 else []) + sorted(near.tolist()):      # action model, or a run that goes
+            numbers.setdefault(track, len(numbers) + 1)                                # further, gives the same names
     for frame, time_s, action, prob in pick(answers["action"], answers["offset"], meta["thresholds"]):
         found, probs = {}, {"type": prob}
 
@@ -218,42 +211,17 @@ def _events(answers, scan, meta):
             answer("setpiece", (None, *RESTARTS), answers["restart"][frame])
         time_s = min(time_s, (scan.seen - 1) / FPS)
         contact = round(time_s * FPS)
-        found["team"], found["player"], probs["team"] = _who(scan, action, contact, teams, numbers)
         if scan.ball[contact, 3]:
             found["x"], found["y"] = (round(float(v), 1) for v in scan.ball[contact, :2])
         events.append(new_event(action, time_s, probs=probs, source="model", **found))
+    events.sort(key=lambda e: e["time_s"])
+    rules = meta.get("who", RULES)
+    acts = [dict(type=e["type"], contact=round(e["time_s"] * FPS), success=e["success"]) for e in events]
+    for e, (team, track, sure) in zip(events, who_acts(acts, scan.near, TeamModel().fit(scan.shirts), rules)):
+        e["team"], e["probs"]["team"] = team, sure
+        if track is not None:
+            e["player"] = f"{team}-{numbers[track]}"
     return events
-
-
-def _who(scan, action, contact, teams, numbers):
-    """(team, player, confidence) of the player at the ball. A player without a sure team is not named."""
-    track, share = _at_ball(scan, contact, AT_BALL.get(action, WIN))
-    team, conf = _team(scan, track, contact, teams)
-    conf *= share
-    if action == "tackle":         # the ball must come from an opponent; in a scramble nobody can tell
-        loser, _ = _team(scan, _at_ball(scan, contact, (-2, -3, -4))[0], contact, teams)
-        if loser in (None, team):
-            return None, None, conf
-    if team is None or conf < AGREE:
-        return None, None, conf
-    return team, f"{team}-{numbers[track]}", conf
-
-
-def _at_ball(scan, contact, steps):
-    """The track most often at the ball in the images contact + steps, and its share of those with anyone there."""
-    seen = [scan.holder[t] for t in (contact + s for s in steps) if 0 <= t < scan.seen and scan.holder[t] >= 0]
-    if not seen:
-        return None, 0.0
-    track = max(seen, key=seen.count)      # the first of equals
-    return track, seen.count(track) / len(seen)
-
-
-def _team(scan, track, contact, teams):
-    """Team of a track from its shirt within a second of the contact."""
-    near = range(max(contact - 12, 0), min(contact + 13, scan.seen))
-    colours = np.array([scan.holder_colour[t] for t in near if track is not None and scan.holder[t] == track])
-    colours = colours[np.isfinite(colours).all(1)] if len(colours) else colours
-    return teams.predict(np.median(colours, 0) if len(colours) else None)
 
 
 def _length(path):

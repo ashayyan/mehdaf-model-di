@@ -13,7 +13,7 @@ from onnx import TensorProto, helper, numpy_helper, save
 from onball import engine
 from onball.engine import analyse, holder, sequence
 from onball.schema import ACTIONS, FPS, RESTARTS
-from onball.teams import TeamModel
+from onball.who import near_ball
 
 GRASS, RED, BLUE, WHITE = (60, 120, 50), (200, 30, 40), (30, 60, 200), (255, 255, 255)
 SECONDS = 16
@@ -271,32 +271,26 @@ def test_holder_is_the_nearest_feet_within_reach():
 
 def at_ball(who):
     """A scan in which the letters say who has the ball in each image: a b (team A), x y (team B), - nobody."""
-    lab = {"a": (50, 60, 40), "b": (50, 60, 40), "x": (90, 0, 0), "y": (90, 0, 0), "-": (np.nan,) * 3}
-    return SimpleNamespace(seen=len(who), holder=["abxy".find(c) for c in who],
-                           holder_colour=[np.array(lab[c], float) for c in who])
+    lab = {"a": (50, 60, 40), "b": (50, 60, 40), "x": (90, 0, 0), "y": (90, 0, 0)}
+    near = [near_ball((5, 19), [(0, 0, 10, 20)] if c in lab else [], ["abxy".find(c)], [lab.get(c)]) for c in who]
+    return SimpleNamespace(seen=len(who), holder=["abxy".find(c) for c in who], near=near,
+                           shirts=np.array([lab[c] for c in who if c in lab], float))
 
 
-def test_who_acts():
-    teams, numbers = TeamModel(), {0: 1, 1: 2, 2: 3, 3: 4}
-    teams.fit(np.repeat([(50, 60, 40), (90, 0, 0)], 50, 0))
-    teams.set_reference("A", [(50, 60, 40)])
-
-    def who(action, scan, contact=6):
-        return engine._who(scan, action, contact, teams, numbers)[:2]
-    assert who("pass", at_ball("---aaax--xx")) == ("A", "A-1")       # the ball is already with the next player
-    assert who("interception", at_ball("aa----xxxxx")) == ("B", "B-3")
-    assert who("interception", at_ball("aa----xaaaa")) == (None, None)
-    assert who("tackle", at_ball("aaaaaayyyyy")) == ("B", "B-4")
-    assert who("tackle", at_ball("-yyyyyyyyyy")) == (None, None)     # won from whom?
-    assert who("carry", at_ball("------bbbbb")) == ("A", "A-2")
-    assert who("save", at_ball("-----------")) == (None, None)
-    assert who("pass", at_ball("aaaaaaaa"), contact=0) == ("A", "A-1")
+def test_a_version_without_learned_rules_still_names_who_acts():
+    scan = at_ball("a" * 30 + "x" * 30)
+    scan.ball = np.ones((60, 4))
+    answers = {"action": np.zeros((60, 9)), "offset": np.zeros(60)}
+    answers["action"][[10, 50], 1 + ACTIONS.index("save")] = 0.9
+    first, second = engine._events(answers, scan, {"thresholds": {"save": 0.5}, "unsure": 0.6})
+    assert {first["team"], second["team"]} == {"A", "B"} and first["probs"]["team"] > 0.9
+    assert [first["player"][1:], second["player"][1:]] == ["-1", "-2"]
 
 
 def test_names_do_not_depend_on_which_actions_are_found():
     """Confirmed events keep their names when a retrained model runs, so a name must go on meaning the same player."""
     scan = at_ball("a" * 20 + "b" * 20 + "x" * 20)
-    scan.shirts, scan.ball = np.array(scan.holder_colour), np.ones((60, 4))
+    scan.ball = np.ones((60, 4))
     answers = {"action": np.zeros((60, 9)), "offset": np.zeros(60)}
     answers["action"][[10, 30, 50], 1 + ACTIONS.index("clearance")] = 0.9, 0.8, 0.9
     answers["length"] = np.full((60, 3), 1 / 3)

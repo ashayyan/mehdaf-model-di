@@ -86,7 +86,10 @@ def main():
     export(temporal, a.models / "temporal.onnx")      # untrained; lets the engine run to give validation features
     meta = dict(version=a.version, feature_dim=encoder.dim, thresholds=dict.fromkeys(ACTIONS, 0.5), temperature={},
                 unsure=0.6)
-    (a.models / "meta.json").write_text(json.dumps(meta))
+    before = a.models / "meta.json"
+    if before.is_file() and "who" in (old := json.loads(before.read_text())):
+        meta["who"] = old["who"]
+    before.write_text(json.dumps(meta))
 
     def seen_by_engine(name):
         f = a.work / f"{name}_engine.npz"

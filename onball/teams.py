@@ -6,10 +6,13 @@ GROUND_NEAR = 8        # Lab distance under which a pixel is grass
 MIN_SHARE = 0.2        # part of the shirt area that must not be grass
 CLEAREST = 0.6         # part of the remaining pixels that is used
 LIGHT = 0.6            # brightness counts less than hue: half the pitch may lie in shadow
-RADIUS = 14            # in weighted Lab, to find where the colours crowd together
-REACH, REACH_LIMITS = 0.45, (12, 30)      # how far from its kit a player still counts, as part of the teams' distance
-APART = 26             # closer kits than this cannot be told apart safely
-SMALLEST = 0.15        # a second team smaller than this part of all shirts is a referee or keeper
+FINEST = 2.0           # smallest spread of the shirts of one team, in weighted Lab
+OTHERS = 0.1           # part of the shirts first taken for referee, keepers and mistakes
+UNEVEN = 3.0           # the spread of a team is at most this many times larger or smaller than the common one
+APART = 4.5            # teams closer than this, in units of their spread, are one crowd of shirts and not two
+DIMMER = (1, 0.9, 0.8, 0.7)    # a shirt in the shade: light and colour both shrink, here down to a third of the light
+DARK = np.array([16 * LIGHT, 0, 0])            # added to Lab, less light is a plain multiplication
+SMALLEST = 0.2         # a team has at least this part of all shirts
 SURE = 0.6
 
 
@@ -41,61 +44,78 @@ def shirt_colour(image, box):
 
 
 class TeamModel:
+    """Two crowds of shirt colours, and other colours spread evenly over what is seen."""
+
     def __init__(self):
-        self.centres = {}      # team -> weighted Lab
+        self.centres = None    # (2, 3) in weighted Lab, A first; None as long as there are not two teams
 
     @staticmethod
     def _space(colours):
         return np.asarray(colours, float).reshape(-1, 3) * (LIGHT, 1, 1)
 
+    def _parts(self, x, centres, spread, share, even):
+        """Density of A, of B and of the others at each colour."""
+        d = ((x[:, None] - centres) ** 2 / spread).sum(2)
+        crowd = np.exp(-d / 2) / np.sqrt((2 * np.pi) ** 3 * spread.prod(-1))
+        return np.concatenate([crowd, np.full((len(x), 1), even)], 1) * share
+
     def fit(self, colours):
-        """Find the two most common shirt colours. Leaves the teams unknown if there are not two clear ones."""
-        self.centres = {}
+        """Find the two teams among the shirts. Leaves them unknown if there are not two clear ones."""
+        self.centres, best = None, -np.inf
         x = self._space(colours)
-        x = x[np.isfinite(x).all(1)]
-        if len(x) > 1000:
-            x = x[np.random.default_rng(0).choice(len(x), 1000, replace=False)]
-        free = np.ones(len(x), bool)
-        for team in "AB":
-            if free.sum() <= SMALLEST * len(x):
-                break
-            near = np.linalg.norm(x[free, None] - x[None], axis=2) < RADIUS
-            centre = x[free][near.sum(1).argmax()]
-            for _ in range(5):
-                mine = np.linalg.norm(x - centre, axis=1) < RADIUS
-                centre = x[mine].mean(0)
-            if mine.sum() < SMALLEST * len(x):
-                break
-            self.centres[team] = centre
-            free &= np.linalg.norm(x - centre, axis=1) >= APART
-        if len(self.centres) == 2:              # the reach may be wider now that the distance between them is known
-            reach = max(self._reach(), RADIUS)
-            one, two = (x[np.linalg.norm(x - c, axis=1) < reach].mean(0) for c in self.centres.values())
-            # Letters go by colour, not by who is seen more, so that every run on a match gives the same ones.
-            most = np.abs(one - two).argmax()
-            self.centres = dict(zip("AB", (one, two) if one[most] > two[most] else (two, one)))
+        x, rng = x[np.isfinite(x).all(1)], np.random.default_rng(0)
+        if len(x) < 20:
+            return self
+        if len(x) > 3000:
+            x = x[rng.choice(len(x), 3000, replace=False)]
+        even = 1 / np.prod(np.ptp(x, 0) + 1)
+        for _ in range(12):                    # from several starts, because a start may end in a poor place
+            first = x[rng.integers(len(x))]
+            away = ((x - first) ** 2).sum(1) + 1e-9
+            centres = np.array([first, x[rng.choice(len(x), p=away / away.sum())]])
+            spread, share = x.var(0) / 4 + FINEST ** 2, np.array([(1 - OTHERS) / 2, (1 - OTHERS) / 2, OTHERS])
+            for turn in range(60):
+                parts = self._parts(x, centres, spread, share, even)
+                total = parts.sum(1)
+                parts /= total[:, None]
+                count = parts.sum(0) + 1e-9
+                centres = parts[:, :2].T @ x / count[:2, None]
+                squares = np.array([parts[:, k] @ (x - centres[k]) ** 2 for k in (0, 1)])
+                spread = np.maximum(squares.sum(0) / count[:2].sum(), FINEST ** 2)
+                if turn >= 30:                 # first one spread for both, so that no team swallows the other
+                    spread = np.maximum(np.clip(squares / count[:2, None], spread / UNEVEN, spread * UNEVEN), FINEST ** 2)
+                share = np.maximum(count / count.sum(), 0.02)
+                share /= share.sum()
+            fits = np.log(total).mean()
+            if share[:2].min() >= SMALLEST and fits > best:
+                best, found = fits, (centres, spread, share, even)
+        if best > -np.inf:
+            (one, two), spread, share, even = found
+            if ((one - two) ** 2 / spread.mean(0)).sum() >= APART ** 2 and not self._same_kit(one, two):
+                # Letters go by colour, not by who is seen more, so that every run on a match gives the same ones.
+                most = np.abs(one - two).argmax()
+                order = [0, 1] if one[most] > two[most] else [1, 0]
+                self.centres = found[0][order]
+                self.rest = spread[order], share[[*order, 2]], even
         return self
 
-    def _reach(self):
-        apart = np.linalg.norm(self.centres["A"] - self.centres["B"])
-        return float(np.clip(REACH * apart, *REACH_LIMITS)) if apart >= APART else 0.0
+    @staticmethod
+    def _same_kit(one, two):
+        """True if one colour is only the other in weaker light."""
+        bright, dim = sorted((one + DARK, two + DARK), key=lambda c: -c[0])
+        light = dim[0] / bright[0]
+        return light > 0.6 and np.linalg.norm(bright[1:] * light - dim[1:]) < 8
 
-    def set_reference(self, team, colours):
-        """Take the user's word for what `team` wears. The other team keeps the colour that fits least."""
-        colour = np.median(self._space(colours), 0)
-        others = sorted(self.centres.values(), key=lambda c: np.linalg.norm(c - colour))
-        self.centres = {team: colour}
-        if others:
-            self.centres["B" if team == "A" else "A"] = others[-1]
+    def chances(self, colour):
+        """Chance of team A and of team B. The rest up to 1 is somebody else, or not known."""
+        if colour is None or self.centres is None or not np.isfinite(colour).all():
+            return np.zeros(2)
+        x = self._space(colour)
+        parts = np.max([self._parts(x, (self.centres + DARK) * dim - DARK, *self.rest)[0] for dim in DIMMER], 0)
+        return parts[:2] / parts.sum()
 
     def predict(self, colour):
         """Return (team, confidence). The team is None when no team fits, or both do."""
-        reach = self._reach() if len(self.centres) == 2 else 0
-        if colour is None or not reach or not np.isfinite(colour).all():
-            return None, 0.0
-        x, spread = self._space(colour)[0], reach / 3
-        fit = {t: np.exp(-((x - c) ** 2).sum() / (2 * spread ** 2)) for t, c in self.centres.items()}
-        team = max(fit, key=fit.get)
-        nobody = np.exp(-0.5 * 3 ** 2)               # as likely as a team at the end of its reach
-        conf = float(fit[team] / (sum(fit.values()) + nobody))
-        return (team if conf >= SURE else None), conf
+        chances = self.chances(colour)
+        best = int(chances.argmax())
+        return ("AB"[best] if chances[best] >= SURE else None), float(chances[best])
