@@ -1,7 +1,7 @@
 """Teach the finder where the points of the pitch are. The finder itself does not change.
 
 python -m training.train_pitch look FINDER.pt FOLDER --data ST2 --sim SIM       pictures -> what the finder sees in them
-python -m training.train_pitch train FOLDER HEAD.pt --minutes 30                only the new head learns
+python -m training.train_pitch train FOLDER HEAD.pt --minutes 30 --grounds PAINTED --finder FINDER.pt    only the new head learns
 python -m training.train_pitch join FINDER.pt HEAD.pt OUT.onnx                  the finder with its new answer
 python -m training.train_pitch measure OUT.onnx --data ST2 --halves 850 851     metres off on real matches
 """
@@ -141,6 +141,29 @@ class Seen:
         return [torch.from_numpy(x[which].astype(np.float32)) for x in self.layers], torch.from_numpy(self.at[which])
 
 
+class Grounds:
+    """Pictures painted by training.grounds, seen through the finder's body while training runs: too many to store that."""
+
+    def __init__(self, folder, net):
+        self.files, self.net = [np.load(f) for f in sorted(Path(folder).glob("*[0-9].npz"))], net
+        self.files = [{k: z[k] for k in ("blob", "ends", "at")} for z in self.files]
+
+    @torch.no_grad()
+    def batch(self, many, rng):
+        images, places = [], []
+        for _ in range(many):
+            z = self.files[rng.integers(len(self.files))]
+            k = rng.integers(len(z["ends"]))
+            img = cv2.imdecode(z["blob"][z["ends"][k - 1] if k else 0:z["ends"][k]], 1)[..., ::-1]
+            at = z["at"][k]
+            if rng.random() < 0.5:
+                img, at = img[:, ::-1], at[FLIP] * [-1, 1] + [FRAME_W - 1, 0]
+            images.append(img.transpose(2, 0, 1))
+            places.append(at)
+        layers = self.net.body(self.net.norm(torch.from_numpy(np.stack(images)).float() / 255))
+        return list(layers[2:]), torch.from_numpy(np.float32(places))
+
+
 @torch.no_grad()
 def check(head, seen, which):
     """How many of the visible points are found, how many found ones are more than 12 pixels off, and the usual miss."""
@@ -157,7 +180,7 @@ def check(head, seen, which):
     return dict(found=found / there, wrong=float((miss > 12).mean()), pixels=float(np.median(miss)), marks=len(miss))
 
 
-def train(folder, out, minutes, batch, lr, matches=None, start=None):
+def train(folder, out, minutes, batch, lr, matches=None, start=None, grounds=None):
     seen, held = Seen(folder, "train"), Seen(folder, "check")
     pool = np.flatnonzero(np.isin(seen.match, matches)) if matches else np.arange(len(seen.match))
     torch.manual_seed(0)
@@ -169,7 +192,10 @@ def train(folder, out, minutes, batch, lr, matches=None, start=None):
     while (done := (time.process_time() - begin) / minutes / 60) < 1:
         for g in opt.param_groups:
             g["lr"] = lr * min(1, (step + 1) / 50) * (0.02 + 0.98 * 0.5 * (1 + np.cos(np.pi * done)))
-        parts, at = seen.batch(rng.choice(pool, batch, replace=False))
+        parts, at = seen.batch(rng.choice(pool, batch // 2 if grounds else batch, replace=False))
+        if grounds:
+            painted, there = grounds.batch(batch - batch // 2, rng)
+            parts, at = [torch.cat(x) for x in zip(parts, painted)], torch.cat([at, there])
         wrong = loss(head.raw(*parts), at)
         opt.zero_grad()
         wrong.backward()
@@ -241,6 +267,9 @@ def main():
     two.add_argument("--batch", type=int, default=32)
     two.add_argument("--lr", type=float, default=4e-3)
     two.add_argument("--start", type=Path, help="continue from this head")
+    two.add_argument("--grounds", type=Path, help="painted pictures of training.grounds: half of every batch")
+    two.add_argument("--finder", type=Path, help="the finder.pt to see them with, the one `look` was run with")
+    two.add_argument("--threads", type=int, default=1)
     two.add_argument("--matches", type=int, nargs="+", help="learn from these matches only")
     three = sub.add_parser("join")
     for name in ("finder", "head", "out"):
@@ -253,7 +282,13 @@ def main():
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
     if a.what == "train":
-        return train(a.folder, a.out, a.minutes, a.batch, a.lr, a.matches, a.start)
+        torch.set_num_threads(a.threads)
+        grounds = None
+        if a.grounds:
+            net = Locator().eval()
+            net.load_state_dict(torch.load(a.finder, weights_only=True))
+            grounds = Grounds(a.grounds, net)
+        return train(a.folder, a.out, a.minutes, a.batch, a.lr, a.matches, a.start, grounds)
     if a.what == "join":
         return export(join(a.finder, a.head), a.out)
     if a.what == "measure":

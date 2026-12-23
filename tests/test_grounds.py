@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from onball.pitch import points
+from onball.pitch import FLIP, points
 from onball.schema import FRAME_H, FRAME_W
 from training.grounds import ground, store
 
@@ -69,3 +69,18 @@ def test_stored_grounds_can_be_read_again(tmp_path):
     assert np.abs(second.astype(float) - seen(6)[0]).mean() < 12
     np.testing.assert_allclose(z["at"][1], seen(6)[1], atol=1e-3)
     assert len(list(tmp_path.iterdir())) == 1
+
+
+def test_painted_grounds_reach_the_training_through_the_finder(tmp_path):
+    """Half of them are mirrored: the points change sides and names with the picture."""
+    torch = pytest.importorskip("torch")
+    from onball.nets import Locator
+    from training.train_pitch import Grounds
+    store(tmp_path, 0, 3)
+    net = Locator().eval()
+    layers, at = Grounds(tmp_path, net).batch(16, np.random.default_rng(0))
+    assert [tuple(x.shape) for x in layers] == [(16, 24, 45, 80), (16, 48, 23, 40), (16, 576, 12, 20)]
+    assert not any(x.requires_grad for x in layers)
+    as_painted = [np.isclose(row, seen(s)[1], atol=1e-3, equal_nan=True).all() for row in at.numpy() for s in range(3)]
+    mirrored = [np.isclose(row[FLIP] * [-1, 1] + [FRAME_W - 1, 0], seen(s)[1], atol=1e-3, equal_nan=True).all() for row in at.numpy() for s in range(3)]
+    assert sum(as_painted) + sum(mirrored) == 16 and 0 < sum(mirrored) < 16
