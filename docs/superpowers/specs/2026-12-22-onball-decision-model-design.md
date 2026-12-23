@@ -39,8 +39,10 @@ Live streaming input, offside or tactics analysis, automatic real names for play
   ball, so in training matches half of the goal kicks become corners, some fouls become throw-ins and pressed defenders
   sometimes kick the ball away. Matches 900-903 are left as the simulator plays them. It has no real kick-off: what
   starts play there is not taught as anything.
-- One labelled real clip of 30 s is reachable (SoccerTrack v2 demo, CC BY 4.0). It is used as a check, never for
-  training: too short for a score, long enough to see whether the simulator-trained networks work on real pictures.
+- At first one labelled real clip of 30 s was reachable (SoccerTrack v2 demo, CC BY 4.0), used only as a check. Later the
+  owner got access to the whole set: ten matches from a fixed camera that sees the whole pitch. `training/soccertrack.py`
+  cuts a moving view out of it, as a cameraman would, and converts the labels. Version 2 of the networks learned from
+  six of these matches (1000-1011) together with simulated ones.
 - No GPU on the build machine. GPU paths can be written and checked for loading, not measured.
 - Passes last about 1.3 s (median) and long ones 2.4 s. 10-15 *consecutive* images cover 0.4-0.6 s, too short to see
   the outcome. Images after the action are kept at 10-15 but spaced to cover about 3 s.
@@ -129,7 +131,18 @@ sorted by how unsure the model is, counts, train button, export to CSV/JSON. Eve
   limit. After each change the exam moved to new matches: the final one is on 912-915. Report per action: precision,
   recall and F1 within 1 s; accuracy of length, success and on target; error of the final counts.
 - Exported ONNX must match PyTorch. Windows app is built and started on a Windows machine in CI.
-- Real footage: reported as untested until the owner labels some.
+- Real footage: matches 128057 and 132831 (950-953, both halves, 25 minutes each) are kept out of all training and tuning.
+  Two others (850-853) set the thresholds. New networks replace the old ones only when they are better there and still
+  work on the simulated exam. F1 within 0.5 s, all actions:
+
+  | Networks | Real, 950-953 | Simulated, 912-915 |
+  |---|---|---|
+  | Version 1, simulated matches only | 0.31 | 0.67 |
+  | Version 1, thresholds set on real matches | 0.32 | not measured |
+  | Version 2, simulated and real matches | 0.47 | 0.63 |
+  | Version 2, its guesses moved to wrong times (chance) | 0.14 | 0.16 |
+
+- Not measured: other stadiums and cameras, television pictures, moving cameras that a person steers.
 
 ## Left to the builder
 

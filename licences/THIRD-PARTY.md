@@ -19,6 +19,10 @@ Qt, PySide6 and FFmpeg are separate files in `_internal` and may be replaced by 
 Their source code: <https://code.qt.io>, <https://ffmpeg.org> and <https://github.com/PyAV-Org/pyav-ffmpeg>. PyAV also
 comes with the GPL encoders x264 and x265; the packaged app leaves them out.
 
-Not in the app, only used to make it: the simulated matches come from Google Research Football (Apache-2.0). The
-networks were trained on those pictures and on nothing else. A 30-second part of the SoccerTrack v2 demo
-(CC BY 4.0, Scott and others) was used to check them on real football.
+Not in the app, only used to make it. The networks were trained on these and on nothing else:
+
+- Simulated matches from Google Research Football (Apache-2.0).
+- Eight real matches of SoccerTrack v2 by Atom Scott and others, <https://github.com/AtomScott/SoccerTrack-v2>, licence
+  CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>. Changes made: a moving view was cut out of the whole-pitch
+  video, the ball track was refined, and the labels were corrected and converted. The other two matches were used only to
+  measure the result.
