@@ -36,6 +36,12 @@ def featurise(net, match, seed):
     return np.concatenate(parts)
 
 
+def as_seen(features, ball, answers):
+    """What the engine saw in a match, its mistakes included, with the true answers. The lengths may differ a little."""
+    n = min(len(features), len(answers["action"]))
+    return dict(x=sequence(features[:n], ball[:n]), targets={k: v[:n] for k, v in answers.items()}, use=np.ones(n, bool))
+
+
 def truth(prepared, name):
     """True events of a match in the schema's words."""
     events = json.loads((prepared / f"{name}.events.json").read_text())
@@ -64,12 +70,21 @@ def main():
     encoder.load_state_dict(torch.load(a.encoder, weights_only=True)["net"])
     encoder.eval()
     temporal = Temporal(encoder.dim)
+    save_half(locator, a.models / "locator.pt")       # full training on the user's matches starts from these
+    save_half(encoder, a.models / "encoder.pt")
     export(locator, a.models / "locator.onnx")
     export(encoder, a.models / "encoder.onnx")
     export(temporal, a.models / "temporal.onnx")      # untrained; lets the engine run to give validation features
     meta = dict(version=a.version, feature_dim=encoder.dim, thresholds=dict.fromkeys(ACTIONS, 0.5), temperature={},
                 unsure=0.6)
     (a.models / "meta.json").write_text(json.dumps(meta))
+
+    def seen_by_engine(name):
+        f = a.work / f"{name}_engine.npz"
+        if not f.exists():
+            done = analyse(a.rendered / f"match_{name}.mp4", a.models, "cpu", cache=f)
+            print(f"features {f.name} {done.seconds:.0f} s", flush=True)
+        return np.load(f)
 
     sequences = []
     for m in matches(a.prepared, True):
@@ -79,15 +94,13 @@ def main():
                 np.save(f, featurise(encoder, m, int(m.name) * 10 + k))
                 print("features", f.name, flush=True)
             sequences.append(dict(x=np.load(f), targets=dict(m.answers), use=np.ones(m.n, bool)))
+        z = seen_by_engine(m.name)
+        sequences.append(as_seen(z["features"], z["ball"], m.answers))
 
     held = []
     for m in matches(a.prepared, False):
         if int(m.name) in VALIDATION:
-            f = a.work / f"{m.name}_engine.npz"
-            if not f.exists():
-                analyse(a.rendered / f"match_{m.name}.mp4", a.models, "cpu", cache=f)
-                print("features", f.name, flush=True)
-            z = np.load(f)
+            z = seen_by_engine(m.name)
             held.append((m, z["features"], z["ball"], truth(a.prepared, m.name)))
 
     def runs(answer):
