@@ -10,7 +10,7 @@ pytest.importorskip("timm")
 torch.set_num_threads(2)
 from onball.nets import Locator, PitchFinder, PitchHead  # noqa: E402
 from onball.onnx_export import export  # noqa: E402
-from onball.pitch import FLIP, POINTS, marks, points  # noqa: E402
+from onball.pitch import EVERY, FLIP, POINTS, marks, points  # noqa: E402
 from training import train_pitch as t  # noqa: E402
 
 
@@ -26,11 +26,11 @@ def test_the_finder_says_exactly_the_same_with_the_new_head():
     old = Locator().eval()
     new = PitchFinder().eval()
     new.load_state_dict(old.state_dict(), strict=False)
-    x = torch.rand(2, 3, 360, 640)
+    x = torch.rand(5, 3, 360, 640)
     with torch.no_grad():
         a, b = old(x), new(x)
     assert all(torch.equal(p, q) for p, q in zip(a, b)) and len(b) == 4
-    assert b[3].shape == (2, POINTS, 45, 80) and float(b[3].flatten(2).sum(2).max()) <= 1.0001
+    assert b[3].shape == (1 + 4 // EVERY, POINTS, 45, 80) and float(b[3].flatten(2).sum(2).max()) <= 1.0001
 
 
 def test_the_exported_finder_says_the_same_too(tmp_path):
@@ -38,13 +38,13 @@ def test_the_exported_finder_says_the_same_too(tmp_path):
     net, options = PitchFinder().eval(), ort.SessionOptions()
     options.intra_op_num_threads = 2
     export(net, tmp_path / "m.onnx")
-    x = np.random.default_rng(0).random((2, 3, 360, 640), np.float32)
+    x = np.random.default_rng(0).random((5, 3, 360, 640), np.float32)
     session = ort.InferenceSession(str(tmp_path / "m.onnx"), options, providers=["CPUExecutionProvider"])
     assert [o.name for o in session.get_outputs()] == ["ball", "player", "box", "pitch"]
     with torch.no_grad():
         want = net(torch.from_numpy(x))
     for got, w in zip(session.run(None, {"image": x}), want):
-        assert np.abs(got - w.numpy()).max() < 2e-3
+        assert got.shape == w.shape and np.abs(got - w.numpy()).max() < 2e-3
 
 
 def test_marks_read_back_what_training_asks_for():

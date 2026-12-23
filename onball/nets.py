@@ -4,7 +4,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from .pitch import POINTS
+from .pitch import EVERY, POINTS
 from .schema import ACTIONS, LENGTHS, RESTARTS
 
 BACKBONE = "mobilenetv3_small_100"
@@ -109,7 +109,10 @@ class PitchHead(nn.Module):
 
 
 class PitchFinder(Locator):
-    """The finder with the points of the pitch as a fourth answer. The other three stay exactly as they are."""
+    """The finder with the points of the pitch as a fourth answer, for one of EVERY images of the batch.
+
+    The other three answers stay exactly as they are.
+    """
     outputs = ("ball", "player", "box", "pitch")
 
     def __init__(self, width=48, weights=None):
@@ -119,7 +122,7 @@ class PitchFinder(Locator):
     def forward(self, image):
         layers = self.body(self.norm(image))
         ball, player, box = self._read(layers)
-        return ball.sigmoid(), player.sigmoid(), box, self.pitch(*layers[2:])
+        return ball.sigmoid(), player.sigmoid(), box, self.pitch(*(x[::EVERY] for x in layers[2:]))
 
 
 class Encoder(nn.Module):

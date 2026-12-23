@@ -9,6 +9,7 @@ import numpy as np
 from .schema import FRAME_H, FRAME_W
 
 SIZE = (105.0, 68.0)                   # the usual pitch; real ones differ by some metres
+EVERY = 4                              # the finder looks for the pitch in one image of so many
 STRIDE = 8                             # pixels per cell of the map with the points
 AROUND = 3                             # cells around the best one that belong to a mark
 SEEN = 0.15                            # share of a point's map that must lie there
@@ -100,7 +101,7 @@ def _straight(xy, bends):
 def _bent(u, bends):
     """The way back from _straight."""
     q = u.copy()
-    for _ in range(8):
+    for _ in range(6):
         x2, r2 = np.minimum(q[:, 0] ** 2, 2), np.minimum((q ** 2).sum(1), 2)
         q = np.stack([u[:, 0], u[:, 1] - bends[1] * x2], 1) / (1 + bends[0] * r2)[:, None]
     return q * HALF + MIDDLE
@@ -132,16 +133,15 @@ class Camera:
 
 NUMBERS = 12                           # of a camera
 START = np.array([0.02, -0.01]), np.array([0.04, 0.02])        # usual bends and how much they vary
-SIZES = np.array([2.0, 2.0])           # metres by which pitches differ from the usual size
-SIZE_KNOWN = 0.3                       # metres; nothing makes the size surer than this
-MARK, PAINT = 2.0, 2.0                 # pixels that a point and a place on a line are off for reasons nobody knows
+SIZE_FREE, SIZE_PACE = 1.0, 0.02       # metres by which one image may want another size, and how much of that is believed
+MARK, PAINT = 3.0, 2.0                 # pixels that a point and a place on a line are off for reasons nobody knows
 FAR, OFF = 3.0, 2.0                    # how many times its usual error a point, a place on a line may be off and still count
 REACH = 8                              # pixels beside its place in which a line is looked for
 CLEAR = 0.05                           # how much brighter paint is than the grass beside it
 FEWEST = 5                             # points that must agree on a new camera
 TURNS = 3                              # steps towards the likeliest camera
 LOST = 4                               # images in a row whose points deny the camera, after which it is given up
-KEEP, STEADY = 0.95, 0.4               # part of its speed a camera keeps, and how fast the known speed follows the real one
+STEADY = 0.5                           # how fast the known speed of a camera follows the real one
 # how a picture moves: aside, down, closer, rolling, two leanings, stretched, skewed; and how much of it is a surprise
 WAYS = np.zeros((8, 3, 3))
 WAYS[0, 0, 2] = WAYS[1, 1, 2] = 1
@@ -150,7 +150,7 @@ WAYS[3, [0, 1], [1, 0]] = -1, 1
 WAYS[4, 2, 0] = WAYS[5, 2, 1] = 1
 WAYS[6, [0, 1], [0, 1]] = 1, -1
 WAYS[7, 0, 1] = 1
-SURPRISE = np.array([0.02, 0.01, 0.01, 0.002, 0.004, 0.004, 0.002, 0.002])
+SURPRISE = np.array([0.05, 0.03, 0.03, 0.003, 0.01, 0.01, 0.004, 0.004])
 BENDS = 0.001                          # how much the bends change from one image to the next
 
 
@@ -194,12 +194,12 @@ def _slope(x, places):
 class Follower:
     """The camera of each image from the finder's marks and the white lines, one image after the other, without delay.
 
-    A camera is known with an uncertainty that grows while the picture moves and shrinks with every mark and line seen. What
-    was learned about the size of the pitch is kept through cuts.
+    A camera is known with an uncertainty that grows while the picture moves and shrinks with every mark and line seen.
+    The size of the pitch is learned slowly and kept through cuts.
     """
 
     def __init__(self):
-        self.size, self.size_off = np.array(SIZE), np.diag(SIZES ** 2)
+        self.size = np.array(SIZE)
         self.reset()
 
     def reset(self):
@@ -209,25 +209,33 @@ class Follower:
     def add(self, heat, image):
         """The finder's map (POINTS, h, w) and the image -> Camera, or None if the pitch cannot be told."""
         which, xy, spread, share = marks(heat)
-        spread = spread / share[:, None, None] + MARK ** 2 * np.eye(2)
-        pull = np.linalg.inv(np.linalg.cholesky(spread)) * HALF                  # misses -> numbers of usual errors
+        wide, way = np.linalg.eigh(spread)                                       # a sharp mark is one cell wide
+        wide = np.sqrt((wide - STRIDE ** 2).clip(0) / share[:, None] + MARK ** 2)
+        pull = way.transpose(0, 2, 1) / wide[:, :, None] * HALF                  # misses -> numbers of usual errors
         seen, image = (which, xy, pull, share), cv2.blur(image, (3, 3))
         if self.x is not None:
             before = self.x.copy()
             self._go_on()
             self._learn(seen, image)
-            agree = self._agree(seen)
-            self.denied = self.denied + 1 if agree < 0.5 else 0
+            self.denied = self.denied + 1 if self._agree(seen) < 0.5 else 0
             if self.denied >= LOST or not self._possible():
                 self.reset()
             else:
                 self._measure_speed(before)
-        if self.x is None and not self._begin(seen, image):
+        if (self.x is None or self.denied) and not self._begin(seen, image) and self.x is None:
             return None
         return self._camera(self._agree(seen))
 
+    def ahead(self):
+        """Where the camera will be at the next look if it goes on as it did."""
+        h = _plane(self.x)
+        h = h + self.speed @ h
+        return np.r_[(h / h[2, 2]).ravel()[:8], self.x[8:]]
+
     def _begin(self, seen, image):
+        """A camera from this image alone. If there is none, or it is no better, everything stays as it was."""
         which, xy, pull, _ = seen
+        old, agreed = dict(vars(self)), self._agree(seen) if self.x is not None else 0
         if len(which) < FEWEST:
             return False
         bends = START[0]
@@ -236,25 +244,24 @@ class Follower:
         if h is None or good.sum() < FEWEST or abs(h[2, 2]) < 1e-6:
             return False
         self.x = np.r_[(h / h[2, 2]).ravel()[:8], bends, self.size]
-        self.off = np.diag(np.r_[np.full(8, 25.0), START[1] ** 2, 0, 0])
-        self.off[10:, 10:] = self.size_off
+        self.off = np.diag(np.r_[np.full(8, 25.0), START[1] ** 2, SIZE_FREE ** 2, SIZE_FREE ** 2])
         self.speed, self.denied, self.blind = np.zeros((3, 3)), 0, 0
         self._learn(seen, image, 3)
-        if not self._possible() or self._agree(seen) < 0.6:
-            self.reset()
-            return False
-        return True
+        if self._possible() and self._agree(seen) > max(agreed, 0.6):
+            return True
+        vars(self).update(old)
+        return False
 
     def _go_on(self):
         """The camera most likely moves on as it did."""
         h = _plane(self.x)
         ways = WAYS @ h
         ways = (ways - ways[:, 2:, 2:] * h).reshape(8, 9)[:, :8]
-        moved = h + KEEP * self.speed @ h
-        self.x[:8] = (moved / moved[2, 2]).ravel()[:8]
+        self.x = self.ahead()
         self.off[:8, :8] += (ways * (SURPRISE[:, None] * (1 + self.blind / 4)) ** 2).T @ ways
         self.off[[8, 9], [8, 9]] += BENDS ** 2
-        self.off[[10, 11], [10, 11]] = np.maximum(self.off[[10, 11], [10, 11]], SIZE_KNOWN ** 2)
+        self.x[10:], self.off[10:], self.off[:, 10:] = self.size, 0, 0
+        self.off[[10, 11], [10, 11]] = SIZE_FREE ** 2
 
     def _measure_speed(self, before):
         """How the picture moved since the last image, smoothed."""
@@ -271,7 +278,7 @@ class Follower:
             painted = self._paint(image)
             self._solve(start, [marked, (*painted, OFF)])
         self.blind = self.blind + 1 if len(which) < 2 and len(painted[1]) < 10 else 0
-        self.size, self.size_off = self.x[10:].copy(), self.off[10:, 10:].copy()
+        self.size = self.size + SIZE_PACE * (self.x[10:] - self.size)
 
     def _solve(self, start, evidence):
         """The likeliest camera, given the one expected and the evidence: (places, usual errors, how far off still counts)."""
@@ -292,19 +299,20 @@ class Follower:
 
     def _paint(self, image):
         """White paint near the lines of this camera: (metres, moves, pixels) and the direction across each line."""
-        camera = Camera(self.x)
-        place, step = LINES + LINES_MOVE * (self.x[10:] - SIZE), ALONG
-        at = camera.to_image(place)
-        in_it = np.flatnonzero(((at > REACH) & (at < [FRAME_W - REACH, FRAME_H - REACH])).all(1))
-        at = at[in_it]
-        along = camera.to_image(place[in_it] + step[in_it]) - at
-        across = np.stack([-along[:, 1], along[:, 0]], 1) / np.maximum(np.linalg.norm(along, axis=1), 1e-6)[:, None]
-        other = np.stack([-step[in_it, 1], step[in_it, 0]], 1)
-        scale = np.abs(((camera.to_image(place[in_it] + other) - at) * across).sum(1))          # pixels of a metre
-        slope = (across[:, None] @ _slope(self.x, (LINES[in_it], LINES_MOVE[in_it], at)))[:, 0] * HALF
-        off = ridge(image, at, across, scale, 2 + 2 * np.sqrt(((slope @ self.off) * slope).sum(1)))
-        ok = _neighbours(off, in_it)
-        found = LINES[in_it[ok]], LINES_MOVE[in_it[ok]], at[ok] + across[ok] * off[ok, None]
+        u, depth, _ = _look(self.x, LINES, LINES_MOVE)
+        near = np.flatnonzero((np.abs(u) < 1.5).all(1))
+        at = _bent(u[near], self.x[8:10])
+        inside = ((at > REACH) & (at < [FRAME_W - REACH, FRAME_H - REACH])).all(1)
+        near, at = near[inside], at[inside]
+        h = _plane(self.x)
+        turn = (h[:2, :2] - u[near][:, :, None] * h[2, :2]) * (HALF / UNIT / depth[near])[:, None, None]        # pixels of a metre
+        along, beside = ((turn @ d[:, :, None])[:, :, 0] for d in (ALONG[near], ALONG[near][:, ::-1] * [-1, 1]))
+        across = along[:, ::-1] * [-1, 1] / np.maximum(np.hypot(along[:, 0], along[:, 1]), 1e-6)[:, None]
+        slope = (across[:, None] @ _slope(self.x, (LINES[near], LINES_MOVE[near], at)))[:, 0] * HALF
+        reach = 2 + 2 * np.sqrt(((slope @ self.off) * slope).sum(1))
+        off = ridge(image, at, across, np.abs((beside * across).sum(1)), reach)
+        ok = _neighbours(off, near)
+        found = LINES[near[ok]], LINES_MOVE[near[ok]], at[ok] + across[ok] * off[ok, None]
         return found, across[ok][:, None] * HALF / PAINT
 
     def _agree(self, seen):
@@ -347,6 +355,56 @@ DOUBT, LEAST = 3.0, 0.2                # metres of error that make a camera doub
 GRID = np.stack(np.meshgrid(np.linspace(40, 600, 6), np.linspace(60, 330, 4)), -1).reshape(-1, 2)
 
 
+class PitchPath:
+    """The camera, or None, of every image of a video, from marks in one of EVERY. At most EVERY - 1 images late."""
+
+    def __init__(self):
+        self.follower, self.seen, self.open = Follower(), 0, []
+        self.last = self.next = None                   # the camera of the last look, and as it will be at the next
+
+    def add(self, heats, images, cuts):
+        """Images in order, whether each is the first after a cut, and the maps of number 0, EVERY, 2 EVERY ...
+
+        Returns the cameras that have become final, one for each image.
+        """
+        out, heats = [], iter(heats)
+        for image, cut in zip(images, cuts):
+            self.open.append(cut)
+            if cut:
+                self.follower.reset()
+            if self.seen % EVERY == 0:
+                out += self._settle(self.follower.add(next(heats), image))
+            self.seen += 1
+        return out
+
+    def finish(self):
+        """The cameras that are still open."""
+        out, self.open = self._between(None, [*self.open, False]), []
+        return out
+
+    def _settle(self, new):
+        """The skipped images and the one that was just looked at."""
+        out = [*self._between(new, self.open), new]
+        self.open, self.last = [], new
+        self.next = new and Camera(self.follower.ahead(), new.sure)
+        return out
+
+    def _between(self, new, cuts):
+        """A skipped image lies between its neighbours. In front of a cut it goes on as before, after one it is like the next.
+
+        cuts: for the skipped images and the new one, whether a cut is in front of it.
+        """
+        out = []
+        for k in range(1, len(cuts)):
+            old = None if any(cuts[:k]) else self.last
+            later = self.next if new is None or any(cuts[k:]) else new
+            if old:
+                out.append(Camera(old.x + k / EVERY * (later.x - old.x), min(old.sure, later.sure)))
+            else:
+                out.append(None if any(cuts[k:]) else new)
+        return out
+
+
 def _neighbours(off, number):
     """Which of the places have paint that goes on at the same distance beside a place next to them."""
     same = (np.abs(np.diff(off)) < 1) & (np.diff(number) == 1)
@@ -359,7 +417,8 @@ def ridge(image, at, across, scale, reach):
     It must be a narrow bright strip with darker, green ground on both sides. scale is the pixels of a metre there,
     reach how far beside the place to look.
     """
-    steps = np.arange(-REACH, REACH + 0.1, 1)
+    reach = np.clip(reach, 3, REACH)
+    steps = np.arange(-np.ceil(reach.max(initial=3)), np.ceil(reach.max(initial=3)) + 1)
     side = np.clip(0.3 * scale, 2.5, 7)                    # from the middle of the paint to the grass beside it
     shift = steps + np.stack([0 * side, -side, side])[:, :, None]                # (3, k, steps)
     spots = (at[:, None] + across[:, None] * shift[..., None]).astype(np.float32).reshape(-1, len(steps), 2)
@@ -368,7 +427,7 @@ def ridge(image, at, across, scale, reach):
     c = cv2.remap(image, spots, None, cv2.INTER_LINEAR).astype(np.float32).reshape(3, len(at), len(steps), 3)
     dark = np.log(c.min(3) + 15)
     green = (c[..., 1] >= c[..., 0] * 0.8) & (c[..., 1] >= c[..., 2] * 0.8)
-    strip = np.where(green.all(0) & (np.abs(steps) <= np.maximum(reach, 3)[:, None]), dark[0] - np.maximum(dark[1], dark[2]), -1)
+    strip = np.where(green.all(0) & (np.abs(steps) <= reach[:, None]), dark[0] - np.maximum(dark[1], dark[2]), -1)
     best, k = strip.argmax(1), np.arange(len(at))
     other = np.where(np.abs(steps - steps[best][:, None]) > np.maximum(side, 3)[:, None], strip, 0).max(1)
     good = (strip[k, best] > CLEAR) & (other < 0.6 * strip[k, best]) & (best > 0) & (best < len(steps) - 1)

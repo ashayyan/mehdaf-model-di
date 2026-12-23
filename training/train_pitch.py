@@ -18,7 +18,7 @@ import torch
 
 from onball.nets import Locator, PitchFinder, PitchHead
 from onball.onnx_export import export
-from onball.pitch import FLIP, POINTS, STRIDE, Follower, marks, points
+from onball.pitch import FLIP, POINTS, STRIDE, PitchPath, marks, points
 from onball.runtime import load
 from onball.schema import FRAME_H, FRAME_W
 from training.augment import Look
@@ -204,22 +204,23 @@ def compare(camera, s, i):
     return out
 
 
-def measure(net, video, s, runs=6, length=50):
-    """Follow a few runs of images of a video. Returns metres off for players and lines, and the images with an answer."""
-    cap, players, on_lines, said, seen = cv2.VideoCapture(str(video)), [], [], 0, 0
-    follower = Follower()
+def measure(net, video, s, runs=6, length=48):
+    """Follow a few runs of images of a video, as the engine would.
+
+    Returns metres off for players and lines, and the numbers of images with an answer and of all.
+    """
+    cap, off, said, path = cv2.VideoCapture(str(video)), [], 0, PitchPath()
     for start in np.linspace(0.04, 0.93, runs) * len(s.window):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(start))
-        follower.reset()
-        for i in range(int(start), int(start) + length):
-            image = cap.read()[1][..., ::-1].copy()
-            heat = net(image.transpose(2, 0, 1)[None].astype(np.float32) / 255)[3][0]
-            camera, seen = follower.add(heat, image), seen + 1
-            if camera:
-                said += 1
-                for out, off in zip((players, on_lines), compare(camera, s, i)):
-                    out.append(off)
-    return np.concatenate(players), np.concatenate(on_lines), said, seen
+        cameras = []
+        for a in range(0, length, 8):
+            images = [cap.read()[1][..., ::-1].copy() for _ in range(8)]
+            heats = net(np.stack(images).transpose(0, 3, 1, 2).astype(np.float32) / 255)[3]
+            cameras += path.add(heats, images, [a + k == 0 for k in range(8)])
+        cameras += path.finish()
+        off += [compare(c, s, i) for i, c in enumerate(cameras, int(start)) if c]
+        said += sum(c is not None for c in cameras)
+    return *(np.concatenate(x) for x in zip(*off)), said, runs * length
 
 
 def main():

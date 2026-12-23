@@ -112,7 +112,8 @@ def test_nothing_is_said_without_a_pitch():
     assert f.add(empty, grass) is None
     f.add(*picture(true)[::-1])
     said = [f.add(empty, grass) for _ in range(25)]
-    assert said[0] is not None and said[-1] is None and said[0].sure > said[3].sure
+    sure = [c.sure if c else 0 for c in said]
+    assert sure[0] > 0 and sure == sorted(sure, reverse=True) and not any(said[1000 // 80 // p.EVERY + 2:])     # a good second
 
 
 def test_a_camera_that_shows_no_line_at_all_is_no_reason_to_fail():
@@ -124,8 +125,41 @@ def test_a_camera_that_shows_no_line_at_all_is_no_reason_to_fail():
 
 def test_the_size_of_the_pitch_is_learned_and_survives_a_cut():
     f = p.Follower()
-    for i in range(40):
-        got = f.add(*picture(pose((-26 + i, 0), 1.3, size=(101, 64)))[::-1])
-    assert got.size == pytest.approx((101, 64), abs=0.7)
+    shown = [picture(pose((x, 0), 1.3, size=(101, 64)))[::-1] for x in range(-26, 27, 4)]
+    for _ in range(20):
+        for heat, image in shown + shown[::-1]:
+            f.add(heat, image)
     f.reset()
-    assert f.size == pytest.approx((101, 64), abs=0.7)
+    assert 100 < f.size[0] < 102 and 63 < f.size[1] < 66          # the width is seldom seen as a whole
+
+
+def follow(path, true, cuts=()):
+    """Cameras for a film taken by the cameras `true`, eight images at a time."""
+    got = []
+    for a in range(0, len(true), 8):
+        images, heats = zip(*(picture(c) for c in true[a:a + 8]))
+        got += path.add(np.stack(heats)[::p.EVERY], images, [a + k in cuts for k in range(len(images))])
+        assert len(got) > min(a + 8, len(true)) - p.EVERY
+    return got + path.finish()
+
+
+def test_some_of_the_images_are_enough_and_the_others_lie_between():
+    true = [pose((-20 + i, 5)) for i in range(18)]
+    got = follow(p.PitchPath(), true)
+    assert len(got) == 18
+    assert max(np.median(off(g, t)) for g, t in zip(got[:-1], true)) < 0.4      # after the last look it stands still
+
+
+def test_a_fast_pan_that_starts_and_stops():
+    x = -35 + 70 / (1 + np.exp(-(np.arange(48) - 24) / 5))                      # up to 3.5 m, 25 pixels, an image
+    true = [pose((a, 5), 2.4) for a in x]
+    got = follow(p.PitchPath(), true)
+    assert all(got) and max(np.median(off(g, t)) for g, t in zip(got, true)) < 1.5
+
+
+def test_a_cut_is_not_bridged():
+    true = [pose((-35, 5))] * 6 + [pose((36, 0), 2.6)] * 6
+    got = follow(p.PitchPath(), true, cuts=[6])
+    assert len(got) == 12 and max(np.median(off(g, t)) for g, t in zip(got, true)) < 0.4
+    got = follow(p.PitchPath(), true, cuts=[5, 7])
+    assert got[4] and not got[5] and not got[6] and got[7]                      # nobody looked at what is between the cuts
