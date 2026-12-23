@@ -26,6 +26,7 @@ WINDOW = (320, 192)
 
 HARD = 0.35                # share of windows around places that the network took for the ball, or for a person
 OPEN = np.float32(0.998)   # target of a cell for which nobody can say what is right: no answer costs anything there
+FAR = 0.45                 # pictures are made so much smaller at most: a fixed camera shows people 15 pixels high
 
 
 def window(img, ball, boxes, rng, spot=None):
@@ -117,7 +118,7 @@ class Pictures(IterableDataset):
         boxes = boxes[np.isfinite(boxes).all(1)]
         care = np.ones(img.shape[:2], np.uint8) if care is None else care.astype(np.uint8).repeat(8, 0).repeat(8, 1)
         if self.train:
-            img, m = zoom_flip(img, rng)
+            img, m = zoom_flip(img, rng, FAR)
             care = cv2.warpAffine(care, m, img.shape[1::-1], flags=cv2.INTER_NEAREST)
             a, b = boxes[:, :2] @ m[:, :2].T + m[:, 2], boxes[:, 2:] @ m[:, :2].T + m[:, 2]
             boxes = np.c_[np.minimum(a, b), np.maximum(a, b)]
