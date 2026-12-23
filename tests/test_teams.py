@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from onball.teams import TeamModel, shirt_colour
+from onball.teams import WIDE, TeamModel, look, shirt_colour
 
 GRASS = (60, 120, 50)
 
@@ -124,3 +124,41 @@ def test_team_letters_do_not_depend_on_who_is_seen_more():
 def test_no_colours_means_unknown():
     assert TeamModel().predict(lab((200, 30, 40)))[0] is None
     assert TeamModel().fit([]).predict(lab((200, 30, 40)))[0] is None
+
+
+def test_look_gives_shirt_shorts_ground_and_size():
+    image, box = scene((200, 30, 40))
+    seen = look(image, box)
+    assert seen.shape == (WIDE,) and np.allclose(seen[:3], shirt_colour(image, box))
+    assert np.linalg.norm(seen[3:6] - lab((240, 240, 240))) < 12 and np.linalg.norm(seen[6:9] - lab(GRASS)) < 5
+    assert seen[9] == 10
+    bare = look(*scene((200, 30, 40), shorts=GRASS))
+    assert np.isfinite(bare[:3]).all() and np.isnan(bare[3:6]).all()
+    assert np.isnan(look(image, [500, 500, 520, 540])[:9]).all()
+
+
+def looks(shirt, shorts, n, rng, light):
+    """Players of one team; `light` (n,) from 0 to 1 turns white into a dull blue, and the grass too."""
+    dull = light[:, None] * (-35, 8, -40)
+    return np.c_[shirt + dull + rng.normal(0, 4, (n, 3)), shorts + dull * 0.7 + rng.normal(0, 4, (n, 3)),
+                 lab(GRASS) + dull * 0.1 + rng.normal(0, 4, (n, 3)), rng.normal(10, 2, n)]
+
+
+def test_white_shirts_on_the_side_away_from_the_sun_are_not_blue():
+    rng = np.random.default_rng(3)
+    x = rng.uniform(-50, 50, (2, 900))
+    light = (x + 50) / 100
+    white = looks((90, 0, -5), (85, 0, -3), 900, rng, light[0])
+    blue = looks((45, 12, -48), (45, 5, -35), 900, rng, light[1] * 0.3)
+    places = np.c_[x.ravel(), rng.uniform(-30, 30, 1800)]
+    model = TeamModel().fit(np.r_[white, blue], places)
+    said = model.all_chances(np.r_[white, blue], places).argmax(1)
+    assert (said[:900] == said[0]).mean() > 0.97 and (said[900:] != said[0]).mean() > 0.97
+    assert model.chances(white[0], places[0]).tolist() == model.all_chances(white[:1], places[:1])[0].tolist()
+
+
+def test_one_team_in_changing_light_is_not_two_teams():
+    rng = np.random.default_rng(4)
+    x = rng.uniform(-50, 50, 1500)
+    model = TeamModel().fit(looks((90, 0, -5), (85, 0, -3), 1500, rng, (x + 50) / 100), np.c_[x, np.zeros(1500)])
+    assert model.centres is None and model.predict(np.full(WIDE, 50.0)) == (None, 0.0)

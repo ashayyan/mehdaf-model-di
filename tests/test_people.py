@@ -1,0 +1,100 @@
+import numpy as np
+
+from onball.people import people
+from onball.schema import FPS
+
+KITS = {"a": (90, 0, -5, 85, 0, -3), "b": (45, 12, -48, 45, 5, -35), "ka": (50, 50, 20, 50, 30, 20),
+        "kb": (75, -13, 45, 65, -20, 43), "ref": (15, 0, -5, 20, -2, 0), "post": (88, 0, -3, 88, 0, -3)}
+ONE = round(20 * FPS)
+
+
+class Above:
+    """The pitch seen from right above, ten pixels to a metre. Its places are a bit off, as those of a real camera."""
+    sure, size = 1.0, (105.0, 68.0)
+
+    def __init__(self, off=(0, 0)):
+        self.off = np.array(off)
+
+    def to_metres(self, xy):
+        return np.asarray(xy, float).reshape(-1, 2) / 10 + self.off
+
+
+def match(n, a_left=lambda t: True, seed=0):
+    """n images of 23 people on the pitch, a coach, a linesman, a substitute of team b and a goalpost.
+
+    Returns the images, and for each person (name, role, team).
+    """
+    rng = np.random.default_rng(seed)
+    who = [("a", "player", 0)] * 10 + [("b", "player", 1)] * 10 + [("ka", "keeper", 0), ("kb", "keeper", 1),
+           ("ref", "referee", -1), ("ref", "outside", -1), ("ref", "outside", -1), ("b", "outside", -1), ("post", "nobody", -1)]
+    home = np.r_[np.c_[rng.uniform(-35, 15, 10), rng.uniform(-28, 28, 10)], np.c_[rng.uniform(-15, 35, 10),
+                 rng.uniform(-28, 28, 10)], [(-49, 1), (48, -1), (0, 3)]]
+    fixed = np.array([(10, -37), (-20, 34.3), (-5, -38), (52.5, 3.66)])
+    walk = np.cumsum(rng.normal(0, 0.15, (n, 23, 2)), 0)
+    walk -= np.linspace(0, 1, n)[:, None, None] * walk[-1]
+    images = []
+    for t in range(n):
+        side = np.array([1, 1]) if a_left(t) else np.array([-1, 1])
+        place = np.r_[home * side + np.clip(walk[t], -8, 8) * np.r_[np.ones(20), 0.2, 0.2, 1][:, None], fixed]
+        looks = np.c_[np.array([KITS[k] for k, *_ in who]) + rng.normal(0, 4, (27, 6)),
+                      np.tile([45, -35, 30, 10], (27, 1)) + rng.normal(0, 1, (27, 4))]
+        order = rng.permutation(27)
+        feet = place * 10
+        boxes = np.c_[feet - (5, 30), feet + (5, 0), np.r_[np.full(26, 0.8), 0.45]]
+        images.append(((order + 1000 * (not a_left(t)), boxes[order], looks[order])))
+    return images, who
+
+
+def shares(images, who, said):
+    """For each person: how often the role was right, and how often the team was."""
+    role, team = np.zeros(len(who)), np.zeros(len(who))
+    letters = [np.zeros(2), np.zeros(2)]
+    for (ids, *_), (_, t, _) in zip(images, said):
+        for i, x in zip(ids % 1000, t):
+            if i < 20 and x >= 0:
+                letters[who[i][2]][x] += 1
+    names = [int(x.argmax()) for x in letters]
+    assert sorted(names) == [0, 1]
+    for (ids, *_), (r, t, _) in zip(images, said):
+        for i, a, b in zip(ids % 1000, r, t):
+            role[i] += a == who[i][1]
+            team[i] += b == (names[who[i][2]] if who[i][2] >= 0 else -1)
+    return role / len(images), team / len(images)
+
+
+def test_everybody_gets_role_and_team():
+    images, who = match(ONE)
+    said = people(images, [Above((0.8, -0.7))] * ONE)
+    role, team = shares(images, who, said)
+    assert role.min() > 0.9 and team.min() > 0.9, (role.round(2), team.round(2))
+    r, t, chance = said[5]
+    assert chance.shape == (27, 2) and (chance.sum(1) <= 1 + 1e-9).all()
+    assert (chance[t < 0].max(1) < 0.6).all() and (chance[t >= 0].max(1) >= 0.6).all()
+
+
+def test_keepers_keep_their_team_after_half_time():
+    half = round(150 * FPS)
+    images, who = match(2 * half, lambda t: t < half)
+    said = people(images[::5], [Above()] * len(images[::5]), rate=FPS / 5)
+    role, team = shares(images[::5], who, said)
+    assert role[20:22].min() > 0.9 and team[20:22].min() > 0.9, (role.round(2), team.round(2))
+
+
+def test_without_a_pitch_shirts_still_tell_the_teams():
+    images, who = match(ONE)
+    for pitch in (None, [None] * ONE):
+        role, team = shares(images, who, people(images, pitch))
+        assert team[:20].min() > 0.9 and team[22] > 0.9 and role[:20].min() > 0.9
+    # a camera that is lost for a while must not cost the teams
+    said = people(images, [Above() if t % 100 < 60 else None for t in range(ONE)])
+    assert shares(images, who, said)[1][:20].min() > 0.9
+
+
+def test_nobody_there():
+    none = np.zeros(0, int), np.zeros((0, 5)), np.zeros((0, 10))
+    assert people([]) == []
+    r, t, chance = people([none, none], [None, Above()])[1]
+    assert len(r) == len(t) == 0 and chance.shape == (0, 2)
+    alone = np.array([3]), np.array([[10, 10, 20, 40, 0.9]]), np.full((1, 10), np.nan)
+    r, t, _ = people([alone])[0]
+    assert r.tolist() == [""] and t.tolist() == [-1]

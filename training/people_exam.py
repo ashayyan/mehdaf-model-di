@@ -18,6 +18,7 @@ from scipy.optimize import linear_sum_assignment
 
 from onball import teams, tracks
 from onball.locate import decode
+from onball.people import people
 from onball.runtime import load
 from onball.schema import FPS, FRAME_H
 from training.scene import scene
@@ -27,6 +28,7 @@ NEAR, ALONE = 2.5, 4.5                   # metres: a box this near to a player i
 SAFE = 1.5                               # metres by which players of the other team must be farther off than the own one
 EDGE, FAR_EDGE = 0.5, 1.5                # linesmen walk on the line; the far line is seen less exactly
 THING = 2.0                              # metres around a goalpost or a bend of a line, where it is seldom a person
+OFF = 1.0                                # metres: error of the stand-in camera, along and across
 KINDS = "player", "keeper", "referee", "outside", "thing"
 
 
@@ -92,31 +94,52 @@ def truth(scene, i, boxes):
 
 
 def follow(video, which, boxes, work):
-    """What the tracker makes of the boxes: (ids, boxes, shirt colours) of each image. Kept as long as the code is the same."""
+    """What the tracker makes of the boxes: (ids, boxes, looks, shirt colours) of each image. Kept while the code is the same."""
     code = hashlib.sha1(b"".join(Path(m.__file__).read_bytes() for m in (teams, tracks))).hexdigest()[:10]
     store = work / f"tracks_{video.stem[-4:]}_{code}.npz"
     if not store.exists():
-        tracker, ids, colours = tracks.Tracker(), [], []
+        tracker, ids, looks, colours = tracks.Tracker(), [], [], []
         for t, (image, b) in enumerate(zip(pictures(video, which), boxes)):
             if t % LONG == 0:
                 tracker.reset()
             ids.append(tracker.update(b, image))
-            colours.append(tracker.colours)
-        np.savez(store, ids=np.concatenate(ids), colours=np.concatenate(colours))
+            looks.append(tracker.looks.astype(np.float32))
+            colours.append(tracker.colours.astype(np.float32))
+        np.savez(store, ids=np.concatenate(ids), looks=np.concatenate(looks), colours=np.concatenate(colours))
     cuts = np.cumsum([len(b) for b in boxes])[:-1]
     with np.load(store) as z:
-        return list(zip(np.split(z["ids"], cuts), boxes, np.split(z["colours"], cuts)))
+        return list(zip(np.split(z["ids"], cuts), boxes, np.split(z["looks"], cuts), np.split(z["colours"], cuts)))
 
 
 def colours_only(seen):
-    """Today's engine: everybody is a player, and the shirt alone tells the team."""
-    model = teams.TeamModel().fit(np.concatenate([c for _, _, c in seen[::5]]))
+    """The engine of version 1: everybody is a player, and the shirt alone tells the team."""
+    model = teams.TeamModel().fit(np.concatenate([c for *_, c in seen[::5]]))
     out = []
-    for ids, _, colours in seen:
+    for ids, _, _, colours in seen:
         said = [model.predict(c) for c in colours]
         out.append((np.full(len(ids), "player"), np.array([{"A": 0, "B": 1}.get(t, -1) for t, _ in said], int),
                     np.array([p for _, p in said], float)))
     return out
+
+
+class Camera:
+    """The true camera of one image with an error of about a metre: a stand-in for the pitch that the engine finds."""
+    sure = 1.0
+
+    def __init__(self, scene, i, off):
+        self.scene, self.i, self.off, self.size = scene, i, off, scene.size
+
+    def to_metres(self, xy):
+        return self.scene.metres(self.i, xy) + self.off
+
+
+def cameras(scene, which, seed=0):
+    """A camera for each image. The error drifts: it is another one in every piece, and changes slowly in it."""
+    rng = np.random.default_rng(seed)
+    ends = rng.normal(0, OFF, (len(which), 2, 2))
+    part = np.linspace(0, 1, which.shape[1])[:, None]
+    off = ends[:, :1] * np.cos(part * np.pi / 2) + ends[:, 1:] * np.sin(part * np.pi / 2)
+    return [Camera(scene, i, o) for i, o in zip(which.ravel(), off.reshape(-1, 2))]
 
 
 def count(true, said):
@@ -156,6 +179,8 @@ def main():
     ap = argparse.ArgumentParser()
     for name in ("data", "out", "locator", "work"):
         ap.add_argument(name, type=Path)
+    ap.add_argument("--pitch", choices=("true", "none"), default="true")
+    ap.add_argument("--shirts", action="store_true", help="shirt colours alone, as the engine of version 1 did")
     ap.add_argument("--numbers", nargs="+", type=int, default=[850, 851, 852, 853])
     a = ap.parse_args()
     cv2.setNumThreads(1)
@@ -166,7 +191,11 @@ def main():
         boxes = look(video, which, a.locator, a.work / f"boxes_{n:04d}.npz")
         seen = follow(video, which, boxes, a.work)
         true = [truth(s, i, b) for i, b in zip(which.ravel(), boxes)]
-        rows[f"{n:04d}"] = count(true, colours_only(seen))
+        if a.shirts:
+            said = colours_only(seen)
+        else:
+            said = people([one[:3] for one in seen], cameras(s, which) if a.pitch == "true" else None)
+        rows[f"{n:04d}"] = count(true, said)
     print(table(rows))
 
 
