@@ -6,24 +6,31 @@ from .schema import CROP, FPS, FRAME_H, FRAME_W, OVER_H, OVER_W
 
 CENTRE = FRAME_W / 2, FRAME_H / 2
 BALL_STRIDE, PLAYER_STRIDE = 4, 8     # pixels per cell; cell i covers pixels i*stride to (i+1)*stride
-BALL_MIN, PLAYER_MIN = 0.2, 0.3
+BALL_MIN, PLAYER_MIN = 0.05, 0.3
+BALLS = 6                             # places per image that may be the ball
 MAX_PLAYERS, SAME_PLAYER = 40, 0.6    # boxes kept per image, overlap (IoU) that means one player seen twice
-JUMP = 90                             # pixels per image; no real ball moves this fast and comes straight back
 BRIDGE = int(0.5 * FPS)               # images
-MARGIN = 2 * BRIDGE + 1               # images on each side of a piece that make smooth_ball agree with a full run
+LAG = int(2 * FPS)                     # images after this one that help to decide where the ball is
+STEP, JUMP, MISS = 15.0, 4.0, 1.5     # cost of the path: 1 per STEP pixels, at most JUMP; MISS per image without the ball
+HIDDEN = 4                            # paths without the ball that are followed at once
 
 
-def _ball(heat):
-    """The peak, placed between cells by the 3x3 values around it."""
-    r, c = np.unravel_index(heat.argmax(), heat.shape)
-    conf = float(heat[r, c])
-    if conf < BALL_MIN:
-        return None
-    r0, c0 = max(r - 1, 0), max(c - 1, 0)
-    near = heat[r0:r + 2, c0:c + 2]
-    rows, cols = np.mgrid[r0:r0 + near.shape[0], c0:c0 + near.shape[1]] + 0.5
-    total = near.sum()
-    return float((cols * near).sum() / total * BALL_STRIDE), float((rows * near).sum() / total * BALL_STRIDE), conf
+def _balls(heat):
+    """(N, 3): x, y, confidence of the best places, each put between cells by the 3x3 values around it."""
+    r, c = np.nonzero((heat >= BALL_MIN) & (heat >= cv2.dilate(heat, np.ones((3, 3), np.uint8))))
+    out = []
+    for i in np.argsort(-heat[r, c], kind="stable"):
+        y, x = r[i], c[i]
+        r0, c0 = max(y - 1, 0), max(x - 1, 0)
+        near = heat[r0:y + 2, c0:x + 2]
+        rows, cols = np.mgrid[r0:r0 + near.shape[0], c0:c0 + near.shape[1]] + 0.5
+        total = near.sum()
+        place = (cols * near).sum() / total * BALL_STRIDE, (rows * near).sum() / total * BALL_STRIDE, heat[y, x]
+        if all(abs(place[0] - o[0]) > 2 * BALL_STRIDE or abs(place[1] - o[1]) > 2 * BALL_STRIDE for o in out):
+            out.append(place)
+            if len(out) == BALLS:
+                break
+    return np.array(out, float).reshape(-1, 3)
 
 
 def _players(heat, box):
@@ -49,37 +56,80 @@ def _iou(a, b):
 
 
 def decode(ball, player, box):
-    """Locator outputs for N images -> N dicts of ball (x, y, conf) or None, and player boxes x0,y0,x1,y1,score."""
-    return [{"ball": _ball(b[0]), "players": _players(p[0], s)} for b, p, s in zip(ball, player, box)]
+    """Locator outputs for N images -> N dicts: places for the ball (x, y, conf), best first; player boxes x0,y0,x1,y1,score."""
+    return [{"ball": _balls(b[0]), "players": _players(p[0], s)} for b, p, s in zip(ball, player, box)]
 
 
-def smooth_ball(found, start=CENTRE):
-    """Ball path (T,4): x, y, confidence, valid.
+class BallPath:
+    """Follows the ball through the images: the likeliest path through the places that look like it.
 
-    A bridged gap is valid with half the confidence of its weaker end. Where the ball is lost confidence and valid are
-    0 and it stays at the last known place, or at `start` if there is none.
+    A place is final once LAG more images are known. Rows are x, y, confidence, valid. A bridged gap is valid with half
+    the confidence of its weaker end. Where the ball is lost confidence and valid are 0 and it stays at the last known
+    place, or in the middle of the image if there is none.
     """
-    out = np.zeros((len(found), 4))
-    raw = [(t, np.array(d["ball"])) for t, d in enumerate(found) if d["ball"] is not None]
-    known = []
-    for i, (t, b) in enumerate(raw):
-        if 0 < i < len(raw) - 1:
-            (t0, a), (t1, c) = raw[i - 1], raw[i + 1]
-            there, back = np.hypot(*(b - a)[:2]), np.hypot(*(c - b)[:2])
-            if t - t0 <= BRIDGE and t1 - t <= BRIDGE and there > JUMP * (t - t0) and back > JUMP * (t1 - t) \
-                    and np.hypot(*(c - a)[:2]) < min(there, back) / 2:
-                continue
-        known.append((t, b))
-    out[:, :2] = start
-    for i, (t, b) in enumerate(known):
-        out[t:known[i + 1][0] if i + 1 < len(known) else None, :2] = b[:2]
-        out[t, 2:] = b[2], 1
-        if i and 1 < t - known[i - 1][0] <= BRIDGE + 1:
-            t0, a = known[i - 1]
-            step = np.arange(1, t - t0)[:, None] / (t - t0)
-            out[t0 + 1:t, :2] = a[:2] + step * (b - a)[:2]
-            out[t0 + 1:t, 2:] = min(a[2], b[2]) / 2, 1
-    return out
+
+    def __init__(self):
+        self.places, self.ages, self.costs = np.array([CENTRE]), np.array([LAG]), np.zeros(1)
+        self.steps = []              # per open image: places (N, 3), where each path came from
+        self.last, self.gap = np.array([*CENTRE, 0.0]), BRIDGE + 1     # last sight of the ball, images since then
+
+    def add(self, found):
+        """Take in results of decode(). Returns the rows that have become final."""
+        rows = []
+        for f in found:
+            self._extend(f["ball"])
+            if len(self.steps) > LAG:
+                rows.append(self._row(self._path()))
+        return np.array(rows).reshape(-1, 4)
+
+    def finish(self):
+        """The rows that are still open."""
+        path, rows = self._path(), []
+        while self.steps:
+            rows.append(self._row(path))
+            path = path[1:]
+        return np.array(rows).reshape(-1, 4)
+
+    def _extend(self, balls):
+        """One more image. A path goes to one of the balls, or on without a ball from where it was."""
+        away = np.hypot(*(balls[:, None, :2] - self.places[None, :, :2]).transpose(2, 0, 1))
+        cost = self.costs + np.minimum(away / (STEP * (1 + self.ages)), JUMP)
+        came = cost.argmin(1)
+        hidden = np.argsort(self.costs, kind="stable")[:HIDDEN]
+        costs = np.concatenate([cost.min(1) - np.log(balls[:, 2].clip(1e-3)), self.costs[hidden] + MISS])
+        self.steps.append((balls, np.concatenate([came, hidden])))
+        self.places = np.concatenate([balls[:, :2], self.places[hidden]])
+        self.ages = np.concatenate([np.zeros(len(balls), int), self.ages[hidden] + 1])
+        self.costs = costs - costs.min()
+
+    def _path(self):
+        """The best path as it looks now: (x, y, confidence) or None for each open image."""
+        at, path = int(self.costs.argmin()), []
+        for balls, came in reversed(self.steps):
+            path.append(balls[at] if at < len(balls) else None)
+            at = int(came[at])
+        return path[::-1]
+
+    def _row(self, path):
+        """Close the oldest open image."""
+        self.steps.pop(0)
+        if path[0] is not None:
+            self.last, self.gap = path[0], 0
+            return (*path[0], 1)
+        self.gap += 1
+        until = next((i for i, p in enumerate(path) if p is not None), None)
+        if until is None or self.gap + until - 1 > BRIDGE:
+            self.gap = max(self.gap, 1)
+            return (*self.last[:2], 0, 0)
+        part = self.gap / (self.gap + until)
+        x, y = self.last[:2] + part * (path[until] - self.last)[:2]
+        return x, y, min(self.last[2], path[until][2]) / 2, 1
+
+
+def smooth_ball(found):
+    """The whole ball path (T, 4) at once; see BallPath."""
+    path = BallPath()
+    return np.concatenate([path.add(found), path.finish()])
 
 
 def crops(image, xy):

@@ -14,7 +14,7 @@ from training.train_locator import Pictures, false_alarms, targets, window  # no
 def test_the_engine_reads_back_what_training_asks_for():
     b, p, box, on = targets((301.0, 171.0), np.array([[100, 50, 120, 100], [400, 200, 418, 244]], float))
     got = decode(b[None], p[None], box[None])[0]
-    assert got["ball"][:2] == pytest.approx((302, 170), abs=2)
+    assert got["ball"][0][:2] == pytest.approx((302, 170), abs=2)
     boxes = got["players"][got["players"][:, 0].argsort(), :4]
     assert boxes == pytest.approx(np.array([[100, 50, 120, 100], [400, 200, 418, 244]]), abs=0.01)
     assert on.sum() == 2

@@ -9,7 +9,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 
-from .locate import CENTRE, MARGIN, crops, decode, smooth_ball
+from .locate import BallPath, crops, decode
 from .runtime import available, best, load
 from .schema import (CROP, FPS, FRAME_H, FRAME_W, HAS_LENGTH, HAS_RESTART, HAS_SUCCESS, HAS_TARGET, LENGTHS,
                      OVER_H, OVER_W, RESTARTS, new_event)
@@ -104,9 +104,9 @@ class _Scan:
         self.seen = 0
         self.last = None                               # small copy of the image before this one
         self.waiting = []                              # (image, boxes, ids, colours) whose ball place is not final
-        self.found = []                                # locator results from MARGIN images before `waiting`
+        self.path = BallPath()
         self.features = [np.zeros((0, dim), np.float16)]
-        self.ball, self.tail = [np.zeros((0, 4))], np.zeros((0, 4))      # final places; the newest of them
+        self.ball = [np.zeros((0, 4))]
         self.holder, self.holder_colour = [], []       # per image: the track at the ball or -1, and its shirt
         self.shirts = [np.zeros((0, 3))]
 
@@ -122,21 +122,16 @@ class _Scan:
             if self.seen % SAMPLE_EVERY == 0:
                 self.shirts.append(self.tracker.colours)
             self.seen += 1
-        self.found += found
-        self._settle(len(self.waiting) - MARGIN)
+        self._settle(self.path.add(found))
 
     def finish(self):
-        self._settle(len(self.waiting))
+        self._settle(self.path.finish())
         for name in ("features", "ball", "shirts"):
             setattr(self, name, np.concatenate(getattr(self, name)))
 
-    def _settle(self, count):
-        """Fix the ball for the oldest `count` waiting images, encode them and let them go."""
-        if count <= 0:
-            return
-        before = len(self.found) - len(self.waiting)
-        start = self.tail[-MARGIN - 1, :2] if len(self.tail) > MARGIN else CENTRE
-        path = smooth_ball(self.found, start)[before:before + count]
+    def _settle(self, path):
+        """The places of the ball in the oldest waiting images are final: encode these images and let them go."""
+        count = len(path)
         cut = [crops(image, xy) for (image, *_), xy in zip(self.waiting, path)]
         for i in range(0, count, BATCH):
             crop, over = zip(*cut[i:i + BATCH])
@@ -146,8 +141,7 @@ class _Scan:
             self.holder.append(-1 if i is None else int(ids[i]))
             self.holder_colour.append(np.full(3, np.nan) if i is None else colours[i])
         self.ball.append(path)
-        self.tail = np.concatenate([self.tail, path])[-MARGIN - 1:]
-        del self.waiting[:count], self.found[:max(before + count - MARGIN, 0)]
+        del self.waiting[:count]
 
 
 def holder(ball, boxes):

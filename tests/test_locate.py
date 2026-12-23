@@ -1,6 +1,6 @@
 import numpy as np
 
-from onball.locate import MARGIN, crops, decode, smooth_ball
+from onball.locate import LAG, BallPath, crops, decode, smooth_ball
 
 
 def heads(n=1):
@@ -8,11 +8,11 @@ def heads(n=1):
             np.zeros((n, 4, 45, 80), np.float32))
 
 
-def seen(x, y, conf=0.9):
-    return {"ball": (x, y, conf), "players": np.zeros((0, 5), np.float32)}
+def seen(*places):
+    return {"ball": np.array(places, float).reshape(-1, 3), "players": np.zeros((0, 5), np.float32)}
 
 
-LOST = {"ball": None, "players": np.zeros((0, 5), np.float32)}
+LOST = seen()
 
 
 def test_decode_finds_known_ball_and_boxes():
@@ -24,15 +24,15 @@ def test_decode_finds_known_ball_and_boxes():
     player[1, 0, 40, 70] = 0.6
     box[1, :, 40, 70] = 0.0, 0.0, 10, 20
     nothing, found = decode(ball, player, box)
-    assert nothing["ball"] is None and nothing["players"].shape == (0, 5)
-    np.testing.assert_allclose(found["ball"], (402, 122, 0.8), atol=1e-4)
+    assert nothing["ball"].shape == (0, 3) and nothing["players"].shape == (0, 5)
+    np.testing.assert_allclose(found["ball"], [(402, 122, 0.8)], atol=1e-4)
     np.testing.assert_allclose(found["players"], [[158, 67, 170, 97, 0.9], [555, 310, 565, 330, 0.6]], atol=1e-4)
 
 
 def test_decode_reads_the_ball_between_cells():
     ball, player, box = heads()
     ball[0, 0, 30, 100] = ball[0, 0, 30, 101] = 0.6
-    x, y, _ = decode(ball, player, box)[0]["ball"]
+    (x, y, _), = decode(ball, player, box)[0]["ball"]
     assert abs(x - 404) < 0.01 and abs(y - 122) < 0.01
 
 
@@ -44,35 +44,52 @@ def test_overlapping_boxes_of_one_player_become_one():
     assert len(decode(ball, player, box)[0]["players"]) == 1
 
 
-def test_smooth_ball_bridges_short_gaps_only():
-    path = smooth_ball([seen(100, 50)] + [LOST] * 5 + [seen(160, 80)] + [LOST] * 10 + [seen(200, 80)])
+def test_decode_gives_the_best_places_for_the_ball_first():
+    ball, player, box = heads()
+    for k in range(9):
+        ball[0, 0, 10, 10 + 15 * k] = 0.1 * (k + 1)
+    places = decode(ball, player, box)[0]["ball"]
+    assert len(places) == 6 and list(places[:, 2]) == sorted(places[:, 2], reverse=True)
+    np.testing.assert_allclose(places[0], (522, 42, 0.9), atol=1e-4)
+
+
+def test_short_gaps_are_bridged_and_long_ones_held():
+    path = smooth_ball([seen((100, 50, .9))] + [LOST] * 5 + [seen((160, 80, .9))] + [LOST] * 10 + [seen((200, 80, .9))])
     np.testing.assert_allclose(path[3], (130, 65, 0.45, 1), atol=1e-4)
     np.testing.assert_allclose(path[7:17], [(160, 80, 0, 0)] * 10)     # held at the last known place
     np.testing.assert_allclose(path[17], (200, 80, 0.9, 1), atol=1e-4)
 
 
-def test_smooth_ball_drops_a_one_image_jump_but_follows_a_cut():
-    path = smooth_ball([seen(100, 50), seen(104, 50), seen(500, 300), seen(112, 50), seen(116, 50)])
-    np.testing.assert_allclose(path[2], (108, 50, 0.45, 1), atol=1e-4)
-    path = smooth_ball([seen(100, 50), seen(104, 50), seen(500, 300), seen(505, 300)])
-    np.testing.assert_allclose(path[2], (500, 300, 0.9, 1), atol=1e-4)
+def test_a_short_jump_is_dropped_but_a_cut_is_followed():
+    near, far = [seen((100 + 4 * i, 50, .9)) for i in range(9)], [seen((500, 300, .9))]
+    path = smooth_ball(near[:4] + far + near[5:])
+    np.testing.assert_allclose(path[4], (116, 50, 0.45, 1), atol=1e-4)
+    path = smooth_ball(near + far * 9)
+    np.testing.assert_allclose(path[9:], [(500, 300, 0.9, 1)] * 9, atol=1e-4)
 
 
-def test_smooth_ball_before_the_ball_is_ever_seen():
-    path = smooth_ball([LOST, seen(10, 20)])
+def test_the_moving_ball_wins_over_brighter_places_that_come_and_go():
+    rng, dets = np.random.default_rng(0), []
+    for t in range(100):
+        dets.append(seen((*rng.uniform((0, 0), (640, 360)), 0.8), (50 + 5 * t, 100, 0.4)))
+    path = smooth_ball(dets)
+    assert (np.abs(path[:, :2] - [(50 + 5 * t, 100) for t in range(100)]).max(1) < 1).mean() > 0.95
+
+
+def test_before_the_ball_is_ever_seen():
+    path = smooth_ball([LOST] * 20 + [seen((10, 20, .9))])
     np.testing.assert_allclose(path[0], (320, 180, 0, 0))
     assert smooth_ball([]).shape == (0, 4)
 
 
-def test_smoothing_a_piece_equals_smoothing_everything():
+def test_the_path_does_not_depend_on_how_many_images_come_at_once():
     rng = np.random.default_rng(0)
-    for chance in (0.2, 0.5, 0.9):
-        dets = [seen(*(100, 100) if rng.random() < 0.6 else rng.uniform(0, 600, 2)) if rng.random() < chance else LOST
-                for _ in range(1500)]
-        whole = smooth_ball(dets)
-        for a in range(50, 1400, 32):
-            piece = smooth_ball(dets[a - MARGIN:a + 32 + MARGIN], start=whole[a - MARGIN - 1, :2])
-            np.testing.assert_allclose(piece[MARGIN:MARGIN + 32], whole[a:a + 32])
+    dets = [seen(*[(*rng.uniform(0, 300, 2), rng.random()) for _ in range(rng.integers(0, 4))]) for _ in range(300)]
+    whole, path, parts = smooth_ball(dets), BallPath(), []
+    for start in range(0, 300, 7):
+        parts.append(path.add(dets[start:start + 7]))
+        assert sum(map(len, parts)) == max(min(start + 7, 300) - LAG, 0)
+    np.testing.assert_allclose(np.concatenate([*parts, path.finish()]), whole)
 
 
 def test_crops_stay_inside_the_image_and_keep_their_scale():
