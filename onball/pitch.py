@@ -259,7 +259,7 @@ class Follower:
 
     def reset(self):
         """After a cut: nothing is known about the camera."""
-        self.q, self.off, self.speed, self.doubted, self.blind = None, None, np.zeros(NUMBERS), 0, 0
+        self.q, self.off, self.speed, self.doubted, self.blind, self.failed = None, None, np.zeros(NUMBERS), 0, 0, 0
 
     def add(self, heat, image):
         """The finder's map (POINTS, h, w) and the image -> Camera, or None if the pitch cannot be told."""
@@ -274,8 +274,15 @@ class Follower:
             self._learn(seen, image)
             self.speed[ASIDE:9] += STEADY * (self.q - before - self.speed)[ASIDE:9]
             self.doubted = 0 if self._fits(seen) > FITS else self.doubted + 1
-        if (self.q is None or self.doubted % AGAIN == 1) and not self._begin(seen, image) and self.q is None:
-            return None
+        if self.q is None:
+            if len(share) < FEWEST:
+                return None
+            self.failed += 1                                                     # pauses if that goes on, it takes long
+            if self.failed > AGAIN and self.failed % AGAIN or not self._begin(seen, image):
+                return None
+            self.failed = 0
+        elif self.doubted % AGAIN == 1:
+            self._begin(seen, image)
         if self.doubted >= LOST:
             return self.reset()
         camera = self._camera(self._fits(seen))

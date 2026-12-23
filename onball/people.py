@@ -13,8 +13,9 @@ SAMPLE_S = 0.4                 # seconds between the images that teach the cloth
 STEADY_S = 1.0                 # who somebody is, is told by so many seconds before and after too
 PITCH_SURE = 0.3               # a camera less sure than this is no camera
 LINE = -1.0                    # metres outside the lines from which on a man in neither shirt is a linesman, not the referee
-BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; this much earlier if the
-                               # finder is unsure, because boxes of people who sit reach too far down; but never from here on
+BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; behind the far line this much
+                               # earlier if the finder is unsure, because boxes of people who sit reach down into the pitch;
+                               # but never from the last number on
 FAINT, POST = 0.75, 0.82       # parts of the usual confidence of the finder: bends of lines, and goalposts, get less
 WARM = 20.0, 15.0              # paint is white, or blue in the shade; nothing that is more red or yellow (Lab a, b) is paint
 DEEP, OFTEN = 22.0, 0.7        # a keeper is this near to the goal line, and nearly always the deepest
@@ -52,9 +53,10 @@ def people(images, pitch=None, rate=FPS):
     sure = np.minimum(sure / np.median(sure), 1)
     goal, bend = _spots(steady, size)
     out = beyond.max(1)
-    beside = (out > BESIDE) | (beyond[:, 1] > np.maximum(BESIDE - DOUBT * (1 - sure), BENCH))
+    beside = (out > BESIDE) | (steady[:, 1] - half[1] > np.maximum(BESIDE - DOUBT * (1 - sure), BENCH))
     paint = ~(around.mean(looks[:, 1:3]) > WARM).any(1)
-    thing = paint & (goal & (sure < POST) | bend & (sure < FAINT))
+    post = goal & (sure < POST)
+    thing = paint & (post | bend & (sure < FAINT))
     lesson = (image % max(round(SAMPLE_S * rate), 1) == 0) & ~beside & ~thing
 
     lit = np.clip(np.where(known[:, None], places, 0), -half - 5, half + 5)                # the light changes with the place
@@ -63,25 +65,24 @@ def people(images, pitch=None, rate=FPS):
     x = places[:, 0] * _ends(places[:, 0], teams, image, rate)
     depth = half[0] + np.stack([x, -x], 1)                             # A keeps the goal at 0, B the one at the other end
     stranger = clothes.strange(around) > STRANGE
-    deepest = np.zeros((len(ids), 2), bool)
+    there = known & ~(out > 0) & ~thing & ~post
+    deepest = _deepest(there, depth, image, around)
     for goal_of in (A, B):
-        d = np.where(known & ~(out > 0) & ~thing, depth[:, goal_of], np.inf)
-        first = np.full(len(images), np.inf)
-        np.minimum.at(first, image, d)
-        deepest[:, goal_of] = around.mean(((d == first[image]) & (d < DEEP)).astype(float)[:, None])[:, 0] > OFTEN
         seen = lesson & deepest[:, goal_of]
         clothes.learn(KEEPER_A + goal_of, seen & stranger if (seen & stranger).sum() >= FEW else seen)
     clothes.learn(REFEREE, lesson & stranger & (depth > DEEP).all(1), STRANGE * 1.1)
 
     prior = np.tile(SHARES, (len(ids), 1))
-    prior[:, [KEEPER_A, KEEPER_B]] *= np.where(known[:, None], np.exp(-(np.nan_to_num(depth) / KEEPS) ** 2 / 2) * 3, 1) + 1e-3
+    prior[:, [KEEPER_A, KEEPER_B]] *= np.where(known[:, None], np.exp(-(np.nan_to_num(depth) / KEEPS) ** 2 / 2) * 3 + 1e-3, 1)
+    prior[:, [KEEPER_A, KEEPER_B]] *= ~(post[:, None] & (depth[:, ::-1] < DEEP))         # nor is a faint box at the other goal one
     who = clothes.chances(around, prior)
     role = np.where(who.max(1) > SURE / 1.5, ROLES[who.argmax(1)], "")
     role[beside | (out > LINE) & np.isin(role, ["referee", ""])] = "outside"
     role[thing & (bend | (role != "keeper"))] = "nobody"
     chance = who[:, [A, B]] + who[:, [KEEPER_A, KEEPER_B]]
+    deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
     guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
-    role[guess], chance[guess] = "keeper", deepest[guess] * SURE
+    role[guess], chance[guess] = "keeper", deepest[guess] * SURE * (clothes.model.centres is not None)
     chance[np.isin(role, ["referee", "outside", "nobody"])] = 0
     team = np.where(chance.max(1) >= SURE, chance.argmax(1), -1)
     cuts = np.cumsum(count)[:-1]
@@ -114,6 +115,17 @@ def _spots(places, size):
     x = size[0] / 2 - x                                                # from the goal line
     circle, arc = np.hypot(size[0] / 2 - x, y) - 9.15, np.hypot(x - 11, y) - 9.15
     return (np.abs(x) < 4) & (y < 7.5), (np.abs(circle) < 2.5) | (np.abs(arc) < 2.5) & (x > 15)
+
+
+def _deepest(there, depth, image, around):
+    """Whether each one is nearly always the nearest to the goal of A, and to that of B, among those who are `there`."""
+    out = np.zeros(depth.shape, bool)
+    for goal_of in (A, B):
+        d = np.where(there, depth[:, goal_of], np.inf)
+        first = np.full(image.max() + 1, np.inf)
+        np.minimum.at(first, image, d)
+        out[:, goal_of] = around.mean(((d == first[image]) & (d < DEEP)).astype(float)[:, None])[:, 0] > OFTEN
+    return out
 
 
 def _ends(x, teams, image, rate):

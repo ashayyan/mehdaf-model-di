@@ -111,3 +111,54 @@ def test_chances_of_people_tell_who_acts():
     assert said((0.02, 0.98), (0.97, 0.03))[:2] == ("B", 3)
     assert said((0, 0), (0, 0))[0] is None
     assert said((np.nan, np.nan), (np.nan, np.nan))[0] is None
+
+
+def put(images, i, place, sure):
+    """Move person i to a fixed place in all images, seen by the finder with this score."""
+    for number, boxes, _ in images:
+        k = np.flatnonzero(number % 1000 == i)
+        boxes[k] = [place[0] * 10 - 5, place[1] * 10 - 30, place[0] * 10 + 5, place[1] * 10, sure]
+
+
+def test_only_behind_the_far_line_people_sit_and_look_as_if_they_were_on_the_pitch():
+    """A box that is less sure may be one who sits, and reaches down into the pitch. On the near side it is a big player."""
+    images, who = match(ONE)
+    put(images, 0, (20, -33.5), 0.5), put(images, 1, (-10, -30), 0.5)
+    put(images, 25, (12, 31), 0.5)
+    role, team = shares(images, who, people(images, [Above()] * ONE))
+    assert role[[0, 1, 25]].min() > 0.9 and team[[0, 1, 25]].min() > 0.9, (role.round(2), team.round(2))
+
+
+def test_nobody_is_put_in_a_team_when_both_wear_the_same():
+    kits = dict(KITS)
+    try:
+        KITS["b"] = KITS["a"]
+        images, _ = match(ONE)
+    finally:
+        KITS.update(kits)
+    for roles, teams, chance in people(images, [Above()] * ONE):
+        assert (teams == -1).all() and (chance < 0.6).all()
+    assert (roles == "keeper").sum() == 2
+
+
+def test_something_bright_at_a_goalpost_is_not_the_keeper():
+    """Behind the net lies an orange bag, and it is the deepest of all; the finder is not sure of it."""
+    images, who = match(ONE)
+    for number, _, looks in images:
+        looks[number == 26, :6] = 57, 40, 25, 55, 35, 20
+    put(images, 26, (52, 3.0), 0.55), put(images, 21, (49, -1), 0.8)
+    said = people(images, [Above()] * ONE)
+    role, team = shares(images, who, said)
+    assert role[21] > 0.9 and team[21] > 0.9 and team[26] > 0.9
+    assert not any((r[number == 26] == "keeper").any() for (number, *_), (r, *_) in zip(images, said))
+
+
+def test_a_keeper_behind_his_defenders_is_known_in_any_clothes():
+    """He wears another shirt for a while, too short to learn it, and two defenders are nearer to the goal line."""
+    images, who = match(4 * ONE)
+    put(images, 10, (51, -8), 0.8), put(images, 11, (51, 9), 0.8)
+    for number, _, looks in images[-60:]:
+        looks[number == 21, :6] = 30, -30, 25, 28, -28, 20
+    said = people(images, [Above()] * len(images))
+    role, team = shares(images[-60:], who, said[-60:])
+    assert role[21] > 0.9 and team[21] > 0.9 and role[[10, 11]].min() > 0.9
