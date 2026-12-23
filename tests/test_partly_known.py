@@ -3,7 +3,9 @@ import json
 
 import cv2
 import numpy as np
-import torch
+import pytest
+
+torch = pytest.importorskip("torch")
 
 from onball.heatmaps import focal
 from training.exam import exam, without_unclear
