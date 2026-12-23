@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -578,6 +578,45 @@ def test_training_shows_before_and_after(ready, monkeypatch):
     text = ready.training.summary.text()
     assert "72 of 90" in text and "60" in text and ready.training.use.isVisible()
     assert ready.training.table.rowCount() == 3            # passes, saves that were only reported before, and the sum
+
+
+def test_a_click_marks_the_ball_in_the_picture_on_screen(ready):
+    picture, view = ready.view.picture, ready.view
+    press(ready, "Right")
+    area = picture.area()
+    assert abs(area.width() / area.height() - 16 / 9) < 0.01
+    spot = area.topLeft() + QPointF(area.width() * 0.25, area.height() * 0.5)
+    QTest.mouseClick(picture, Qt.MouseButton.LeftButton, pos=spot.toPoint())
+    (time_s, x, y), = ready.project.ball_marks(ready.video)
+    assert round(time_s * FPS) == view.number and view.index > 0
+    assert abs(x - 160) < 2 and abs(y - 180) < 2 and picture.mark == (x, y)
+    press(ready, "Right")
+    assert picture.mark is None                            # the mark belongs to its own picture
+    press(ready, "Left")
+    assert picture.mark == (x, y)
+    QTest.mouseClick(picture, Qt.MouseButton.RightButton, pos=spot.toPoint())
+    assert ready.project.ball_marks(ready.video) == [] and picture.mark is None
+    outside = QPoint(2, 2)
+    if not area.contains(QPointF(outside)):
+        QTest.mouseClick(picture, Qt.MouseButton.LeftButton, pos=outside)
+        assert ready.project.ball_marks(ready.video) == []
+
+
+def test_full_training_is_offered_and_counts_the_ball_marks(ready, monkeypatch):
+    called = []
+
+    def full(project, caches, models_dir, out_dir, on_progress=None, cancelled=None):
+        called.append(out_dir)
+        row = {"pass": dict(matched=1, truth=2, predicted=2)}
+        return {"old": row, "new": row}
+    monkeypatch.setitem(sys.modules, "onball.adapt", types.SimpleNamespace(full=full))
+    press(ready, "Return")
+    ready.project.mark_ball(ready.video, 1.0, 5, 5)
+    ready.tabs.setCurrentWidget(ready.training)
+    assert "ball in 1 picture" in ready.training.have.text()
+    ready.training.full_button.click()
+    wait(lambda: ready.work is None)
+    assert called == [ready.trained] and ready.training.use.isVisible()
 
 
 def test_too_few_labels_is_said_plainly(ready, monkeypatch):

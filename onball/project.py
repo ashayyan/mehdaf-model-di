@@ -246,6 +246,11 @@ class Project:
             self._db.execute("DELETE FROM ball WHERE video_id=? AND abs(time_s - ?) < ?", (video_id, time_s, 0.5 / FPS))
             self._db.execute("INSERT INTO ball VALUES (?, ?, ?, ?)", (video_id, float(time_s), float(x), float(y)))
 
+    def unmark_ball(self, video_id, time_s):
+        """Take away the mark on this image, if there is one."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM ball WHERE video_id=? AND abs(time_s - ?) < ?", (video_id, time_s, 0.5 / FPS))
+
     def ball_marks(self, video_id):
         """The user's marks as [(time_s, x, y)] in time order."""
         with self._lock:

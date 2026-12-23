@@ -20,23 +20,45 @@ def steps(span):
 
 class Picture(QWidget):
     """One large picture with the ball and the player at it marked."""
+    pointed = Signal(object)     # where the user says the ball is, in the 640 x 360 image; None takes it back
 
     def __init__(self):
         super().__init__()
-        self.image = self.ball = self.player = None
+        self.image = self.ball = self.player = self.mark = None
         self.colour, self.text = look.ACCENT, ""
         self.setMinimumSize(480, 200)
-        self.setToolTip("Circle: the ball. Box: the player nearest to it.")
+        self.setToolTip("Circle: the ball. Box: the player nearest to it.\n"
+                        "Is the ball somewhere else? Click on it, and the training learns to find it.\n"
+                        "Right click takes your mark away.")
+        self.setCursor(Qt.CursorShape.CrossCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-    def show_image(self, image, ball=None, player=None):
-        self.image, self.ball, self.player = image, ball, player
+    def show_image(self, image, ball=None, player=None, mark=None):
+        """mark: the ball as the user marked it, which is shown in place of the guess."""
+        self.image, self.ball, self.player, self.mark = image, ball, player, mark
         self.update()
 
     def say(self, text):
         """Text in place of a picture."""
         self.text = text
         self.update()
+
+    def area(self):
+        """The part of the widget that the picture covers."""
+        size = QSize(16, 9).scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        area = QRectF(0, 0, size.width(), size.height())
+        area.moveCenter(QRectF(self.rect()).center())
+        return area
+
+    def mousePressEvent(self, event):
+        area = self.area()
+        if self.image is None or not area.contains(event.position()):
+            return
+        if event.button() == Qt.MouseButton.RightButton:
+            self.pointed.emit(None)
+        elif event.button() == Qt.MouseButton.LeftButton:
+            at = (event.position() - area.topLeft()) * (FRAME_W / area.width())
+            self.pointed.emit((at.x(), at.y()))
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -47,9 +69,7 @@ class Picture(QWidget):
             p.drawText(self.rect().adjusted(40, 0, -40, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                        self.text)
             return
-        size = QSize(16, 9).scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
-        area = QRectF(0, 0, size.width(), size.height())
-        area.moveCenter(QRectF(self.rect()).center())
+        area = self.area()
         p.drawImage(area, self.image)
         p.translate(area.topLeft())
         scale = area.width() / FRAME_W
@@ -57,7 +77,11 @@ class Picture(QWidget):
             x0, y0, x1, y1 = (v * scale for v in self.player)
             box = QRectF(x0 - 4, y0 - 4, x1 - x0 + 8, y1 - y0 + 8)
             self._outline(p, self.colour, lambda: p.drawRoundedRect(box, 4, 4))
-        if self.ball:
+        if self.mark:
+            x, y = (v * scale for v in self.mark)
+            self._outline(p, look.BALL, lambda: [p.drawLine(QPointF(x + a * 6, y + b * 6), QPointF(x + a * 17, y + b * 17))
+                                                 for a, b in ((-1, 0), (1, 0), (0, -1), (0, 1))])
+        elif self.ball:
             centre = QPointF(self.ball[0] * scale, self.ball[1] * scale)
             self._outline(p, look.BALL, lambda: p.drawEllipse(centre, 13, 13))
 
@@ -128,9 +152,11 @@ class Strip(QWidget):
 class MomentView(QWidget):
     """Shows clips that a Pictures thread reads."""
     add = Signal()
+    ball_marked = Signal(float, object)          # time, (x, y) or None
 
     def __init__(self):
         super().__init__()
+        self.marks = {}                          # {number of a picture: where the user marked the ball}
         self.pictures = self.clip = self.moment = self.after = self.sharp = None
         self.index, self.span, self.last, self.jump_to_end = 0, SPANS[0], 0, False
         self.picture, self.strip = Picture(), Strip()
@@ -170,6 +196,7 @@ class MomentView(QWidget):
         self.rest.setInterval(250)
         self.rest.timeout.connect(lambda: self.pictures and self.pictures.ask_sharp(self.number))
         self.strip.clicked.connect(self._clicked)
+        self.picture.pointed.connect(self._pointed)
         self.set_pictures(None)
 
     @staticmethod
@@ -289,6 +316,16 @@ class MomentView(QWidget):
         self.index = steps(self.span)[i]
         self._look()
 
+    def _pointed(self, spot):
+        self.pause()
+        self.ball_marked.emit(self.time_s, spot)
+        self.rest.start()
+
+    def set_marks(self, marks):
+        """The user's ball marks as [(time_s, x, y)]."""
+        self.marks = {round(t * FPS): (x, y) for t, x, y in marks}
+        self._show()
+
     def _slid(self, number):
         if number != self.number:
             self.go(number)
@@ -322,7 +359,8 @@ class MomentView(QWidget):
             image = self.sharp[1]
         first = self.index == 0
         self.picture.say("No picture: the video ends here, or cannot be read here." if clip.done else "Loading")
-        self.picture.show_image(image, clip.ball if first else None, clip.player if first else None)
+        self.picture.show_image(image, clip.ball if first else None, clip.player if first else None,
+                                self.marks.get(self.number))
         places = [i for i in steps(self.span) if not clip.done or i < len(images)]
         near = max((n for n, i in enumerate(places) if i <= self.index), default=None)
         self.strip.show_images([images[i] if i < len(images) else None for i in places],

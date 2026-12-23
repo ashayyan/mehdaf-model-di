@@ -159,6 +159,7 @@ class MainWindow(QMainWindow):
 
         self.view, self.panel = MomentView(), LabelPanel()
         self.view.add.connect(self.add_missed)
+        self.view.ball_marked.connect(self.mark_ball)
         self.panel.save.connect(self.save)
         self.panel.reject.connect(self.reject)
         self.panel.undo.connect(self.undo)
@@ -173,7 +174,8 @@ class MainWindow(QMainWindow):
         self.stats, self.training = StatsView(), TrainView()
         self.stats.rename.connect(self.rename_players)
         self.stats.problem.connect(self.tell)
-        self.training.start.connect(self.start_training)
+        self.training.start.connect(lambda: self.start_training())
+        self.training.start_full.connect(lambda: self.start_training(full=True))
         self.training.use_new.connect(lambda: self._use_models(self.trained))
         self.training.use_original.connect(lambda: self._use_models(self.original_models))
         self.tabs = QTabWidget()
@@ -335,6 +337,7 @@ class MainWindow(QMainWindow):
             self.team_edits[team].setEnabled(self.video is not None)
             self.swatches[team].setEnabled(self.video is not None)
         self._teams_changed()
+        self.view.set_marks(self.project.ball_marks(self.video) if self.video is not None else [])
         self._working(self.work)
         if self.video is None:
             self.view.picture.say("Open a match video to begin.")
@@ -533,6 +536,19 @@ class MainWindow(QMainWindow):
             self._select(min(row, len(self.listed) - 1))
             self._progress_text()
 
+    def mark_ball(self, time_s, spot):
+        """Where the user saw the ball; None takes the mark away."""
+        if self.video is None:
+            return
+        try:
+            if spot is None:
+                self.project.unmark_ball(self.video, time_s)
+            else:
+                self.project.mark_ball(self.video, time_s, *spot)
+        except (sqlite3.Error, OSError) as e:
+            self.tell(f"The mark could NOT be saved: {e}")
+        self.view.set_marks(self.project.ball_marks(self.video))
+
     def add_missed(self):
         """Start a new action at the time on screen."""
         if self.view.clip:
@@ -588,7 +604,8 @@ class MainWindow(QMainWindow):
             answers = [sum(e["status"] != "candidate" for e in self.project.events(v)) for v in videos]
             quiet = sum(end - start for v in videos for start, end in self.project.reviewed(v))
             self.training.show_state(sum(answers), sum(n > 0 for n in answers), quiet,
-                                     self.models == self.original_models)
+                                     self.models == self.original_models,
+                                     sum(len(self.project.ball_marks(v)) for v in videos))
 
     def _use_models(self, folder):
         self.models = Path(folder)
@@ -660,7 +677,7 @@ class MainWindow(QMainWindow):
         if news:
             self.tell(" ".join(news))
 
-    def start_training(self):
+    def start_training(self, full=False):
         if self.work:
             self.tell("Wait until the work below is done, or stop it.")
             return
@@ -668,7 +685,7 @@ class MainWindow(QMainWindow):
         self.trained = self.folder / "models" / time.strftime("%Y-%m-%d %H%M%S")
         self.training.clear()
         self.training.add_on.hide()
-        work = Train(self.project, caches, self.models, self.trained)
+        work = Train(self.project, caches, self.models, self.trained, full)
         work.ready.connect(self._train_done)
         work.no_add_on.connect(self.training.add_on.show)
         self._start(work, "Training")
@@ -699,7 +716,9 @@ class MainWindow(QMainWindow):
         self.analyse_button.setEnabled(work is None and self.video is not None)
         self.analyse_button.setText("Analyse again" if self.video and self._kept("reached_s") else "Analyse")
         self.device.setEnabled(work is None)
-        self.training.train_button.setEnabled(work is None)
+        self.training.busy = work is not None
+        for button in (self.training.train_button, self.training.full_button):
+            button.setEnabled(work is None)
 
     def _progressed(self, done, total):
         if not self.work or self.work.stopping:

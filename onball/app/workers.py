@@ -227,19 +227,21 @@ def team_colours(path, events, models):
 
 
 class Train(Work):
-    ready = Signal(object)                       # what onball.train.quick returned
+    ready = Signal(object)                       # what onball.train.quick or onball.adapt.full returned
     no_add_on = Signal()
 
-    def __init__(self, project, caches, models, out):
+    def __init__(self, project, caches, models, out, full=False):
         super().__init__()
+        self.full = full
         self.project, self.caches, self.models, self.out = project, caches, models, out
 
     def work(self):
         try:
-            quick = importlib.import_module("onball.train").quick
+            train = importlib.import_module("onball.adapt").full if self.full else \
+                importlib.import_module("onball.train").quick
         except (ImportError, OSError, AttributeError):
             self.no_add_on.emit()
             return
-        self.ready.emit(quick(self.project, self.caches, self.models, self.out,
+        self.ready.emit(train(self.project, self.caches, self.models, self.out,
                               on_progress=lambda done, total: self.progress.emit(done, total),
                               cancelled=lambda: self.stopping))

@@ -24,14 +24,20 @@ def _share(part, whole):
 class TrainView(QWidget):
     """scores are {action: {"matched", "truth", "predicted"}} on moments that were kept out of the training."""
     start = Signal()
+    start_full = Signal()
     use_new = Signal()
     use_original = Signal()
 
     def __init__(self):
         super().__init__()
+        self.busy = False
         self.have = QLabel()
         self.train_button = look.mark(QPushButton("Train on my answers"), main=True)
         self.train_button.clicked.connect(self.start)
+        self.full_button = QPushButton("Full training (for a graphics card)")
+        self.full_button.setToolTip("Also learns what your matches look like, and where you marked the ball. "
+                                    "It can take hours without a graphics card.")
+        self.full_button.clicked.connect(self.start_full)
         self.original = QPushButton("Go back to the version that came with the app")
         self.original.clicked.connect(self.use_original)
         self.add_on = QLabel(f"Training needs the training add-on. Everything else works without it.\n\n{GET_IT}")
@@ -50,7 +56,9 @@ class TrainView(QWidget):
         self.keep.clicked.connect(self.clear)
         why = QLabel("The app can learn from your answers, so that it fits your matches better. The more moments you "
                      "check, the more it learns; moments where nothing happens (Shift+Enter) help too. The version you "
-                     "use now is kept.")
+                     "use now is kept.\n\nFull training also learns how your matches look, and to find the ball where "
+                     "you clicked on it in the large picture. Mark it in 20 pictures or more, best where the circle is "
+                     "wrong. Afterwards analyse your matches again before the next training.")
         for text in (self.have, self.add_on, self.summary, self.about, why):
             text.setWordWrap(True)
         card, inside = QFrame(), QVBoxLayout()
@@ -61,7 +69,7 @@ class TrainView(QWidget):
         inside.addWidget(look.mark(QLabel("Train the app on your answers"), big=True))
         inside.addWidget(look.mark(why, soft=True))
         inside.addWidget(self.have)
-        for buttons in ((self.train_button, self.original), (self.use, self.keep)):
+        for buttons in ((self.train_button, self.full_button, self.original), (self.use, self.keep)):
             row = QHBoxLayout()
             for button in buttons:
                 row.addWidget(button)
@@ -83,12 +91,14 @@ class TrainView(QWidget):
         for widget in (self.summary, self.table, self.about, self.use, self.keep):
             widget.hide()
 
-    def show_state(self, answers, matches, quiet_s, original):
+    def show_state(self, answers, matches, quiet_s, original, marks=0):
         """What there is to learn from; original: the version that came with the app is in use."""
         word = "match" if matches == 1 else "matches"
         self.have.setText(f"You have checked {answers} moments in {matches} {word}, and "
-                          f"marked {int(quiet_s) // 60} min {int(quiet_s) % 60} s as complete.")
-        self.train_button.setEnabled(answers > 0)
+                          f"marked {int(quiet_s) // 60} min {int(quiet_s) % 60} s as complete and the ball in "
+                          f"{marks} picture{'' if marks == 1 else 's'}.")
+        self.train_button.setEnabled(answers > 0 and not self.busy)
+        self.full_button.setEnabled(answers > 0 and not self.busy)
         self.original.setVisible(not original)
 
     def show_result(self, old, new):

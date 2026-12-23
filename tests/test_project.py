@@ -316,6 +316,11 @@ def test_ball_marks_are_kept_and_a_second_click_on_the_same_image_replaces_the_f
     p.mark_ball(v, 1.0, 10, 20)
     p.mark_ball(v, 2.01, 300, 200)
     assert p.ball_marks(v) == [(1.0, 10.0, 20.0), (2.01, 300.0, 200.0)]
+    p.unmark_ball(v, 1.5)
+    assert len(p.ball_marks(v)) == 2
+    p.unmark_ball(v, 1.01)
+    assert p.ball_marks(v) == [(2.01, 300.0, 200.0)]
+    p.mark_ball(v, 1.0, 10, 20)
     p.close()
     again = Project(file)
     assert len(again.ball_marks(v)) == 2
