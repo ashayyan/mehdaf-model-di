@@ -184,3 +184,20 @@ def test_a_cut_is_not_bridged():
     assert len(got) == 12 and max(np.median(off(g, t)) for g, t in zip(got, true)) < 0.4
     got = follow(p.PitchPath(), true, cuts=[5, 7])
     assert got[4] and not got[5] and not got[6] and got[7]                      # nobody looked at what is between the cuts
+
+
+def test_a_view_that_no_camera_fits_is_not_searched_in_every_look(monkeypatch):
+    """A search takes long. After some that failed there are pauses, but a new view is searched at once."""
+    f, searched, wrong = p.Follower(), [], np.zeros((p.POINTS, 45, 80), np.float32)
+    rng, begin = np.random.default_rng(3), f._begin
+    for k in rng.choice(p.POINTS, 12, replace=False):
+        wrong[k, rng.integers(4, 41), rng.integers(4, 76)] = 0.9
+    monkeypatch.setattr(f, "_begin", lambda seen, image: searched.append(1) or begin(seen, image))
+    paint, heat = picture(pose())
+    grass = picture(pose(), paint=False)[0]
+    assert not any(f.add(wrong, grass) for _ in range(40)) and len(searched) <= 2 * p.AGAIN + 40 / p.AGAIN
+    assert any(f.add(heat, paint) for _ in range(p.AGAIN))             # the pitch comes back without a cut
+    for _ in range(40):
+        f.add(wrong, grass)
+    f.reset()
+    assert f.add(heat, paint)
