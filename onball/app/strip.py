@@ -1,0 +1,342 @@
+"""The large picture of a moment, the pictures after it, and moving through the match."""
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget
+
+from onball.export import clock
+from onball.schema import FPS, FRAME_H, FRAME_W
+
+from . import look
+from .workers import Clip
+
+COUNT = 12                       # pictures in the strip
+SPANS = 3, 5                     # seconds it covers
+
+
+def steps(span):
+    """Which pictures of a clip are in the strip."""
+    return [round(i * span * FPS / COUNT) for i in range(COUNT)]
+
+
+class Picture(QWidget):
+    """One large picture with the ball and the player at it marked."""
+
+    def __init__(self):
+        super().__init__()
+        self.image = self.ball = self.player = None
+        self.colour, self.text = look.ACCENT, ""
+        self.setMinimumSize(480, 200)
+        self.setToolTip("Circle: the ball. Box: the player nearest to it.")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def show_image(self, image, ball=None, player=None):
+        self.image, self.ball, self.player = image, ball, player
+        self.update()
+
+    def say(self, text):
+        """Text in place of a picture."""
+        self.text = text
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        p.fillRect(self.rect(), QColor(look.PANEL))
+        if self.image is None:
+            p.setPen(QColor(look.SOFT))
+            p.drawText(self.rect().adjusted(40, 0, -40, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                       self.text)
+            return
+        size = QSize(16, 9).scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        area = QRectF(0, 0, size.width(), size.height())
+        area.moveCenter(QRectF(self.rect()).center())
+        p.drawImage(area, self.image)
+        p.translate(area.topLeft())
+        scale = area.width() / FRAME_W
+        if self.player:
+            x0, y0, x1, y1 = (v * scale for v in self.player)
+            box = QRectF(x0 - 4, y0 - 4, x1 - x0 + 8, y1 - y0 + 8)
+            self._outline(p, self.colour, lambda: p.drawRoundedRect(box, 4, 4))
+        if self.ball:
+            centre = QPointF(self.ball[0] * scale, self.ball[1] * scale)
+            self._outline(p, look.BALL, lambda: p.drawEllipse(centre, 13, 13))
+
+    @staticmethod
+    def _outline(p, colour, draw):
+        """A coloured line on a dark one, to be seen on grass and on snow."""
+        for ink, width in (("#000000", 5), (colour, 2.5)):
+            p.setPen(QPen(QColor(ink), width))
+            draw()
+
+
+class Strip(QWidget):
+    """Two rows of small pictures. Click one to see it large."""
+    clicked = Signal(int)
+    COLUMNS, GAP = 6, 4
+
+    def __init__(self):
+        super().__init__()
+        self.shown, self.labels, self.current, self.small = [], [], None, {}
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def show_images(self, images, labels, current):
+        """images may hold None for pictures that are still being read."""
+        for i, image in enumerate(images):
+            if i >= len(self.shown) or image is not self.shown[i]:
+                self.small.pop(i, None)
+        self.shown, self.labels, self.current = images, labels, current
+        self.update()
+
+    def resizeEvent(self, _):
+        self.small.clear()
+
+    def _place(self, i):
+        height = (self.height() - self.GAP) / 2
+        width = min((self.width() - self.GAP * (self.COLUMNS - 1)) / self.COLUMNS, height * 16 / 9)
+        left = (self.width() - width * self.COLUMNS - self.GAP * (self.COLUMNS - 1)) / 2
+        row, column = divmod(i, self.COLUMNS)
+        return QRectF(left + column * (width + self.GAP), row * (height + self.GAP), width, height)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        for i, (image, label) in enumerate(zip(self.shown, self.labels)):
+            place = self._place(i)
+            p.fillRect(place, QColor(look.PANEL))
+            if image is not None:
+                if i not in self.small:
+                    self.small[i] = image.scaled(place.size().toSize() * 2, Qt.AspectRatioMode.KeepAspectRatio,
+                                                 Qt.TransformationMode.SmoothTransformation)
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                size = QSize(16, 9).scaled(place.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+                inner = QRectF(0, 0, size.width(), size.height())
+                inner.moveCenter(place.center())
+                p.drawImage(inner, self.small[i])
+            tag = QRectF(place.left(), place.bottom() - 16, p.fontMetrics().horizontalAdvance(label) + 8, 16)
+            p.fillRect(tag, QColor(0, 0, 0, 170))
+            p.setPen(QColor(look.TEXT))
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
+            if i == self.current:
+                p.setPen(QPen(QColor(look.ACCENT), 3))
+                p.drawRect(place.adjusted(1.5, 1.5, -1.5, -1.5))
+
+    def mousePressEvent(self, event):
+        for i in range(len(self.shown)):
+            if self._place(i).contains(event.position()):
+                self.clicked.emit(i)
+
+
+class MomentView(QWidget):
+    """Shows clips that a Pictures thread reads."""
+    add = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.pictures = self.clip = self.moment = self.after = self.sharp = None
+        self.index, self.span, self.last, self.jump_to_end = 0, SPANS[0], 0, False
+        self.picture, self.strip = Picture(), Strip()
+        self.when = look.mark(QLabel(), soft=True)
+        self.back_button = self._button("Back  (Home)", self.back)
+        self.back_button.setToolTip("Back to the moment that is selected in the list")
+        self.play_button = self._button("Play  (Space)", self.toggle_play)
+        self.more_button = self._button("Show 5 seconds  (+)", self.toggle_span)
+        self.add_button = self._button("Add missed action  (Insert)", self.add.emit)
+        self.add_button.setToolTip("Adds an action at the time that is shown now")
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.slider.setToolTip("The whole match. Drag to look at any time.")
+        self.slider.valueChanged.connect(self._slid)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        for widget in (self.play_button, self.more_button, self.add_button, self.back_button):
+            row.addWidget(widget)
+        row.addStretch(1)
+        place = QHBoxLayout()
+        place.addWidget(self.slider, 1)
+        place.addWidget(self.when)
+        self.when.setFixedWidth(260)             # the slider must not move with the length of the text
+        self.when.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(6)
+        column.addWidget(self.picture, 1)
+        column.addLayout(row)
+        column.addWidget(self.strip)
+        column.addLayout(place)
+        self.timer = QTimer(self)
+        self.timer.setInterval(round(1000 / FPS))
+        self.timer.timeout.connect(self._tick)
+        self.rest = QTimer(self)                 # a picture looked at for a moment is worth its full detail
+        self.rest.setSingleShot(True)
+        self.rest.setInterval(250)
+        self.rest.timeout.connect(lambda: self.pictures and self.pictures.ask_sharp(self.number))
+        self.strip.clicked.connect(self._clicked)
+        self.set_pictures(None)
+
+    @staticmethod
+    def _button(text, action):
+        button = QPushButton(text)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button.clicked.connect(lambda: action())
+        return button
+
+    @property
+    def number(self):
+        """The picture on screen, counted from the start of the video at 12.5 a second."""
+        return (self.clip.first if self.clip else 0) + self.index
+
+    @property
+    def time_s(self):
+        return self.number / FPS
+
+    def set_pictures(self, pictures):
+        """Use another video that is open. None shows nothing."""
+        self.pause()
+        self.rest.stop()
+        self.pictures, self.clip, self.moment, self.after, self.index = pictures, None, None, None, 0
+        self.sharp = None
+        self.last = max(int(pictures.duration_s * FPS) - 1, 0) if pictures else 0
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, self.last)
+        self.slider.setPageStep(round(60 * FPS))
+        self.slider.blockSignals(False)
+        if pictures:
+            pictures.arrived.connect(self._arrived)
+            pictures.sharpened.connect(self._sharpened)
+        self._show()
+
+    def resizeEvent(self, _):
+        self.strip.setFixedHeight(min(max(self.height() // 5, 150), 280))
+
+    def show_moment(self, moment, after=None):
+        """Go to an event. The one after it is read ahead. None keeps the place and shows no marks."""
+        self.moment, self.after = moment, after
+        if moment:
+            self.back()
+        elif self.pictures:
+            self.go(self.number)
+
+    def back(self):
+        if self.moment:
+            self.go(round(self.moment["time_s"] * FPS))
+
+    def _wanted(self, number, event=None):
+        ball = (event["x"], event["y"]) if event and event["x"] is not None else None
+        return Clip(number, self.span, ball, bool(event and (event["team"] or event["player"])))
+
+    def go(self, number, index=0):
+        """Show the seconds from this picture on."""
+        if not self.pictures:
+            return
+        self.pause()
+        number = max(number, 0)
+        here = self.moment and round(self.moment["time_s"] * FPS) == number
+        wanted = [self._wanted(number, self.moment if here else None)]
+        if self.after:
+            wanted.append(self._wanted(round(self.after["time_s"] * FPS), self.after))
+        self.clip = self.pictures.ask(*wanted)[0]
+        self.index = index
+        self._look()
+
+    def _look(self):
+        self._show()
+        self.rest.start()
+
+    def step(self, by):
+        """One picture of the strip on or back; at its ends, on into the seconds before or after."""
+        if not self.clip:
+            return
+        self.pause()
+        places = steps(self.span)
+        at = max(i for i, place in enumerate(places) if place <= self.index) + by
+        length = round(self.span * FPS)
+        if at < 0:
+            if self.clip.first:
+                start = max(self.clip.first - length, 0)
+                self.go(start, max(place for place in places if start + place < self.clip.first))
+        elif at >= COUNT or self.clip.first + places[at] > self.last:
+            if self.clip.first + length <= self.last:
+                self.go(self.clip.first + length)
+        else:
+            self.index = places[at]
+            self._look()
+
+    def toggle_play(self):
+        if self.timer.isActive():
+            self.pause()
+            self.rest.start()
+        elif self.clip and self.clip.images:
+            self.rest.stop()
+            self.timer.start()
+            self.play_button.setText("Pause  (Space)")
+
+    def pause(self):
+        self.timer.stop()
+        self.play_button.setText("Play  (Space)")
+
+    def _tick(self):
+        self.index = (self.index + 1) % max(len(self.clip.images), 1)
+        self._show()
+
+    def toggle_span(self):
+        self.span = SPANS[self.span == SPANS[0]]
+        other = SPANS[self.span == SPANS[0]]
+        self.more_button.setText(f"Show {other} seconds  (+)")
+        if self.clip:
+            self.go(self.clip.first)
+
+    def _clicked(self, i):
+        self.pause()
+        self.index = steps(self.span)[i]
+        self._look()
+
+    def _slid(self, number):
+        if number != self.number:
+            self.go(number)
+
+    def _arrived(self, clip):
+        if clip is self.clip:
+            self._show()
+
+    def _sharpened(self, pictures, number, image):
+        if pictures is not self.pictures:        # of the match that was open before
+            return
+        self.sharp = number, image
+        if self.clip and number == self.number:
+            self._show()
+
+    def _show(self):
+        clip = self.clip
+        for button in (self.play_button, self.more_button, self.add_button, self.slider):
+            button.setEnabled(clip is not None)
+        if not clip:
+            self.picture.show_image(None)
+            self.strip.show_images([], [], None)
+            self.when.setText("")
+            self.back_button.hide()
+            return
+        images = clip.images                     # the reading thread may start a new list at any time
+        if clip.done and images:                                       # the video may end within these seconds
+            self.index = min(self.index, len(images) - 1)
+        image = images[self.index] if self.index < len(images) else None
+        if self.sharp and self.sharp[0] == self.number and not self.timer.isActive():
+            image = self.sharp[1]
+        first = self.index == 0
+        self.picture.say("No picture: the video ends here, or cannot be read here." if clip.done else "Loading")
+        self.picture.show_image(image, clip.ball if first else None, clip.player if first else None)
+        places = [i for i in steps(self.span) if not clip.done or i < len(images)]
+        near = max((n for n, i in enumerate(places) if i <= self.index), default=None)
+        self.strip.show_images([images[i] if i < len(images) else None for i in places],
+                               [f"+{i / FPS:.1f} s" if i else clock(clip.first / FPS) for i in places], near)
+        self.when.setText(self._where())
+        self.back_button.setVisible(bool(self.moment) and clip.first != round(self.moment["time_s"] * FPS))
+        self.slider.blockSignals(True)
+        self.slider.setValue(self.number)
+        self.slider.blockSignals(False)
+
+    def _where(self):
+        text = f"{clock(self.time_s)} of {clock(self.last / FPS)}"
+        if self.moment:
+            away = (self.number - round(self.moment["time_s"] * FPS)) / FPS
+            if away:
+                text += f"  ({abs(away):.1f} s {'after' if away > 0 else 'before'} the moment)"
+        return text
