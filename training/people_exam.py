@@ -26,8 +26,9 @@ from training.scene import scene
 WINDOWS, LONG = 20, round(10 * FPS)      # pieces of a half, and images in each
 NEAR, ALONE = 2.5, 4.5                   # metres: a box this near to a player is his, one this far from all is not a player
 SAFE = 1.5                               # metres by which players of the other team must be farther off than the own one
-EDGE, FAR_EDGE = 0.5, 1.5                # linesmen walk on the line; the far line is seen less exactly
-THING = 2.0                              # metres around a goalpost or a bend of a line, where it is seldom a person
+EDGE = 0.5                               # metres: linesmen walk on the line
+BENCH = 7.0                              # people who sit behind the far line get boxes that reach down this far into the pitch
+FAINT, POST = 0.55, 0.65                 # the finder is less sure than this of most things that are no players; goalposts
 OFF = 1.0                                # metres: error of the stand-in camera, along and across
 KINDS = "player", "keeper", "referee", "outside", "thing"
 
@@ -59,11 +60,13 @@ def look(video, which, locator, store):
         return np.split(z["boxes"], np.cumsum(z["count"])[:-1])
 
 
-def _things(size):
-    """Places where the finder sees people who are not there: goalposts, corner flags, tight bends of lines."""
-    long, wide = np.array(size) / 2
-    one = np.array([(long, 3.66), (long, wide), (long - 16.5, 7.3), (long - 20.15, 0), (9.15, 0)])
-    return np.concatenate([one * s for s in ((1, 1), (1, -1), (-1, 1), (-1, -1))])
+def _things(feet, size, sure):
+    """Whether each box is likely one of those that the finder puts on goals and round lines."""
+    x, y = np.abs(feet).T
+    long = size[0] / 2
+    circle, arc = np.hypot(x, y) - 9.15, np.hypot(x - long + 11, y) - 9.15
+    round_ = (np.abs(circle) < 1.5) | (np.abs(arc) < 1.5) & (x < long - 15)
+    return (np.abs(x - long) < 3) & (y < 6.5) & (sure < POST) | round_ & (sure < FAINT)
 
 
 def truth(scene, i, boxes):
@@ -85,10 +88,12 @@ def truth(scene, i, boxes):
         if away[b, p] < NEAR and others.min(initial=99) > away[b, p] + SAFE:
             kind[b], team[b] = "keeper" if keeper[p] else "player", teams[p]
     alone = away.min(1) > ALONE
-    thing = np.linalg.norm(feet[:, None] - _things(scene.size), axis=2).min(1) < THING
     long, wide = np.array(scene.size) / 2
-    beyond = (np.abs(feet[:, 0]) > long - EDGE) | (feet[:, 1] < EDGE - wide) | (feet[:, 1] > wide - FAR_EDGE)
-    kind[alone] = np.select([thing, beyond], ["thing", "outside"], "referee")[alone]
+    beyond = (np.abs(feet[:, 0]) > long - EDGE) | (feet[:, 1] < EDGE - wide) | (feet[:, 1] > wide - EDGE)
+    bench = feet[:, 1] > wide - BENCH
+    faint = boxes[:, 4] < FAINT
+    kind[alone] = np.select([_things(feet, scene.size, boxes[:, 4]), bench & (faint | beyond), bench, beyond, ~faint],
+                            ["thing", "outside", "", "outside", "referee"], "")[alone]
     kind[boxes[:, 3] > FRAME_H - 4] = ""       # the feet are below the picture
     return kind, team
 

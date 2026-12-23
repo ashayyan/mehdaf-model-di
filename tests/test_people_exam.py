@@ -17,9 +17,9 @@ class Flat:
         return np.asarray(xy, float) / 10
 
 
-def box(x, y):
+def box(x, y, sure=0.7):
     """Somebody who stands there."""
-    return [x * 10 - 3, y * 10 - 20, x * 10 + 3, y * 10, 0.9]
+    return [x * 10 - 3, y * 10 - 20, x * 10 + 3, y * 10, sure]
 
 
 def test_pieces_follow_each_other_and_lie_inside_the_half():
@@ -30,10 +30,11 @@ def test_pieces_follow_each_other_and_lie_inside_the_half():
 
 def test_every_box_gets_the_person_who_stands_there():
     scene = Flat([(0, 0), (10, 5), (-48, 0), (20, 0), (20.8, 0)], [0, 1, 0, 0, 1], [0, 0, 1, 0, 0])
-    boxes = np.array([box(0.5, 0.4), box(10, 5), box(-47, 0), box(-20, 10), box(5, 33), box(50.5, 3.7), box(2.9, 2.6),
-                      box(20.4, 0)])
+    boxes = np.array([box(0.5, 0.4), box(10, 5), box(-47, 0), box(-20, 10), box(5, 33), box(50.5, 3.7, 0.4),
+                      box(2.9, 2.6), box(20.4, 0), box(-9, -1, 0.4), box(-9, -1), box(-30, 25, 0.4), box(-30, 25)])
     kind, team = truth(scene, 0, boxes)
-    assert kind.tolist() == ["player", "player", "keeper", "referee", "outside", "thing", "", ""]
+    assert kind.tolist() == ["player", "player", "keeper", "referee", "outside", "thing", "", "",
+                             "thing", "referee", "outside", ""]
     assert team.tolist()[:6] == [0, 1, 0, -1, -1, -1]
     assert truth(scene, 0, np.zeros((0, 5)))[0].tolist() == []
 

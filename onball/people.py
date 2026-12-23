@@ -7,22 +7,25 @@ keepers and referee wear is learned on the way, so that they are known wherever 
 import numpy as np
 
 from .schema import FPS, FRAME_H
-from .teams import LOOK_FINEST, SURE, WIDE, TeamModel
+from .teams import FLOOR, LOOK_FINEST, SURE, VIEWS, WIDE, TeamModel
 
 SAMPLE_S = 0.4                 # seconds between the images that teach the clothes
-STEADY_S, VIEWS = 1.0, 4.0     # who somebody is, is told by the seconds before and after too; they count as so many looks
+STEADY_S = 1.0                 # who somebody is, is told by so many seconds before and after too
 PITCH_SURE = 0.3               # a camera less sure than this is no camera
-BESIDE, LINE = 2.0, -1.0       # metres outside the lines: beside the pitch whatever he wears; where a linesman starts
-SPOT, FAINT = 2.0, 0.6         # so near to a goalpost or bend, and with less confidence of the finder, it is nobody
-DEEP, OFTEN = 18.0, 0.8        # a keeper is this near to the goal line, and nearly always the deepest
+LINE = -1.0                    # metres outside the lines from which on a man in neither shirt is a linesman, not the referee
+BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; this much earlier if the
+                               # finder is unsure, because boxes of people who sit reach too far down; but never from here on
+FAINT, POST = 0.75, 0.82       # parts of the usual confidence of the finder: bends of lines, and goalposts, get less
+WARM = 20.0, 15.0              # paint is white, or blue in the shade; nothing that is more red or yellow (Lab a, b) is paint
+DEEP, OFTEN = 22.0, 0.7        # a keeper is this near to the goal line, and nearly always the deepest
 KEEPS = 15.0                   # metres from the goal line in which a keeper is usually found
-ALIKE, WIDEST = 3.0, 1.5       # colours nearer than this, in units of teams.EVEN_OUT, are the same clothes; largest spread
+ALIKE, WIDEST = 4.0, 1.5       # colours nearer than this, in units of teams.EVEN_OUT, are the same clothes; largest spread
+STRANGE = 3.0                  # farther than this from both teams it is somebody else: of the players 3% are, of referees 80%
 FEW = 12                       # looks needed to learn what a keeper or the referee wears
-FLOOR = 5.0                    # one look that fits nobody makes nobody much less likely
 TURN = 30.0                    # metres times minutes that show that the teams have changed ends
 A, B, KEEPER_A, KEEPER_B, REFEREE, OTHER = range(6)
 ROLES = np.array(["player", "player", "keeper", "keeper", "referee", ""], "U8")
-SHARES = np.array([0.42, 0.42, 0.05, 0.05, 0.05, 0.05])
+SHARES = np.array([0.4, 0.4, 0.1, 0.1, 0.05, 0.05])
 
 
 def people(images, pitch=None, rate=FPS):
@@ -44,34 +47,41 @@ def people(images, pitch=None, rate=FPS):
     half = np.array(size) / 2
     known = np.isfinite(places).all(1)
     steady = around.mean(places)
-    out = (np.abs(steady) - half).max(1)                               # metres outside the lines, NaN if not known
-    spot = np.linalg.norm(steady[:, None] - _spots(size), axis=2).min(1) < SPOT
-    lesson = (image % max(round(SAMPLE_S * rate), 1) == 0) & ~(out > LINE) & ~spot
+    beyond = np.abs(steady) - half                                     # metres outside the lines, NaN if not known
+    sure = around.mean(boxes[:, 4:])[:, 0]
+    sure = np.minimum(sure / np.median(sure), 1)
+    goal, bend = _spots(steady, size)
+    out = beyond.max(1)
+    beside = (out > BESIDE) | (beyond[:, 1] > np.maximum(BESIDE - DOUBT * (1 - sure), BENCH))
+    paint = ~(around.mean(looks[:, 1:3]) > WARM).any(1)
+    thing = paint & (goal & (sure < POST) | bend & (sure < FAINT))
+    lesson = (image % max(round(SAMPLE_S * rate), 1) == 0) & ~beside & ~thing
 
     lit = np.clip(np.where(known[:, None], places, 0), -half - 5, half + 5)                # the light changes with the place
-    clothes = _Clothes(looks, lit if known.mean() > 0.5 else None, lesson)
+    clothes = _Clothes(looks, lit if known.mean() > 0.5 else None, ids, lesson)
     teams = clothes.chances()[:, :2]
     x = places[:, 0] * _ends(places[:, 0], teams, image, rate)
     depth = half[0] + np.stack([x, -x], 1)                             # A keeps the goal at 0, B the one at the other end
-    for keeper in (0, 1):
-        d = np.where(known & ~(out > 0) & ~spot, depth[:, keeper], np.inf)
+    stranger = clothes.strange(around) > STRANGE
+    deepest = np.zeros((len(ids), 2), bool)
+    for goal_of in (A, B):
+        d = np.where(known & ~(out > 0) & ~thing, depth[:, goal_of], np.inf)
         first = np.full(len(images), np.inf)
         np.minimum.at(first, image, d)
-        always = around.mean(((d == first[image]) & (d < DEEP)).astype(float)[:, None])[:, 0] > OFTEN
-        clothes.learn(KEEPER_A + keeper, lesson & always)
-    stranger = around.mean(teams.sum(1)[:, None])[:, 0] < 0.3
-    clothes.learn(REFEREE, lesson & stranger & (depth > DEEP).all(1))
+        deepest[:, goal_of] = around.mean(((d == first[image]) & (d < DEEP)).astype(float)[:, None])[:, 0] > OFTEN
+        seen = lesson & deepest[:, goal_of]
+        clothes.learn(KEEPER_A + goal_of, seen & stranger if (seen & stranger).sum() >= FEW else seen)
+    clothes.learn(REFEREE, lesson & stranger & (depth > DEEP).all(1), STRANGE * 1.2)
 
     prior = np.tile(SHARES, (len(ids), 1))
     prior[:, [KEEPER_A, KEEPER_B]] *= np.where(known[:, None], np.exp(-(np.nan_to_num(depth) / KEEPS) ** 2 / 2) * 3, 1) + 1e-3
-    sure = clothes.chances(around, prior)
-    role = ROLES[sure.argmax(1)]
-    role[sure.max(1) < SURE / 1.5] = ""
-    role[(out > LINE) & np.isin(role, ["referee", ""])] = "outside"
-    role[out > BESIDE] = "outside"
-    faint = around.mean(boxes[:, 4:])[:, 0] < FAINT
-    role[spot & (faint | (role == ""))] = "nobody"
-    chance = sure[:, [A, B]] + sure[:, [KEEPER_A, KEEPER_B]]
+    who = clothes.chances(around, prior)
+    role = np.where(who.max(1) > SURE / 1.5, ROLES[who.argmax(1)], "")
+    role[beside | (out > LINE) & np.isin(role, ["referee", ""])] = "outside"
+    role[thing & (bend | (role != "keeper"))] = "nobody"
+    chance = who[:, [A, B]] + who[:, [KEEPER_A, KEEPER_B]]
+    guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
+    role[guess], chance[guess] = "keeper", deepest[guess] * SURE
     chance[np.isin(role, ["referee", "outside", "nobody"])] = 0
     team = np.where(chance.max(1) >= SURE, chance.argmax(1), -1)
     cuts = np.cumsum(count)[:-1]
@@ -90,11 +100,12 @@ def _places(boxes, cuts, pitch):
     return out, np.median(sizes, 0) if sizes else (105.0, 68.0)
 
 
-def _spots(size):
-    """Where the finder sees people who are not there: goalposts, corner flags, tight bends of lines."""
-    long, wide = np.array(size) / 2
-    one = np.array([(long, 3.66), (long, wide), (long - 16.5, 7.3), (long - 20.15, 0), (9.15, 0)])
-    return np.concatenate([one * s for s in ((1, 1), (1, -1), (-1, 1), (-1, -1))])
+def _spots(places, size):
+    """Whether each place is in a goal mouth, and whether it is on a round line: the finder sees people there who are not."""
+    x, y = np.abs(places).T
+    x = size[0] / 2 - x                                                # from the goal line
+    circle, arc = np.hypot(size[0] / 2 - x, y) - 9.15, np.hypot(x - 11, y) - 9.15
+    return (np.abs(x) < 4) & (y < 7.5), (np.abs(circle) < 2.5) | (np.abs(arc) < 2.5) & (x > 15)
 
 
 def _ends(x, teams, image, rate):
@@ -142,8 +153,8 @@ class _Around:
 class _Clothes:
     """What the teams, the keepers and the referee wear, all in the same light."""
 
-    def __init__(self, looks, places, lesson):
-        self.model = TeamModel().fit(looks[lesson], None if places is None else places[lesson])
+    def __init__(self, looks, places, ids, lesson):
+        self.model = TeamModel().fit(looks[lesson], None if places is None else places[lesson], ids[lesson])
         self.fits = np.full((len(looks), 6), -np.inf)                  # logarithm of how well each one's clothes fit
         if self.model.centres is None:
             self.still = np.full((len(looks), 6), np.nan)
@@ -158,8 +169,8 @@ class _Clothes:
     def _put(self, who, centre, spread):
         self.fits[:, who] = -(((self.still - centre) ** 2 / spread).sum(1) + np.log(2 * np.pi * spread).sum()) / 2
 
-    def learn(self, who, rows):
-        """Take the clothes that most of these rows share for those of `who`."""
+    def learn(self, who, rows, apart=0):
+        """Take the clothes that most of these rows share for those of `who`, if they are so far from those of the teams."""
         x = self.still[rows]
         x = x[np.isfinite(x).all(1)][:3000]
         if len(x) < FEW:
@@ -169,8 +180,16 @@ class _Clothes:
         for _ in range(3):
             mine = x[np.linalg.norm(x - centre, axis=1) < ALIKE]
             centre = np.median(mine, 0)
-        if len(mine) >= FEW:
+        if len(mine) >= FEW and self._from_teams(centre[None])[0] >= apart:
             self._put(who, centre, np.clip(mine.var(0), LOOK_FINEST ** 2, WIDEST ** 2))
+
+    def _from_teams(self, still):
+        """How far clothes are from those of the nearer team, in units of its spread."""
+        return np.sqrt(np.min([((still - c) ** 2 / s).sum(1) for c, s in zip(self.model.centres, self.model.rest[0])], 0))
+
+    def strange(self, around):
+        """The same for what each one wears over some images."""
+        return self._from_teams(around.mean(self.still)) if self.model.centres is not None else np.full(len(self.still), np.nan)
 
     def chances(self, around=None, prior=SHARES):
         """Chance (N, 6) that each one is A, B, a keeper, the referee or somebody else; `around` counts more images."""

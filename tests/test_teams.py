@@ -162,3 +162,15 @@ def test_one_team_in_changing_light_is_not_two_teams():
     x = rng.uniform(-50, 50, 1500)
     model = TeamModel().fit(looks((90, 0, -5), (85, 0, -3), 1500, rng, (x + 50) / 100), np.c_[x, np.zeros(1500)])
     assert model.centres is None and model.predict(np.full(WIDE, 50.0)) == (None, 0.0)
+
+
+def test_players_who_turn_link_the_lit_and_the_shaded_side_of_a_shirt():
+    """Four kinds of looks in equal numbers: only who wears them tells which belong together."""
+    rng = np.random.default_rng(5)
+    light = np.repeat(rng.uniform(0, 1, (2, 60)) > 0.5, 15, 1) * 1.0
+    light[:, 5::15] = light[:, 10::15] = 1 - light[:, ::15]
+    white, blue = looks((90, 0, -5), (85, 0, -3), 900, rng, light[0]), looks((45, 12, -48), (45, 5, -35), 900, rng, light[1])
+    every, tracks = np.r_[white, blue], np.arange(1800) // 15
+    said = TeamModel().fit(every, tracks=tracks).all_chances(every).argmax(1)
+    right = (said == np.arange(1800) // 900).mean()
+    assert max(right, 1 - right) > 0.95

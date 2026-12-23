@@ -29,9 +29,11 @@ EVEN_OUT = np.array([[0.1045, 0, 0, 0, 0, 0],
                      [-0.0137, -0.0609, 0.0078, 0.0422, 0.1750, 0],
                      [-0.0020, -0.0259, -0.0587, -0.0138, 0.1196, 0.1973]])
 USUAL = np.array([50, -29, 27, 10, 0, 0]), np.array([8.5, 8.5, 12, 2, 25, 15])   # ground, smallness, place: middle, spread
-LOOK_FINEST, LOOK_APART = 0.8, 3.8             # as FINEST and APART, in units of EVEN_OUT: 17 matches had 4.1 to 12,
-                                               # the players of one team alone 1 to 4
+LOOK_FINEST, LOOK_APART = 0.8, 3.2             # as FINEST and APART, in units of EVEN_OUT: nine real halves had 3.7 to 7.6,
+                                               # and the players of one team alone 0 to 3
 STIFF = 0.05                                   # holds back how much colours shift with the light
+VIEWS = 4.0                                    # many looks at one player tell no more than so many independent ones
+FLOOR = 5.0                                    # one look that fits nobody makes nobody much less likely
 EARLY = 8, 30                                  # turns before the light, and before the spread of each team, is fitted
 
 
@@ -121,20 +123,25 @@ class TeamModel:
         crowd = np.exp(-d / 2) / np.sqrt((2 * np.pi) ** x.shape[1] * spread.prod(-1))
         return np.concatenate([crowd, np.full((len(x), 1), even)], 1) * share
 
-    def fit(self, colours, places=None):
-        """Find the two teams among the shirts. Leaves them unknown if there are not two clear ones."""
+    def fit(self, colours, places=None, tracks=None):
+        """Find the two teams among the shirts. Leaves them unknown if there are not two clear ones.
+
+        tracks: a number for each player. All looks at one player belong to one team, in the sun and in the shade.
+        """
         self.centres, best = None, -np.inf
         if not len(colours):
             return self
         x, light = self._space(colours, places)
         ok, rng = np.isfinite(x).all(1) & np.isfinite(light).all(1), np.random.default_rng(0)
-        x, light = x[ok], light[ok]
+        x, light, wide = x[ok], light[ok], x.shape[1] > 3
         if len(x) < 20:
             return self
+        same = None if tracks is None or not wide else np.asarray(tracks)[ok]
         if len(x) > 3000:
-            some = rng.choice(len(x), 3000, replace=False)
-            x, light = x[some], light[some]
-        wide = x.shape[1] > 3
+            some = rng.choice(len(x), 3000, replace=False) if same is None else _whole(same, rng, 3000)
+            x, light, same = x[some], light[some], None if same is None else same[some]
+        if same is not None:
+            same = np.unique(same, return_inverse=True)[1]
         finest, apart = (LOOK_FINEST, LOOK_APART) if wide else (FINEST, APART)
         even = 1 / np.prod((np.ptp(np.percentile(x, (1, 99), 0), 0) if wide else np.ptp(x, 0)) + 1)
         for _ in range(12):                    # from several starts, because a start may end in a poor place
@@ -145,8 +152,11 @@ class TeamModel:
             shift, still = np.zeros((light.shape[1], x.shape[1])), x           # still: the colours in the same light
             for turn in range(60):
                 parts = self._parts(still, centres, spread, share, even)
-                total = parts.sum(1)
-                parts /= total[:, None]
+                if same is not None and turn >= EARLY[0]:
+                    parts, fits = _by_track(parts / share, same, share)
+                else:
+                    total = parts.sum(1)
+                    parts, fits = parts / total[:, None], np.log(total).mean()
                 count = parts.sum(0) + 1e-9
                 if wide and turn >= EARLY[0]:
                     shift = _shift(x, light, parts[:, :2])
@@ -158,7 +168,6 @@ class TeamModel:
                     spread = np.maximum(np.clip(squares / count[:2, None], spread / UNEVEN, spread * UNEVEN), finest ** 2)
                 share = np.maximum(count / count.sum(), 0.02)
                 share /= share.sum()
-            fits = np.log(total).mean()
             if share[:2].min() >= SMALLEST and fits > best:
                 best, found = fits, (centres, spread, share, even, shift)
         if best > -np.inf:
@@ -208,3 +217,25 @@ def _shift(x, light, parts):
         off = light - p @ light / (p.sum() + 1e-9)
         a, b = a + off.T @ (p[:, None] * off), b + off.T @ (p[:, None] * x)
     return np.linalg.solve(a, b)
+
+
+def _whole(tracks, rng, most):
+    """Which rows to keep so that about `most` are left, all rows of a player or none."""
+    names, at, count = np.unique(tracks, return_inverse=True, return_counts=True)
+    order = rng.permutation(len(names))
+    chosen = np.zeros(len(names), bool)
+    chosen[order[np.cumsum(count[order]) <= most]] = True
+    return np.flatnonzero(chosen[at])
+
+
+def _by_track(densities, same, share):
+    """Chance of A, B and others for each look when all looks at one player count together, and how well all fits."""
+    fits = np.log(densities + 1e-300)
+    fits = np.logaddexp(fits, fits[:, 2:] - FLOOR)
+    count = np.bincount(same)
+    weight = np.minimum(count, VIEWS) / count
+    fits = np.stack([np.bincount(same, f) for f in fits.T], 1) * weight[:, None] + np.log(share)
+    top = fits.max(1)
+    parts = np.exp(fits - top[:, None])
+    total = parts.sum(1)
+    return (parts / total[:, None])[same], ((np.log(total) + top) / weight).sum() / len(same)
