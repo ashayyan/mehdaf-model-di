@@ -178,6 +178,12 @@ def test_a_fast_pan_that_starts_and_stops():
     assert all(got) and max(np.median(off(g, t)) for g, t in zip(got[:45], true)) < 1      # what follows is a guess
 
 
+def test_what_lies_after_the_last_look_goes_on_as_before():
+    true = [pose((-30 + i, 5)) for i in range(32)]                              # the last look is at number 28
+    got = follow(p.PitchPath(), true)
+    assert np.median(off(got[31], true[31])) < 0.6 < 1.5 < np.median(off(got[28], true[31]))
+
+
 def test_a_cut_is_not_bridged():
     true = [pose((-35, 5))] * 6 + [pose((36, 0), 2.6)] * 6
     got = follow(p.PitchPath(), true, cuts=[6])

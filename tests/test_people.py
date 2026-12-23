@@ -76,9 +76,12 @@ def test_everybody_gets_role_and_team():
 def test_keepers_keep_their_team_after_half_time():
     half = round(150 * FPS)
     images, who = match(2 * half, lambda t: t < half)
-    said = people(images[::5], [Above()] * len(images[::5]), rate=FPS / 5)
-    role, team = shares(images[::5], who, said)
-    assert role[20:22].min() > 0.9 and team[20:22].min() > 0.9, (role.round(2), team.round(2))
+    for enough in (0.9, 0.85):
+        said = people(images[::5], [Above()] * len(images[::5]), rate=FPS / 5)
+        role, team = shares(images[::5], who, said)
+        assert role[20:22].min() > 0.9 and team[20:22].min() > enough, (role.round(2), team.round(2))
+        for number, _, looks in images:          # and now both wear the same: only the goal tells whose keeper each is,
+            looks[number % 1000 == 21, :6] += np.subtract(KITS["ka"], KITS["kb"])      # and that is known to the minute
 
 
 def test_without_a_pitch_shirts_still_tell_the_teams():
@@ -89,6 +92,14 @@ def test_without_a_pitch_shirts_still_tell_the_teams():
     # a camera that is lost for a while must not cost the teams
     said = people(images, [Above() if t % 100 < 60 else None for t in range(ONE)])
     assert shares(images, who, said)[1][:20].min() > 0.9
+
+
+def test_a_camera_that_is_hardly_sure_is_no_camera():
+    images, who = match(ONE)
+    wrong = Above((40, 30))
+    wrong.sure = 0.2
+    role, team = shares(images, who, people(images, [wrong] * ONE))
+    assert role[:20].min() > 0.9 and team[:20].min() > 0.9
 
 
 def test_nobody_there():
