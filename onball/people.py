@@ -13,8 +13,9 @@ SAMPLE_S = 0.4                 # seconds between the images that teach the cloth
 STEADY_S = 1.0                 # who somebody is, is told by so many seconds before and after too
 PITCH_SURE = 0.3               # a camera less sure than this is no camera
 LINE = -1.0                    # metres outside the lines from which on a man in neither shirt is a linesman, not the referee
-BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; this much earlier if the
-                               # finder is unsure, because boxes of people who sit reach too far down; but never from here on
+BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; behind the far line this much
+                               # earlier if the finder is unsure, because boxes of people who sit reach down into the pitch;
+                               # but never from the last number on
 FAINT, POST = 0.75, 0.82       # parts of the usual confidence of the finder: bends of lines, and goalposts, get less
 WARM = 20.0, 15.0              # paint is white, or blue in the shade; nothing that is more red or yellow (Lab a, b) is paint
 DEEP, OFTEN = 22.0, 0.7        # a keeper is this near to the goal line, and nearly always the deepest
@@ -52,7 +53,7 @@ def people(images, pitch=None, rate=FPS):
     sure = np.minimum(sure / np.median(sure), 1)
     goal, bend = _spots(steady, size)
     out = beyond.max(1)
-    beside = (out > BESIDE) | (beyond[:, 1] > np.maximum(BESIDE - DOUBT * (1 - sure), BENCH))
+    beside = (out > BESIDE) | (steady[:, 1] - half[1] > np.maximum(BESIDE - DOUBT * (1 - sure), BENCH))
     paint = ~(around.mean(looks[:, 1:3]) > WARM).any(1)
     thing = paint & (goal & (sure < POST) | bend & (sure < FAINT))
     lesson = (image % max(round(SAMPLE_S * rate), 1) == 0) & ~beside & ~thing

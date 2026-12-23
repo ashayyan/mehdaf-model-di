@@ -111,3 +111,19 @@ def test_chances_of_people_tell_who_acts():
     assert said((0.02, 0.98), (0.97, 0.03))[:2] == ("B", 3)
     assert said((0, 0), (0, 0))[0] is None
     assert said((np.nan, np.nan), (np.nan, np.nan))[0] is None
+
+
+def put(images, i, place, sure):
+    """Move person i to a fixed place in all images, seen by the finder with this score."""
+    for number, boxes, _ in images:
+        k = np.flatnonzero(number % 1000 == i)
+        boxes[k] = [place[0] * 10 - 5, place[1] * 10 - 30, place[0] * 10 + 5, place[1] * 10, sure]
+
+
+def test_only_behind_the_far_line_people_sit_and_look_as_if_they_were_on_the_pitch():
+    """A box that is less sure may be one who sits, and reaches down into the pitch. On the near side it is a big player."""
+    images, who = match(ONE)
+    put(images, 0, (20, -33.5), 0.5), put(images, 1, (-10, -30), 0.5)
+    put(images, 25, (12, 31), 0.5)
+    role, team = shares(images, who, people(images, [Above()] * ONE))
+    assert role[[0, 1, 25]].min() > 0.9 and team[[0, 1, 25]].min() > 0.9, (role.round(2), team.round(2))
