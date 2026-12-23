@@ -160,7 +160,7 @@ ARC, CORNER = (525, 158), (537, 79)      # where the arc at the box turns, and a
 
 
 def test_a_ball_seen_faintly_wins_over_a_bend_of_a_line_that_looks_brighter():
-    way = np.c_[np.linspace(100, 300, 120), np.full(120, 250.0)]
+    way = np.c_[np.linspace(100, 300, 120), np.full(120, 200.0)]
     ball, bend = [(*p, .3) for p in way], [(*ARC, .4)] * 120
     assert share_at(ball_on(None, ball, bend), way) < 0.1          # as long as nobody knows where the pitch lies
     assert share_at(ball_on([Pitch()] * 120, ball, bend), way) > 0.95

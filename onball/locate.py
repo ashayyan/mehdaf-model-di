@@ -20,6 +20,7 @@ POST, BEND = (1.0, 0.55), (2.0, 0.5)  # metres around a goalpost or a tight bend
 # What a place for the ball costs more, once it is known where the pitch lies; compare MISS
 DOUBT, CLEAR = 1.0, (0.5, 1.0)        # on paint, or where something lies still; less for a confidence between these two
 PAINT = 2.0                           # metres around a corner or bend of the lines
+PASSING = 4                           # on paint so many times fewer images are enough to say that something lies still
 STAY, SPOT = int(4 * FPS), 1.5        # lies still: was there in most of so many images, within these metres
 OUTSIDE, BESIDE = 1.5, (1.5, 4.5)     # beyond the lines: nothing at the first number of metres, all of it at the second
 
@@ -148,7 +149,9 @@ class BallPath:
         self.before.append(metres)
         # A ball that lies still for a free kick is mostly seen clearly; bends and corners of lines seldom look that sure.
         faint = np.clip((CLEAR[1] - balls[:, 2]) / (CLEAR[1] - CLEAR[0]), 0, 1)
-        doubt = DOUBT * faint * np.maximum(painted, np.clip(2 * stayed / STAY - 0.6, 0, 1))
+        # A ball that only rolls across a bend is not there for long, unlike the bend.
+        still = np.where(painted, PASSING * stayed / STAY - 0.4, 2 * stayed / STAY - 0.6)
+        doubt = DOUBT * faint * np.clip(still, 0, 1)
         return pitch.sure * (doubt + OUTSIDE * np.clip((beyond - BESIDE[0]) / (BESIDE[1] - BESIDE[0]), 0, 1))
 
     def _extend(self, balls, doubt):
