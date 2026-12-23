@@ -1,0 +1,322 @@
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from onball import project as project_module
+from onball.project import Project, confidence
+from onball.schema import new_event
+
+
+def candidate(time_s, type="pass", prob=0.5, **fields):
+    return new_event(type, time_s, source="model", probs={type: prob}, **fields)
+
+
+def times(events):
+    return [e["time_s"] for e in events]
+
+
+@pytest.fixture
+def file(tmp_path):
+    return tmp_path / "مشروع 1" / "my labels.onball"
+
+
+@pytest.fixture
+def project(file):
+    p = Project(file)
+    yield p
+    p.close()
+
+
+@pytest.fixture
+def video(project):
+    return project.add_video("match.mp4")
+
+
+def test_same_video_is_added_once_and_keeps_its_path(project, tmp_path):
+    path = tmp_path / "مباراة 1.mp4"
+    first = project.add_video(path)
+    assert project.add_video(str(path)) == first
+    assert project.videos() == [{"id": first, "path": str(path)}]
+
+
+def test_moved_video_keeps_its_labels(project, video, tmp_path):
+    project.save_label(None, video, new_event("shot", 3))
+    project.set_video_path(video, tmp_path / "new.mp4")
+    assert project.add_video(tmp_path / "new.mp4") == video
+    assert times(project.events(video)) == [3]
+
+
+def test_wrong_video_changes_are_refused(project, video, tmp_path):
+    project.add_video(tmp_path / "b.mp4")
+    with pytest.raises(ValueError, match="b.mp4"):
+        project.set_video_path(video, tmp_path / "b.mp4")
+    with pytest.raises(ValueError, match="99"):
+        project.set_video_path(99, tmp_path / "c.mp4")
+    with pytest.raises(ValueError, match="99"):
+        project.save_label(None, 99, new_event("pass", 1))
+    with pytest.raises(ValueError, match="99"):
+        project.add_events(99, [candidate(1)])
+
+
+def test_events_come_back_whole_and_in_time_order(project, video):
+    e = candidate(9.52, "shot", 0.7, team="A", player="7", on_target=True, outcome="saved", x=1.5, end_s=10.5)
+    project.add_events(video, [e, candidate(2)])
+    first, second = project.events(video)
+    assert first["time_s"] == 2
+    assert second == dict(e, id=second["id"], status="candidate")
+
+
+def test_numpy_values_can_be_stored(project, video):
+    project.add_events(video, [new_event("pass", np.float32(2.5), success=np.bool_(True), x=np.float32(3),
+                                         probs={"pass": np.float32(0.5)})])
+    e = project.events(video)[0]
+    assert (e["success"], e["x"], e["probs"]) == (True, 3.0, {"pass": 0.5})
+    assert e["success"] is True
+
+
+def test_labelling_confirms_and_keeps_the_id(project, video):
+    project.add_events(video, [candidate(1), candidate(2)])
+    e = project.events(video)[0]
+    e["length"] = "long"
+    assert project.save_label(e["id"], video, e) == e["id"]
+    assert [x["length"] for x in project.events(video, "confirmed")] == ["long"]
+    assert times(project.events(video, "candidate")) == [2]
+
+
+def test_values_outside_the_schema_are_not_stored(project, video):
+    with pytest.raises(ValueError):
+        project.save_label(None, video, dict(new_event("pass", 1), length="huge"))
+    with pytest.raises(ValueError):
+        project.add_events(video, [candidate(1), dict(candidate(2), type="dribble")])
+    assert project.events(video) == []
+
+
+def test_unknown_status_is_refused(project, video):
+    with pytest.raises(ValueError, match="done"):
+        project.events(video, "done")
+
+
+def test_label_cannot_move_to_another_match(project, video):
+    other = project.add_video("other.mp4")
+    label = project.save_label(None, video, new_event("pass", 1))
+    with pytest.raises(ValueError):
+        project.save_label(label, other, new_event("pass", 1))
+    assert times(project.events(video)) == [1]
+
+
+def test_every_change_survives_a_killed_program(file):
+    code = """
+import os, sys
+from onball.project import Project
+from onball.schema import new_event
+p = Project(sys.argv[1])
+v = p.add_video("m.mp4")
+p.add_events(v, [new_event("pass", 1), new_event("pass", 5), new_event("pass", 9)])
+a, b, c = p.events(v)
+p.save_label(a["id"], v, a)
+p.reject(b["id"])
+p.set_player(c["id"], "محمد")
+p.save_label(None, v, new_event("shot", 20))
+p.set_reviewed(v, 0, 12)
+os._exit(1)
+"""
+    subprocess.run([sys.executable, "-c", code, str(file)], check=False, cwd=Path(__file__).parent.parent)
+    p = Project(file)
+    video = p.videos()[0]["id"]
+    assert [(e["time_s"], e["status"], e["player"]) for e in p.events(video)] == [
+        (1, "confirmed", None), (5, "rejected", None), (9, "candidate", "محمد"), (20, "confirmed", None)]
+    assert p.reviewed(video) == [(0, 12)]
+    p.close()
+
+
+def test_undo_goes_back_one_change_at_a_time(project, video):
+    project.add_events(video, [candidate(1), candidate(5)])
+    start = project.events(video)
+    a, b = start
+    project.save_label(a["id"], video, dict(a, type="shot"))
+    project.save_label(a["id"], video, dict(a, type="block"))
+    project.reject(b["id"])
+    project.save_label(None, video, new_event("save", 7))
+    project.set_player(b["id"], "9")
+
+    assert project.undo()
+    assert project.events(video, "rejected")[0]["player"] is None
+    assert project.undo()
+    assert times(project.events(video)) == [1, 5]
+    assert project.undo()
+    assert times(project.events(video, "candidate")) == [5]
+    assert project.undo()
+    assert project.events(video)[0]["type"] == "shot"
+    assert project.undo()
+    assert project.events(video) == start
+    assert not project.undo()
+    assert project.events(video) == start
+
+
+def test_undo_after_new_analysis_only_touches_the_users_label(project, video):
+    label = project.save_label(None, video, new_event("shot", 50))
+    project.add_events(video, [candidate(1), candidate(5)])
+    assert project.undo()
+    assert times(project.events(video)) == [1, 5]
+    assert label not in [e["id"] for e in project.events(video)]
+
+
+def test_new_analysis_replaces_only_candidates(project, video):
+    other = project.add_video("other.mp4")
+    project.add_events(other, [candidate(1)])
+    project.add_events(video, [candidate(10), candidate(20), candidate(30), candidate(40)])
+    a, b, c, _ = project.events(video)
+    project.save_label(a["id"], video, dict(a, type="shot"))
+    project.reject(b["id"])
+    project.set_player(c["id"], "8")
+    project.add_events(video, [candidate(60)])
+    assert [(e["time_s"], e["status"]) for e in project.events(video)] == [
+        (10, "confirmed"), (20, "rejected"), (30, "candidate"), (60, "candidate")]
+    assert times(project.events(other)) == [1]
+
+
+def test_new_analysis_does_not_ask_again_about_an_answered_moment(project, video):
+    project.add_events(video, [candidate(10), candidate(20), candidate(30)])
+    a, b, _ = project.events(video)
+    project.save_label(a["id"], video, dict(a, type="shot", time_s=11.0))
+    project.reject(b["id"])
+    project.add_events(video, [candidate(10.1), candidate(11.1, "shot"), candidate(20.1), candidate(20.1, "tackle")])
+    assert [(e["time_s"], e["type"], e["status"]) for e in project.events(video)] == [
+        (11, "shot", "confirmed"), (20, "pass", "rejected"), (20.1, "tackle", "candidate")]
+
+
+def test_label_is_kept_when_analysis_replaces_the_shown_candidate(project, video):
+    project.add_events(video, [candidate(10), candidate(20)])
+    a, b = project.events(video)
+    project.add_events(video, [candidate(10.1)])
+    project.save_label(a["id"], video, a)
+    project.save_label(b["id"], video, b)
+    assert [(e["id"], e["time_s"], e["status"]) for e in project.events(video)] == [
+        (a["id"], 10, "confirmed"), (b["id"], 20, "confirmed")]
+
+
+def test_rejecting_an_event_that_is_gone_changes_nothing(project, video):
+    project.reject(5)
+    project.set_player(5, "9")
+    assert project.events(video) == [] and not project.undo()
+
+
+def test_queue_is_unsure_first_with_one_in_five_random(project, video):
+    probs = np.random.default_rng(0).permutation(100) / 100
+    project.add_events(video, [candidate(i, prob=p) for i, p in enumerate(probs)])
+    got = [confidence(e) for e in project.queue(video)]
+    assert sorted(got) == sorted(probs)
+    ordered = [p for i, p in enumerate(got) if i % 5 != 4]
+    assert ordered == sorted(ordered)
+    assert got[4::5] != sorted(got[4::5])
+    assert [confidence(e) for e in project.queue(video)] == got
+
+
+def test_random_events_come_up_when_only_the_first_is_taken(project, video):
+    project.add_events(video, [candidate(i, prob=i / 100) for i in range(100)])
+    taken = []
+    for _ in range(20):
+        first = project.queue(video)[0]
+        taken.append(confidence(first))
+        project.reject(first["id"])
+    ordered = [p for i, p in enumerate(taken) if i % 5 != 4]
+    assert ordered == sorted(ordered) and max(ordered) < 0.25
+    assert max(taken[4::5]) > 0.3
+
+
+def test_queue_holds_only_candidates_and_starts_with_unknown_confidence(project, video):
+    project.add_events(video, [candidate(1, prob=0.2), new_event("pass", 2, source="model"), candidate(3)])
+    project.reject(project.events(video)[2]["id"])
+    assert times(project.queue(video)) == [2, 1]
+
+
+def test_reviewed_ranges_are_merged(project, video):
+    for start, end in [(10, 20), (40, 50), (15, 25), (25, 30), (0, 2)]:
+        project.set_reviewed(video, start, end)
+    assert project.reviewed(video) == [(0, 2), (10, 30), (40, 50)]
+    assert project.reviewed(project.add_video("other.mp4")) == []
+    with pytest.raises(ValueError):
+        project.set_reviewed(video, 5, 4)
+
+
+def test_labelling_while_another_thread_adds_events(project, video):
+    errors = []
+
+    def work():
+        try:
+            for i in range(30):
+                project.add_events(video, [candidate(1000 + i + k) for k in range(20)])
+        except Exception as e:
+            errors.append(e)
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    for i in range(60):
+        project.save_label(None, video, new_event("pass", i))
+        project.save_label(None, video, new_event("shot", i))
+        project.undo()
+        project.queue(video)
+    worker.join()
+    assert errors == []
+    assert times(project.events(video, "confirmed")) == list(range(60))
+    assert len(project.events(video, "candidate")) == 20
+
+
+def test_nobody_sees_or_commits_half_an_analysis(project, video, monkeypatch):
+    halfway, write_body = threading.Event(), project_module._body
+
+    def slow_body(event):
+        if event["time_s"] == 2:
+            halfway.set()
+            time.sleep(0.2)
+        return write_body(event)
+
+    monkeypatch.setattr(project_module, "_body", slow_body)
+    worker = threading.Thread(target=project.add_events, args=(video, [candidate(1), candidate(2), candidate(3)]))
+    worker.start()
+    assert halfway.wait(5)
+    seen = times(project.events(video))
+    worker.join()
+    assert seen == [1, 2, 3]
+
+
+def test_same_player_is_stored_one_way(project, video):
+    project.add_events(video, [candidate(1, player=7), candidate(2), candidate(3), candidate(4)])
+    a, b, c, d = project.events(video)
+    project.set_player(b["id"], " 7 ")
+    project.save_label(c["id"], video, dict(c, player=np.int64(7)))
+    project.set_player(d["id"], " ")
+    assert [e["player"] for e in project.events(video)] == ["7", "7", "7", None]
+
+
+def test_new_analysis_of_a_long_match_does_not_block_labelling(project, video):
+    project.add_events(video, [candidate(i * 2) for i in range(2500)])
+    start = time.process_time()
+    project.add_events(video, [candidate(i * 2 + 1) for i in range(2500)])
+    assert time.process_time() - start < 1
+    assert len(project.events(video)) == 2500
+
+
+def test_match_window_reaches_half_a_second_both_ways(project, video):
+    for t in (10, 20, 30, 40):
+        project.save_label(None, video, new_event("pass", t))
+    project.add_events(video, [candidate(9.5), candidate(20.5), candidate(29.4), candidate(40.6)])
+    assert times(project.events(video, "candidate")) == [29.4, 40.6]
+
+
+def test_ball_marks_are_kept_and_a_second_click_on_the_same_image_replaces_the_first(file):
+    p = Project(file)
+    v = p.add_video("a.mp4")
+    p.mark_ball(v, 2.0, 100, 50)
+    p.mark_ball(v, 1.0, 10, 20)
+    p.mark_ball(v, 2.01, 300, 200)
+    assert p.ball_marks(v) == [(1.0, 10.0, 20.0), (2.01, 300.0, 200.0)]
+    p.close()
+    again = Project(file)
+    assert len(again.ball_marks(v)) == 2
+    again.close()
