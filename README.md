@@ -13,7 +13,35 @@ and Intel graphics cards, and without any.
 
 ## How good is it?
 
-RESULTS
+**On real football it is not good yet.** The networks that come with it have only seen simulated matches. On the one real
+clip we could try, 30 seconds long with 12 known actions, it found 3 of them within one second and 5 within two, and
+reported 13. Use it to find moments for you to check. Your answers are what teaches it real football, see
+[Training](#training).
+
+On four simulated matches that it had never seen (20 minutes, 681 actions):
+
+| Action | Found | Reported ones that are right | Number in the matches |
+|---|---|---|---|
+| Pass | 83% | 84% | 324 |
+| Shot | 83% | 83% | 35 |
+| Carry | 65% | 68% | 135 |
+| Clearance | 58% | 58% | 26 |
+| Tackle | 32% | 42% | 95 |
+| Interception | 28% | 52% | 60 |
+
+Blocks and saves were too few to say anything.
+
+| Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
+|---|---|---|---|
+| Which team | 94% | 83% | 58% |
+| Short, medium or long | 94% | 89% | 70% |
+| Did it work | 94% | 83% | 74% |
+| Shot on target (29 shots) | 97% | 93% | 52% |
+| Corner, throw-in, free kick or open play | 100% | 99% | 80% |
+
+Speed: on 4 processor cores without a graphics card it worked 5 times faster than the video plays, so 90 minutes take
+about 18. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
+those from the processor before it uses the card.
 
 ## Start on Windows
 
@@ -59,8 +87,8 @@ fastest one that gives the right numbers.
    | Space | play | Insert | add an action that the app missed |
 
 3. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
-4. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two numbers that are the same player can
-   be joined there.
+4. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
+   numbers that are the same player can be joined there.
 5. **Training**, see below.
 
 Pass lengths: short is under 15 m, medium 15 to 30 m, long 30 m or more. A pass worked when a teammate touches the ball
@@ -94,7 +122,8 @@ Training needs the source version and PyTorch, in the same `.venv`:
 
 Then `python -m pip install -e ".[app,train]"` and start `onball-app` again.
 
-- **Train on my answers** needs 20 confirmed actions or more ("No action" does not count towards them), takes minutes and works on any PC.
+- **Train on my answers** needs 20 confirmed actions or more ("No action" does not count towards them), takes minutes and
+  works on any PC.
 - **Full training** also learns how your matches look. It is made for a graphics card and can take hours without one.
   Mark the ball in 20 pictures or more first, best where the circle was wrong. Afterwards analyse your matches again.
 
@@ -109,6 +138,7 @@ keep.
   such and can add actions that did not happen.
 - Players are followed while the camera sees them. After a cut, or when they leave the picture, the same player can get a
   new number. Teams are more reliable than players.
+- Teams are told apart by shirt colour. If the two kits look alike in the video, the team stays open.
 - A length, a result or a start that is less than 60% sure is left open. An action that is less than 60% sure gets a `?`
   in the list, but it is counted until you reject it. **Counts** can also show only the moments that you checked.
 - Kick-offs are counted as open play until the app has learned them from you (key 9): the simulated matches have none.
