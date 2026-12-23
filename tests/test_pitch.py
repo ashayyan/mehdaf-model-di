@@ -111,15 +111,20 @@ def test_nothing_is_said_without_a_pitch():
     grass = picture(true, paint=False)[0]
     assert f.add(empty, grass) is None
     f.add(*picture(true)[::-1])
-    said = [f.add(empty, grass) for _ in range(25)]
-    sure = [c.sure if c else 0 for c in said]
-    assert sure[0] > 0 and sure == sorted(sure, reverse=True) and not any(said[1000 // 80 // p.EVERY + 2:])     # a good second
+    assert not any(f.add(empty, grass) for _ in range(25))                  # neither points nor paint: at once
+
+
+def test_the_lines_alone_keep_the_camera():
+    f, true, empty = p.Follower(), pose(), np.zeros((p.POINTS, 45, 80), np.float32)
+    f.add(*picture(true)[::-1])
+    said = [f.add(empty, picture(true)[0]) for _ in range(10)]
+    assert all(said) and np.median(off(said[-1], true)) < 0.3
 
 
 def test_a_camera_that_shows_no_line_at_all_is_no_reason_to_fail():
     f, true = p.Follower(), pose()
     f.add(*picture(true)[::-1])
-    f.x[2] += 40                                       # the pitch is far beside the picture
+    f.q[p.ASIDE] += 1.5                                # the pitch is far beside the picture
     f.add(np.zeros((p.POINTS, 45, 80), np.float32), picture(true)[0])
 
 
@@ -154,7 +159,7 @@ def test_a_fast_pan_that_starts_and_stops():
     x = -35 + 70 / (1 + np.exp(-(np.arange(48) - 24) / 5))                      # up to 3.5 m, 25 pixels, an image
     true = [pose((a, 5), 2.4) for a in x]
     got = follow(p.PitchPath(), true)
-    assert all(got) and max(np.median(off(g, t)) for g, t in zip(got, true)) < 1.5
+    assert all(got) and max(np.median(off(g, t)) for g, t in zip(got[:45], true)) < 1      # what follows is a guess
 
 
 def test_a_cut_is_not_bridged():

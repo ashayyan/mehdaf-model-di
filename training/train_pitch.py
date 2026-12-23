@@ -31,7 +31,7 @@ REAL = [n for n in range(1002, 1012)]              # 1000 and 1001 have a wrong 
 SIM = list(range(100, 134))
 CHECK = list(range(850, 854))
 MOST = 300, 50                                     # pictures of a real and of a simulated match
-TWICE = 2                                          # how often each real picture is used, each time varied anew
+TIMES = 3                                          # how often each real picture is used, each time varied anew
 
 
 # ---- pictures
@@ -58,15 +58,16 @@ def inside(at):
 def another(rng):
     """Another zoom, side and camera angle: the 3x3 matrix that moves the picture, and whether it mirrors it.
 
-    One in ten is a close-up, in which there is little or nothing to see of the pitch.
+    One in three keeps its size and angle. One in fifteen is a close-up, with little or nothing to see of the pitch.
     """
     size = np.array([FRAME_W, FRAME_H])
     corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]]) * size
-    zoom = rng.uniform(3, 7) if rng.random() < 0.1 else np.exp(rng.uniform(np.log(0.8), np.log(2.8)))
+    kind = rng.random()
+    zoom = 1 if kind < 1 / 3 else rng.uniform(3, 7) if kind > 14 / 15 else np.exp(rng.uniform(np.log(0.8), np.log(2.8)))
     part = size / zoom
     corner = rng.uniform(np.minimum(0, size - part), np.maximum(0, size - part))
     source = corner + corners / zoom
-    if rng.random() < 0.6:
+    if zoom != 1 and rng.random() < 0.6:
         lean = np.radians(rng.normal(0, 3))
         turn = np.array([[np.cos(lean), np.sin(lean)], [-np.sin(lean), np.cos(lean)]])
         middle = source.mean(0)
@@ -156,11 +157,13 @@ def check(head, seen, which):
     return dict(found=found / there, wrong=float((miss > 12).mean()), pixels=float(np.median(miss)), marks=len(miss))
 
 
-def train(folder, out, minutes, batch, lr, matches=None):
+def train(folder, out, minutes, batch, lr, matches=None, start=None):
     seen, held = Seen(folder, "train"), Seen(folder, "check")
     pool = np.flatnonzero(np.isin(seen.match, matches)) if matches else np.arange(len(seen.match))
     torch.manual_seed(0)
     head, rng = PitchHead(), np.random.default_rng(0)
+    if start:
+        head.load_state_dict(torch.load(start, weights_only=True))
     opt = torch.optim.AdamW(head.parameters(), lr, weight_decay=1e-2)
     begin, step, total = time.process_time(), 0, 0.0
     while (done := (time.process_time() - begin) / minutes / 60) < 1:
@@ -237,6 +240,7 @@ def main():
     two.add_argument("--minutes", type=float, default=30, help="of computing")
     two.add_argument("--batch", type=int, default=32)
     two.add_argument("--lr", type=float, default=4e-3)
+    two.add_argument("--start", type=Path, help="continue from this head")
     two.add_argument("--matches", type=int, nargs="+", help="learn from these matches only")
     three = sub.add_parser("join")
     for name in ("finder", "head", "out"):
@@ -249,7 +253,7 @@ def main():
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
     if a.what == "train":
-        return train(a.folder, a.out, a.minutes, a.batch, a.lr, a.matches)
+        return train(a.folder, a.out, a.minutes, a.batch, a.lr, a.matches, a.start)
     if a.what == "join":
         return export(join(a.finder, a.head), a.out)
     if a.what == "measure":
@@ -271,7 +275,7 @@ def main():
             if job == "check":
                 jobs += pictures[::4]
                 continue
-            most, again = (MOST[0], TWICE) if name >= 800 else (MOST[1], 1)
+            most, again = (MOST[0], TIMES) if name >= 800 else (MOST[1], 1)
             for k in rng.permutation(len(pictures))[:most]:
                 jobs += [(*pictures[k][:3], int(rng.integers(1 << 31))) for _ in range(again)]
         look(net, a.folder, job, jobs)
