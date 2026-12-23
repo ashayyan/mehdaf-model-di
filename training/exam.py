@@ -10,6 +10,7 @@ from pathlib import Path
 
 from onball.schema import HAS_LENGTH, HAS_RESTART, HAS_SUCCESS, HAS_TARGET
 from onball.score import match_events, score
+from training.tune import without_unclear
 
 NAMES = {"length": HAS_LENGTH, "success": HAS_SUCCESS, "on_target": HAS_TARGET, "setpiece": HAS_RESTART}
 
@@ -24,6 +25,7 @@ def exam(matches, tol_s=1.0):
     """matches = [(predicted events, true events)]. Everything a reader needs to judge the product."""
     actions, rows, counts, one_team = {}, {k: [] for k in (*NAMES, "team")}, {}, 0
     for pred, truth in matches:
+        pred, truth = without_unclear(pred, truth, tol_s)
         for kind, r in score(pred, truth, tol_s).items():
             a = actions.setdefault(kind, Counter())
             a.update({k: r[k] for k in ("matched", "truth", "predicted")})
@@ -76,7 +78,7 @@ def main():
         began = time.time()
         done = analyse(a.rendered / f"match_{seed:04d}.mp4", a.models, a.device)
         work_s, video_s = work_s + time.time() - began, video_s + done.done_s
-        runs.append((done.events, truth(a.prepared, f"{seed:04d}")))
+        runs.append((done.events, truth(a.prepared, f"{seed:04d}", unclear=True)))
         print(seed, len(done.events), "found", len(runs[-1][1]), "true", flush=True)
     result = dict(exam(runs), seeds=a.seeds, minutes=round(video_s / 60, 1), times_faster_than_play=round(video_s / work_s, 2))
     a.out.write_text(json.dumps(result, indent=1))

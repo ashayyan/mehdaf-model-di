@@ -51,6 +51,11 @@ def false_alarms(heat, ball, sure=0.25, away=25):
     return [s for s in spots if np.hypot(s[0] - ball[0], s[1] - ball[1]) > away]
 
 
+def known(z):
+    """(2,): whether the ball and whether the players are marked in the pictures of a match."""
+    return np.array(z["loc_known"] if "loc_known" in z else (1, 1), np.float32)
+
+
 class Pictures(IterableDataset):
     """hard is a file with places to look at again, rows of (match, picture, x, y). It may change at any time."""
 
@@ -62,7 +67,7 @@ class Pictures(IterableDataset):
         blob, ends = f.with_suffix(".loc").read_bytes(), z["loc_ends"]
         starts = np.r_[0, ends[:-1]]
         for k, i in enumerate(z["loc_at"]):
-            yield blob[starts[k]:ends[k]], (z["xy"][i] if z["seen"][i] else None), z["loc_boxes"][k]
+            yield blob[starts[k]:ends[k]], (z["xy"][i] if z["seen"][i] else None), z["loc_boxes"][k], known(z)
 
     def files(self):
         return [f for f in sorted(self.folder.glob("*.npz"))
@@ -74,7 +79,7 @@ class Pictures(IterableDataset):
         z = np.load(f)
         ends, i = z["loc_ends"], z["loc_at"][k]
         raw = np.memmap(f.with_suffix(".loc"), np.uint8, "r")[ends[k - 1] if k else 0:ends[k]].tobytes()
-        return raw, (z["xy"][i] if z["seen"][i] else None), z["loc_boxes"][k]
+        return raw, (z["xy"][i] if z["seen"][i] else None), z["loc_boxes"][k], known(z)
 
     def picks(self, rng):
         """Endless (picture, spot or None) for training."""
@@ -89,7 +94,7 @@ class Pictures(IterableDataset):
                 else:
                     yield pool[k], None
 
-    def item(self, raw, ball, boxes, rng, spot=None):
+    def item(self, raw, ball, boxes, marked, rng, spot=None):
         img = cv2.imdecode(np.frombuffer(raw, np.uint8), 1)
         boxes = boxes[np.isfinite(boxes).all(1)]
         if self.train:
@@ -104,7 +109,7 @@ class Pictures(IterableDataset):
             img, ball, boxes = window(img, ball, boxes, rng, spot)
             img = Look(rng)(img, rng)
         return (img[..., ::-1].transpose(2, 0, 1).copy(), *targets(ball, boxes, img.shape[1::-1]),
-                np.array(ball if ball is not None else (-1, -1), np.float32))
+                np.array(ball if ball is not None else (-1, -1), np.float32), marked)
 
     def __iter__(self):
         info = torch.utils.data.get_worker_info()
@@ -138,23 +143,25 @@ def mine(net, pictures, rng, count):
 
 
 def loss_fn(net, batch):
-    img, b, p, box, on, _ = batch
+    img, b, p, box, on, _, marked = batch
+    ball, players = marked.view(-1, 2, 1, 1, 1).unbind(1)
     lb, lp, lbox = net.raw(img.float() / 255)
-    l1 = ((lbox - box).abs() * torch.tensor([1, 1, .1, .1]).view(1, 4, 1, 1) * on).sum() / on.sum().clamp(min=1)
-    return focal(lb, b), focal(lp, p), l1
+    l1 = ((lbox - box).abs() * torch.tensor([1, 1, .1, .1]).view(1, 4, 1, 1) * on * players).sum() / on.sum().clamp(min=1)
+    return focal(lb, b, ball), focal(lp, p, players), l1
 
 
 @torch.no_grad()
 def check(net, loader):
     net.eval()
     ball_ok = ball_n = tp = fp = fn = 0
-    for img, _, p, _, _, xy in loader:
+    for img, _, p, _, _, xy, marked in loader:
         b, player, _ = net(img.float() / 255)
         at = b.flatten(1).argmax(1)
         guess = torch.stack([at % 160 * 4 + 2, at // 160 * 4 + 2], 1).float()
         seen = xy[:, 0] >= 0
         ball_ok += int(((guess - xy).norm(dim=1)[seen] < 10).sum())
         ball_n += int(seen.sum())
+        player, p = player[marked[:, 1] > 0], p[marked[:, 1] > 0]
         peak = (player == F.max_pool2d(player, 3, 1, 1)) & (player > 0.35)
         near = F.max_pool2d((p > 0.999).float(), 3, 1, 1) > 0
         tp += int((peak & near).sum())

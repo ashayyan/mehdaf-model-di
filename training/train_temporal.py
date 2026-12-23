@@ -48,13 +48,14 @@ def featurise(net, match, seed):
 def as_seen(features, ball, answers):
     """What the engine saw in a match, its mistakes included, with the true answers. The lengths may differ a little."""
     n = min(len(features), len(answers["action"]))
-    return dict(x=sequence(features[:n], ball[:n]), targets={k: v[:n] for k, v in answers.items()}, use=np.ones(n, bool))
+    return dict(x=sequence(features[:n], ball[:n]), targets={k: v[:n] for k, v in answers.items()},
+                use=answers["action"][:n] >= 0)
 
 
-def truth(prepared, name):
-    """True events of a match in the schema's words."""
+def truth(prepared, name, unclear=False):
+    """True events of a match in the schema's words. unclear=True adds those that count neither as right nor as wrong."""
     events = json.loads((prepared / f"{name}.events.json").read_text())
-    return [dict(e, time_s=e["frame"] / 12.5) for e in events]
+    return [dict(e, time_s=e["frame"] / 12.5) for e in events if unclear or not e.get("unclear")]
 
 
 def main():
@@ -105,14 +106,14 @@ def main():
             if not f.exists():
                 np.save(f, featurise(encoder, m, int(m.name) * 10 + k))
                 print("features", f.name, flush=True)
-            sequences.append(dict(x=np.load(f), targets=dict(m.answers), use=np.ones(m.n, bool)))
+            sequences.append(dict(x=np.load(f), targets=dict(m.answers), use=m.answers["action"] >= 0))
         z = seen_by_engine(m.name)
         sequences.append(as_seen(z["features"], z["ball"], m.answers))
 
     held = []
     for m in matches(a.prepared, False):
         z = seen_by_engine(m.name)
-        held.append((m, z["features"], z["ball"], truth(a.prepared, m.name)))
+        held.append((m, z["features"], z["ball"], truth(a.prepared, m.name, unclear=True)))
 
     def runs(answer):
         return [(answer(f, b)["action"], answer(f, b)["offset"], t) for _, f, b, t in held]

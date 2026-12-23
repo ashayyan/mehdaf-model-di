@@ -71,8 +71,10 @@ def loss_fn(net, head, batch, weight):
     n, t = batch["crop"].shape[:2]
     feats = net(batch["crop"].flatten(0, 1).float() / 255, batch["overview"].flatten(0, 1).float() / 255).view(n, t, -1)
     action, facts, single = head(feats, batch["where"])
-    want, seen = batch["facts"], batch["seen"]
-    a = F.cross_entropy(action.flatten(0, 1), batch["action"].flatten().long(), weight=weight, label_smoothing=0.02)
+    known = batch["facts"].isfinite().all(-1)
+    want, seen = batch["facts"].nan_to_num(), batch["seen"] & known
+    a = F.cross_entropy(action.flatten(0, 1), batch["action"].flatten().long(), weight=weight, label_smoothing=0.02,
+                        ignore_index=-1)
 
     def fact_loss(got):
         pos = F.smooth_l1_loss(got[..., :5] * 5, want[..., :5] * 5, reduction="none").mean(-1)
@@ -94,7 +96,7 @@ def check(net, head, loader, weight):
         for k in range(9):
             n[k] += (want == k).sum()
             tp[k] += ((want == k) & (got == k)).sum()
-            fp[k] += ((want != k) & (got == k)).sum()
+            fp[k] += ((want != k) & (want >= 0) & (got == k)).sum()
     net.train(), head.train()
     f1 = 2 * tp / np.maximum(2 * tp + fp + (n - tp), 1)
     names = ["none", *ACTIONS]
