@@ -6,11 +6,13 @@ from onball.schema import length_label, new_event
 def test_unanswered_questions_are_none():
     e = new_event("pass", 12.5)
     assert (e["type"], e["time_s"], e["source"], e["probs"]) == ("pass", 12.5, "user", {})
-    assert all(e[k] is None for k in ("team", "player", "length", "success", "on_target", "setpiece", "outcome"))
+    assert all(e[k] is None for k in ("team", "player", "length", "success", "on_target", "setpiece", "outcome",
+                                        "role", "x_m", "y_m"))
 
 
 @pytest.mark.parametrize("bad", [dict(type="dribble"), dict(type="pass", length="huge"), dict(type="pass", colour="red"),
-                                 dict(type="pass", setpiece="kick"), dict(type="shot", outcome="lost")])
+                                 dict(type="pass", setpiece="kick"), dict(type="shot", outcome="lost"),
+                                 dict(type="save", role="referee")])
 def test_values_outside_the_schema_are_refused(bad):
     with pytest.raises(ValueError):
         new_event(time_s=1.0, **bad)

@@ -14,9 +14,10 @@ pytest.importorskip("timm")
 torch.set_num_threads(2)
 from onball import adapt  # noqa: E402
 from onball.adapt import fit_encoder, fit_locator, full  # noqa: E402
-from onball.nets import Encoder, Locator, Temporal  # noqa: E402
+from onball.nets import Encoder, Locator, PitchFinder, Temporal  # noqa: E402
 from onball.onnx_export import export  # noqa: E402
 from onball.project import Project  # noqa: E402
+from onball.runtime import load  # noqa: E402
 from onball.schema import ACTIONS, new_event  # noqa: E402
 from onball.train import empty_targets, save_half  # noqa: E402
 
@@ -135,6 +136,37 @@ def test_full_training_gives_a_complete_new_version_and_leaves_the_old_one_alone
     meta = json.loads((small["out"] / "meta.json").read_text())
     assert meta["version"] != "1"                      # the stored image vectors no longer fit
     assert r["new"]["pass"]["truth"] == r["old"]["pass"]["truth"] > 0
+
+
+def test_a_finder_that_sees_the_pitch_goes_on_seeing_it(small):
+    torch.manual_seed(1)
+    net = PitchFinder()
+    export(net, small["models"] / "locator.onnx")
+    save_half(net, small["models"] / "locator.pt")
+    for i in range(30):
+        small["project"].mark_ball(small["video"], i * .36, 100 + i * 9, 180)
+    full(small["project"], small["caches"], small["models"], small["out"], steps=(2, 1, 1))
+    old, new = (torch.load(f / "locator.pt", weights_only=True) for f in (small["models"], small["out"]))
+    assert set(new) == set(old) and "pitch.none.weight" in new
+    assert len(load(small["out"] / "locator.onnx", "cpu")(np.zeros((1, 3, 360, 640), np.float32))) == 4
+
+
+def test_the_pitch_is_held_while_the_ball_is_learned():
+    """The ball marks change what all answers are made of; the points of the pitch must stay where they were."""
+    torch.manual_seed(0)
+    net, rng = PitchFinder(), np.random.default_rng(0)
+    with torch.no_grad():                                # answers that differ clearly from place to place
+        net.pitch.mix8[-1].weight *= 30
+    marked = [(picture(*p), p) for p in [tuple(rng.uniform((40, 40), (600, 320))) for _ in range(8)]]
+    x = torch.from_numpy(np.stack([i for i, _ in marked])).permute(0, 3, 1, 2).float() / 255
+    before = net.eval()(x)[3].detach()
+    moved = {}
+    for hold in (0.0, 1.0):
+        other = PitchFinder()
+        other.load_state_dict(net.state_dict())
+        fit_locator(other, marked, steps=5, lr=2e-3, seed=0, hold=hold)
+        moved[hold] = float((other.eval()(x)[3].detach() - before).abs().sum())
+    assert moved[1.0] < 0.8 * moved[0.0]
 
 
 def test_full_training_can_be_stopped_at_any_point(small):

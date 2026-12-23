@@ -1,6 +1,4 @@
 """Read the locator's maps, follow the ball, and cut out what the encoder looks at."""
-from collections import deque
-
 import cv2
 import numpy as np
 
@@ -12,6 +10,7 @@ BALL_MIN, PLAYER_MIN = 0.05, 0.3
 BALLS = 6                             # places per image that may be the ball
 MAX_PLAYERS, SAME_PLAYER = 40, 0.45   # boxes kept per image, overlap (IoU) that means one player seen twice
 BIG, PARTS = 44, 0.28                 # a box of so many pixels may be half a player: then this overlap means the same
+SAME_BEFORE = 0.6                     # the overlap of version 1, for finders that do not see the pitch
 BRIDGE = int(0.5 * FPS)               # images
 LAG = int(2 * FPS)                     # images after this one that help to decide where the ball is
 STEP, JUMP, MISS = 15.0, 4.0, 1.5     # cost of the path: 1 per STEP pixels off, at most JUMP; MISS per image without ball
@@ -43,7 +42,8 @@ def _balls(heat):
     return np.array(out, float).reshape(-1, 3)
 
 
-def _players(heat, box):
+def _players(heat, box, whole):
+    same, big = (SAME_PLAYER, BIG) if whole else (SAME_BEFORE, np.inf)
     peak = (heat >= PLAYER_MIN) & (heat >= cv2.dilate(heat, np.ones((3, 3), np.uint8)))
     r, c = np.nonzero(peak)
     order = np.argsort(-heat[r, c], kind="stable")[:MAX_PLAYERS]
@@ -51,17 +51,17 @@ def _players(heat, box):
     dx, dy, w, h = box[:, r, c]
     x, y = (c + dx) * PLAYER_STRIDE, (r + dy) * PLAYER_STRIDE
     found = np.stack([x - w / 2, y - h / 2, x + w / 2, y + h / 2, heat[r, c]], 1).astype(np.float32)
-    whole = []                        # the sure box, and what it became together with its other parts
+    kept = []                         # the sure box, and what it became together with its other parts
     for b in found:
-        for first, all_of_it in whole:
-            tall = max(b[3] - b[1], first[3] - first[1]) >= BIG
-            if _iou(b, first) >= (PARTS if tall else SAME_PLAYER):
+        for first, all_of_it in kept:
+            tall = max(b[3] - b[1], first[3] - first[1]) >= big
+            if _iou(b, first) >= (PARTS if tall else same):
                 if tall:
                     all_of_it[:4] = [*np.minimum(all_of_it[:2], b[:2]), *np.maximum(all_of_it[2:4], b[2:4])]
                 break
         else:
-            whole.append((b, b.copy()))
-    return np.array([w for _, w in whole], np.float32).reshape(-1, 5)
+            kept.append((b, b.copy()))
+    return np.array([w for _, w in kept], np.float32).reshape(-1, 5)
 
 
 def _iou(a, b):
@@ -93,9 +93,13 @@ def _paint(size):
     return np.array([(long - 19, 4.3), (long - 16.5, 20.16), (long - 16.5, 7.31), (long - 5.5, 9.16), (long, 3.66), (9, 2)])
 
 
-def decode(ball, player, box):
-    """Locator outputs for N images -> N dicts: places for the ball (x, y, conf), best first; player boxes x0,y0,x1,y1,score."""
-    return [{"ball": _balls(b[0]), "players": _players(p[0], s)} for b, p, s in zip(ball, player, box)]
+def decode(ball, player, box, *_, whole=True):
+    """Locator outputs for N images -> N dicts: places for the ball (x, y, conf), best first; player boxes x0,y0,x1,y1,score.
+
+    whole=False leaves two boxes on the parts of a big player, as version 1 did: an old models folder has to give the same
+    answers as ever.
+    """
+    return [{"ball": _balls(b[0]), "players": _players(p[0], s, whole)} for b, p, s in zip(ball, player, box)]
 
 
 class BallPath:
@@ -115,7 +119,7 @@ class BallPath:
         self.speeds = np.zeros((1, 2))
         self.steps = []              # per open image: places (N, 3), where each path came from
         self.last, self.gap = np.array([*CENTRE, 0.0]), BRIDGE + 1     # last sight of the ball, images since then
-        self.before = deque(maxlen=STAY)       # places in the latest images, in metres
+        self.before, self.turn = np.full((STAY, BALLS, 2), np.inf), 0      # places in the latest images, in metres
 
     def add(self, found, pitches=None):
         """Take in results of decode(). Returns the rows that have become final."""
@@ -136,17 +140,16 @@ class BallPath:
 
     def _doubt(self, balls, pitch):
         """(K,): what a place costs because of where it lies on the pitch."""
+        now, self.turn = self.turn, (self.turn + 1) % STAY
         if pitch is None or not len(balls):
-            self.before.append(np.zeros((0, 2)))
+            self.before[now] = np.inf
             return np.zeros(len(balls))
         metres = np.nan_to_num(pitch.to_metres(balls[:, :2]), nan=999.0)      # the sky is far outside
         beyond = np.linalg.norm(np.maximum(np.abs(metres) - np.array(pitch.size) / 2, 0), axis=1)
         painted = np.linalg.norm(np.abs(metres)[:, None] - _paint(pitch.size), axis=2).min(1) < PAINT
-        stayed = np.zeros(len(balls))
-        for old in self.before:
-            if len(old):
-                stayed += np.linalg.norm(metres[:, None] - old, axis=2).min(1) < SPOT
-        self.before.append(metres)
+        stayed = (np.linalg.norm(metres[:, None, None] - self.before, axis=3).min(2) < SPOT).sum(1)
+        self.before[now] = np.inf
+        self.before[now, :len(balls)] = metres[:BALLS]
         # A ball that lies still for a free kick is mostly seen clearly; bends and corners of lines seldom look that sure.
         faint = np.clip((CLEAR[1] - balls[:, 2]) / (CLEAR[1] - CLEAR[0]), 0, 1)
         # A ball that only rolls across a bend is not there for long, unlike the bend.

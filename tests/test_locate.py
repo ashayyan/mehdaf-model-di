@@ -64,6 +64,15 @@ def test_two_players_one_behind_the_other_keep_their_boxes():
     assert len(people((400, 100, 420, 152, .6), (412, 130, 432, 184, .5))) == 2
 
 
+def test_a_finder_of_version_1_gives_the_same_boxes_as_ever():
+    ball, player, box = heads()
+    for r, sure in ((14, 0.6), (18, 0.5), (15, 0.4)):          # parts of one big player, and a box that is nearly the same
+        player[0, 0, r, 20], box[0, :, r, 20] = sure, (0, 0, 20, 60)
+    first, second = decode(ball, player, box, whole=False)[0]["players"]
+    np.testing.assert_allclose([first, second], [(150, 82, 170, 142, .6), (150, 114, 170, 174, .5)], atol=1e-4)
+    assert len(decode(ball, player, box)[0]["players"]) == 1
+
+
 def test_decode_gives_the_best_places_for_the_ball_first():
     ball, player, box = heads()
     for k in range(9):

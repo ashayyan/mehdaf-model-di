@@ -19,6 +19,7 @@ from onball.schema import FPS, new_event
 
 from . import look
 from .label_panel import LabelPanel
+from .pitch_map import PitchMap
 from .stats_view import StatsView, table
 from .strip import MomentView
 from .train_view import TrainView
@@ -153,6 +154,9 @@ class MainWindow(QMainWindow):
         left.addWidget(self.moments, 1)
         self.legend = look.mark(QLabel(f"?  the app is less than {look.UNSURE:.0%} sure"), warn=True)
         left.addWidget(self.legend)
+        self.map = PitchMap()
+        self.map.picked.connect(self._find)
+        left.addWidget(self.map)
         side = QWidget()
         side.setLayout(left)
         side.setFixedWidth(226)
@@ -445,11 +449,12 @@ class MainWindow(QMainWindow):
         if not quiet:
             self._select(row or 0)
         self._show_empty()
-        self._progress_text()
+        self._overview()
 
     def reload_list_texts(self):
         for row, event in enumerate(self.listed):
             self._fill_row(row, event)
+        self._overview()
 
     def _fill_row(self, row, event):
         sure = confidence(event) if event["status"] == "candidate" else None
@@ -460,11 +465,24 @@ class MainWindow(QMainWindow):
         sign = QTableWidgetItem("?" if unsure else "")
         sign.setForeground(QColor(look.WARN))
         sign.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        tip = ", ".join(filter(None, (look.ACTIONS[event["type"]], look.percent(sure), self.names.get(event["team"]),
+        tip = ", ".join(filter(None, (look.ACTIONS[event["type"]], look.percent(sure), self.names.get(event["team"]), event["role"],
                                       event["player"] and f"player {event['player']}")))
         for column, item in enumerate((QTableWidgetItem(clock(event["time_s"])), action, sign)):
             item.setToolTip(tip)
             self.moments.setItem(row, column, item)
+
+    def _find(self, event_id):
+        """Show an event that was clicked on the map, in another list if it is not in this one."""
+        row = next((row for row, e in enumerate(self.listed) if e["id"] == event_id), None)
+        if row is not None:
+            self._select(row)
+            return
+        status = next((e["status"] for e in self.project.events(self.video) if e["id"] == event_id), None)
+        if status:
+            self.which.blockSignals(True)
+            self.which.setCurrentIndex(next(i for i, (_, s, _) in enumerate(LISTS) if s == status))
+            self.which.blockSignals(False)
+            self.reload(event_id)
 
     def _select(self, row):
         """Show the event in this row, or that there is none."""
@@ -539,11 +557,17 @@ class MainWindow(QMainWindow):
     def show_event(self, event, after=None):
         self.current = event
         self.panel.show_event(event)
+        self.map.select(event)
         self.view.picture.colour = (event and self.colours.get(event["team"])) or look.ACCENT
         self.view.show_moment(event, after)
 
-    def _progress_text(self):
+    def _overview(self):
+        """The map, and how much is done."""
         events = self.project.events(self.video) if self.video else []
+        listed = {e["id"] for e in self.listed}
+        size = self._kept("pitch")
+        self.map.show_events([e for e in events if e["status"] != "rejected" or e["id"] in listed], self.colours,
+                             json.loads(size) if size else None)
         done = sum(e["status"] != "candidate" for e in events)
         self.checked.setText(f"{done} of {len(events)} moments checked" if events else "")
 
@@ -633,7 +657,7 @@ class MainWindow(QMainWindow):
                     row -= r < row
             self.moments.blockSignals(False)
             self._select(min(row, len(self.listed) - 1))
-            self._progress_text()
+            self._overview()
 
     def mark_ball(self, time_s, spot):
         """Where the user saw the ball; None takes the mark away."""
@@ -762,6 +786,8 @@ class MainWindow(QMainWindow):
         reached = f"The analysis {'was stopped at' if self.work.stopping else 'only got to'} {clock(result.done_s)}"
         if stored:
             self._keep("reached_s", result.done_s, video)
+            if result.pitch:
+                self._keep("pitch", json.dumps(result.pitch), video)
             for team, colour in colours.items():
                 if not self.settings.value(f"video{video}/{team}/colour"):
                     self._keep(f"{team}/colour", colour, video)

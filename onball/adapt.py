@@ -12,7 +12,7 @@ import torch.nn.functional as F
 from .engine import analyse, sequence
 from .heatmaps import focal, targets
 from .locate import crops
-from .nets import Encoder, Locator
+from .nets import Encoder, finder
 from .schema import FPS, FRAME_H, FRAME_W
 from .train import (CLIP, _clip, _pad, _places, device, fit_labels, lesson_part, load_half, load_temporal, load_videos,
                     loss, outcome, remember, scores, split, write_models)
@@ -39,11 +39,10 @@ def _ramp(opt, lr, step, steps):
         g["lr"] = lr * min(1, (step + 1) / 10) * (1 - 0.95 * step / steps)
 
 
-def fit_locator(net, marked, steps, lr=2e-4, seed=0, on_step=None, cancelled=None):
-    """marked = [(image, (x, y))]. Players are held where the network saw them before."""
+def fit_locator(net, marked, steps, lr=2e-4, seed=0, on_step=None, cancelled=None, hold=1.0):
+    """marked = [(image, (x, y))]. Players, and the pitch with the weight `hold`, are held where the network saw them before."""
     dev, rng = device(), np.random.default_rng(seed)
-    teacher = Locator().to(dev).eval()
-    teacher.load_state_dict(net.state_dict())
+    teacher = finder(net.state_dict()).to(dev).eval()
     opt = _trainable(net, dev)
     for step in range(steps):
         if cancelled and cancelled():
@@ -59,11 +58,13 @@ def fit_locator(net, marked, steps, lr=2e-4, seed=0, on_step=None, cancelled=Non
         batch = _chw(images, dev)
         want = torch.from_numpy(np.stack([targets(b, [])[0] for b in balls])).to(dev)
         with torch.no_grad():
-            _, player, box = teacher.raw(batch)
-        ball, player_now, box_now = net.raw(batch)
+            _, player, box, *pitch = teacher.raw(batch)
+        ball, player_now, box_now, *pitch_now = net.raw(batch)
         keep = player.sigmoid()
         value = focal(ball, want) + 20 * F.binary_cross_entropy_with_logits(player_now, keep) \
             + ((box_now - box).abs() * keep).mean()
+        for old, now in zip(pitch, pitch_now):         # none in a finder that does not see the pitch
+            value = value + hold * F.kl_div(now.log_softmax(2), old.softmax(2), reduction="sum") / len(old.flatten(0, 1))
         opt.zero_grad()
         value.backward()
         opt.step()
@@ -195,8 +196,7 @@ def full(project, caches, models_dir, out_dir, on_progress=None, cancelled=None,
                     (train if round(t * FPS) < start[v] else test).append((video.at(t, (FRAME_W, FRAME_H)), xy))
         if len(test) < 4:          # too few to judge by
             train, test = [p for i, p in enumerate(train) if i % 5], test + train[::5]
-        locator = Locator()
-        locator.load_state_dict(load_half(models / "locator.pt"))
+        locator = finder(load_half(models / "locator.pt"))
         before = _balls_right(locator, test)
         fit_locator(locator, train, steps[0], on_step=part(0, 20), cancelled=cancelled)
         if _balls_right(locator, test) >= before:

@@ -13,7 +13,7 @@ from onball.project import confidence, to_plain
 from onball.schema import HAS_LENGTH, HAS_SUCCESS, HAS_TARGET
 
 EVENT_COLUMNS = ("time", "seconds", "team", "player", "action", "length", "successful", "on target", "outcome",
-                 "restart", "confidence", "source")
+                 "restart", "confidence", "source", "role", "metres along", "metres across")     # from the middle
 COUNT_COLUMNS = ("team", "player", "counted", "total", "successful", "unsuccessful", "short", "medium", "long",
                  "on target", "off target", "goal", "saved", "blocked")
 
@@ -60,7 +60,7 @@ def to_csv(events, path):
                      _yes_no(e["success"]) if kind in HAS_SUCCESS else None,
                      _yes_no(e["on_target"]) if kind in HAS_TARGET else None,
                      e["outcome"] if kind in HAS_TARGET else None, e["setpiece"],
-                     None if sure is None else round(float(sure), 3), e["source"]))
+                     None if sure is None else round(float(sure), 3), e["source"], e["role"], e["x_m"], e["y_m"]))
     _write(path, EVENT_COLUMNS, rows)
 
 

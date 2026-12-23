@@ -119,10 +119,22 @@ class PitchFinder(Locator):
         super().__init__(width, weights)
         self.pitch = PitchHead()
 
+    def raw(self, image):
+        """Logits, for training."""
+        layers = self.body(self.norm(image))
+        return *self._read(layers), self.pitch.raw(*(x[::EVERY] for x in layers[2:]))
+
     def forward(self, image):
         layers = self.body(self.norm(image))
         ball, player, box = self._read(layers)
         return ball.sigmoid(), player.sigmoid(), box, self.pitch(*(x[::EVERY] for x in layers[2:]))
+
+
+def finder(weights):
+    """The finder that these weights belong to: one that sees the pitch, or one that does not."""
+    net = PitchFinder() if any(name.startswith("pitch.") for name in weights) else Locator()
+    net.load_state_dict(weights)
+    return net
 
 
 class Encoder(nn.Module):

@@ -87,9 +87,12 @@ fastest one that gives the right numbers.
    | Space | play | Insert | add an action that the app missed |
 
 3. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
-4. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
+4. The small **map** under the list shows where on the pitch the moments happened, in the colours of the teams and with the
+   far side on top. Click a moment to go to it. This needs networks that see the pitch; the first version that comes with
+   the app does not, and then the app says that the places are not known.
+5. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
    numbers that are the same player can be joined there.
-5. **Training**, see below.
+6. **Training**, see below.
 
 Pass lengths: short is under 15 m, medium 15 to 30 m, long 30 m or more. A pass worked when a teammate touches the ball
 next. A corner or throw-in is counted as a pass, and also in its own column.
@@ -102,7 +105,9 @@ next. A corner or throw-in is counted as a pass, and also in its own column.
 onball analyse match.mp4 --out results\match1
 ```
 
-This writes `counts.csv`, `events.csv` and `events.json`. Give every video its own folder.
+This writes `counts.csv`, `events.csv` and `events.json`. Give every video its own folder. In `events.csv`, `metres along`
+and `metres across` count from the centre spot, to the right and away from the camera; they are empty where the pitch was
+not recognised.
 
 ## Training
 
@@ -148,10 +153,11 @@ keep.
 
 ```
 video, 12.5 pictures a second
-  -> finder    ball and players in the whole picture
+  -> finder    ball, players and marked points of the pitch in the whole picture
+  -> camera    pixels to metres, from these points and the white lines
   -> looker    a sharp part around the ball, and a small overview
   -> timeline  several seconds before and after: what happened, when, how far, did it work
-  -> team by shirt colour, player by following
+  -> team by the clothes; keepers, referees and people beside the pitch by where they stand; player by following
   -> counts
 ```
 

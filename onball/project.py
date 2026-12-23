@@ -8,7 +8,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 
-from onball.schema import FPS, new_event
+from onball.schema import FIELDS, FPS, new_event
 
 STATUSES = ("candidate", "confirmed", "rejected")
 SAME_S = 0.5                     # same action within this time: the same event
@@ -131,7 +131,7 @@ class Project:
         with self._lock:
             rows = self._db.execute("SELECT id, status, body FROM event WHERE video_id=? AND status=ifnull(?, status)",
                                     (video_id, status)).fetchall()
-        return sorted((dict(json.loads(body), id=i, status=s) for i, s, body in rows),
+        return sorted((dict({**FIELDS, **json.loads(body)}, id=i, status=s) for i, s, body in rows),
                       key=lambda e: (e["time_s"], e["id"]))
 
     def add_events(self, video_id, events):
