@@ -124,9 +124,10 @@ sorted by how unsure the model is, counts, train button, export to CSV/JSON. Eve
 
 - Rules, counting, decoding, tracking, storage: unit tests.
 - Model: whole simulated matches kept apart from training, with their own kits, camera and light. Matches 800-899 are for
-  progress checks, tuning and thresholds. The first exam, on 904-907, showed that too many
-  actions got no team. That led to the team model below, so the final exam is on four new matches, 908-911. Report per action:
-  precision, recall and F1 within 1 s; accuracy of length, success and on target; error of the final counts.
+  progress checks, tuning and thresholds. A first exam on 904-907 showed that too many actions got no team, and led to
+  the team model above. A second one on 908-911 showed that it refused kits which can be told apart, and corrected its
+  limit. After each change the exam moved to new matches: the final one is on 912-915. Report per action: precision,
+  recall and F1 within 1 s; accuracy of length, success and on target; error of the final counts.
 - Exported ONNX must match PyTorch. Windows app is built and started on a Windows machine in CI.
 - Real footage: reported as untested until the owner labels some.
 

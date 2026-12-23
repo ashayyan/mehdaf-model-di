@@ -75,16 +75,17 @@ def shade(colours, light):
     return cv2.cvtColor(np.float32(image), cv2.COLOR_RGB2LAB)[0]
 
 
-def test_one_kit_in_different_light_is_not_two_teams():
-    rng = np.random.default_rng(6)
-    for rgb in ((200, 30, 40), (240, 240, 240), (30, 130, 60)):
-        shirts = kit(rgb, 1000, rng)
-        for light in (0.35, 0.6):
-            model = TeamModel().fit(np.concatenate([shirts[:500], shade(shirts[500:], light)]))
-            assert model.predict(lab(rgb))[0] is None, (rgb, light)
+def test_one_kit_in_changing_light_is_not_two_teams():
     spread = np.tile(lab((200, 30, 40)), (1000, 1))
-    spread[:, 0] = rng.uniform(35, 80, 1000)
+    spread[:, 0] = np.random.default_rng(6).uniform(35, 80, 1000)
     assert TeamModel().fit(spread).predict(lab((200, 30, 40)))[0] is None
+
+
+def test_two_kits_of_one_hue_are_told_apart():
+    """Sky and navy differ as a kit in the sun and the same kit in the shade do. Both are common, so they are teams."""
+    rng = np.random.default_rng(9)
+    model = TeamModel().fit(np.concatenate([np.array(c) + rng.normal(0, 5, (800, 3)) for c in ((93, -10, 1), (45, -7, -3))]))
+    assert {model.predict(np.array(c))[0] for c in ((93, -10, 1), (45, -7, -3))} == {"A", "B"}
 
 
 def test_players_in_the_shade_keep_their_team():

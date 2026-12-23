@@ -9,7 +9,8 @@ LIGHT = 0.6            # brightness counts less than hue: half the pitch may lie
 FINEST = 2.0           # smallest spread of the shirts of one team, in weighted Lab
 OTHERS = 0.1           # part of the shirts first taken for referee, keepers and mistakes
 UNEVEN = 3.0           # the spread of a team is at most this many times larger or smaller than the common one
-APART = 4.5            # teams closer than this, in units of their spread, are one crowd of shirts and not two
+APART = 3.7            # teams closer than this, in units of their spread, are taken for one crowd of shirts: on 46
+                       # simulated matches the letters were 50 to 60% right below it (once 81%), and 68 to 93% above
 DIMMER = (1, 0.9, 0.8, 0.7)    # a shirt in the shade: light and colour both shrink, here down to a third of the light
 DARK = np.array([16 * LIGHT, 0, 0])            # added to Lab, less light is a plain multiplication
 SMALLEST = 0.2         # a team has at least this part of all shirts
@@ -91,20 +92,13 @@ class TeamModel:
                 best, found = fits, (centres, spread, share, even)
         if best > -np.inf:
             (one, two), spread, share, even = found
-            if ((one - two) ** 2 / spread.mean(0)).sum() >= APART ** 2 and not self._same_kit(one, two):
+            if ((one - two) ** 2 / spread.mean(0)).sum() >= APART ** 2:
                 # Letters go by colour, not by who is seen more, so that every run on a match gives the same ones.
                 most = np.abs(one - two).argmax()
                 order = [0, 1] if one[most] > two[most] else [1, 0]
                 self.centres = found[0][order]
                 self.rest = spread[order], share[[*order, 2]], even
         return self
-
-    @staticmethod
-    def _same_kit(one, two):
-        """True if one colour is only the other in weaker light."""
-        bright, dim = sorted((one + DARK, two + DARK), key=lambda c: -c[0])
-        light = dim[0] / bright[0]
-        return light > 0.6 and np.linalg.norm(bright[1:] * light - dim[1:]) < 8
 
     def chances(self, colour):
         """Chance of team A and of team B. The rest up to 1 is somebody else, or not known."""
