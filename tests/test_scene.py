@@ -75,6 +75,16 @@ def test_two_cameras_side_by_side_get_two_lenses(monkeypatch):
     assert len(got.x) == 2 and np.median(miss) < 0.15 and miss.max() < 0.6
 
 
+def test_grass_with_rough_texture_is_not_paint():
+    rough = np.random.default_rng(0).normal(0, 30, (200, 400, 1))
+    image = np.clip(np.array([40, 130, 50]) + cv2.GaussianBlur(rough, (0, 0), 1.5)[..., None] * 3, 0, 255).astype(np.uint8)
+    places = np.stack([np.linspace(20, 380, 60), np.full(60, 100.0)], 1)
+    for reach in (3, 10):
+        assert np.isfinite(s.paint(s.whiteness(image), places, reach, np.full(60, 10.0))).mean() < 0.15
+    cv2.line(image, (0, 102), (399, 102), (200, 220, 200), 2, cv2.LINE_AA)
+    assert np.isfinite(s.paint(s.whiteness(image), places, 3, np.full(60, 10.0))).mean() > 0.8
+
+
 def test_a_view_that_turns_over_is_noticed():
     x = LENS.copy()
     x[5] = -1.5                            # far to the side the picture runs back
@@ -92,6 +102,22 @@ def test_ridge_needs_grass_on_both_sides():
     assert np.nanmedian(s.paint(s.whiteness(img), at, 8, 10.0)) == pytest.approx(3, abs=0.3)
     img[:33] = (60, 60, 90)                    # a kerb: the edge of the grass is no line
     assert np.isnan(s.paint(s.whiteness(img), at, 8, 10.0)).mean() > 0.9
+
+
+def test_paint_that_runs_away_at_an_angle_is_followed():
+    img = np.full((60, 400, 3), (40, 130, 50), np.uint8)
+    cv2.line(img, (0, 20), (399, 36), (200, 220, 200), 2, cv2.LINE_AA)          # one pixel in 25
+    at = np.stack([np.arange(100.0, 300, 25), np.full(8, 28.0)], 1)
+    off = s.paint(s.whiteness(img), at, 8, 10.0)
+    assert off == pytest.approx(20 + at[:, 0] * 0.04 - 28, abs=0.5)
+
+
+def test_paint_in_shade_that_is_lit_by_blue_sky():
+    img = np.full((60, 200, 3), (40, 130, 50), np.uint8)
+    img[:, :60] = 98, 82, 60
+    img[30:33, :60] = 130, 115, 90
+    at = np.stack([np.arange(10.0, 50), np.full(40, 28.0)], 1)
+    assert np.nanmedian(s.paint(s.whiteness(img), at, 8, 10.0)) == pytest.approx(3, abs=0.3)
 
 
 def test_of_two_bright_strips_at_the_edge_the_inner_one_is_the_line():

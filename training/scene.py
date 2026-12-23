@@ -30,6 +30,8 @@ CLEAR = 0.05                            # how much brighter paint is than the gr
 GREEN = -0.48, -0.57                    # how green at least the paint is, which is thin, and the grass (in the shade it is blue)
 STEADY = 1.5                            # pixels of the big video; a camera that sways more is followed in every image
 SURE = 0.05                             # below this answer of the comparison nobody knows how far the camera swayed
+CLICKS = 0.15                           # what a mark that people clicked weighs against a place where paint is seen
+TWINS = 2.0                             # how strongly two lenses are held to be alike: they sit in one box
 FIRST = 10, 20, 32                      # how far beside its place a line is looked for at first; then nearer and nearer
 
 
@@ -151,10 +153,11 @@ def whiteness(image):
     """Two layers: the darkest colour of each pixel, which only white paint has bright, and how green it is.
 
     Both are logarithms, so that paint in the shade stands out as much as paint in the sun. Green is measured against the
-    usual colour of the picture, which is grass: some turf is bluish, and under floodlights little is green.
+    usual colour of the picture, which is grass: some turf is bluish, and under floodlights little is green. Blue counts
+    for less than red, because shade is lit by the sky.
     """
     c = cv2.GaussianBlur(image, (3, 3), 0).astype(np.float32)
-    green = np.log((c[..., 1] + 10) / (np.maximum(c[..., 0], c[..., 2]) + 10))
+    green = np.log((c[..., 1] + 10) / (np.maximum(c[..., 0] * 0.75, c[..., 2]) + 10))
     shown = green[c.max(2) > 20]
     return np.dstack([np.log(c.min(2) + 15), green - (np.clip(np.median(shown), 0, 0.42) if len(shown) else 0)])
 
@@ -186,11 +189,11 @@ def paint(white, places, reach, scale, outward=0):
     at = np.clip(at, 1, len(steps) - 2)
     a, b, c = (ridge[k, at + d] for d in (-1, 0, 1))
     off = np.where(good, steps[at] + 0.25 * np.clip((a - c) / np.minimum(a - 2 * b + c, -1e-4), -1, 1), np.nan)
-    out = off.copy()                    # a place that its neighbours along the line do not confirm is something else
+    out = off.copy()                    # half of the neighbours along the line must lie with a place on one straight line
     for i in range(len(off)):
-        near = off[max(i - 4, 0):i + 5]
-        near = near[np.isfinite(near)]
-        if len(near) < 4 or abs(off[i] - np.median(near)) > 2.5:
+        k = np.arange(max(i - 4, 0), min(i + 5, len(off)))
+        apart = np.abs(off[k] - off[i] - np.linspace(-1.5, 1.5, 7)[:, None] * (k - i))
+        if (apart < 1).sum(1).max() < len(k) / 2:
             out[i] = np.nan
     return out
 
@@ -325,13 +328,18 @@ def solve(miss, x, turns=40):
     return x
 
 
+def _box(q):
+    """What two cameras in one box have in common: where they stand in metres, scales and bends."""
+    return np.r_[-cv2.Rodrigues(q[9:12])[0].T @ q[12:15], np.log(np.maximum(q[:2], 1)) * 20, q[4:9] * 20]
+
+
 def usual(x):
     """A weak wish for plain lenses that agree in the middle: some of their numbers can stand in for each other."""
     x = np.reshape(x, (-1, 15))
     out = [np.r_[q[4:9] * 30, (q[2] - BIG[0] / 2) * 0.01, (q[3] - 500) * 0.02] for q in x]
     if len(x) == 2:
         middle = np.stack([np.zeros(9), np.linspace(-32, 32, 9)], 1)
-        out.append((lens(x[0], middle) - lens(x[1], middle)).ravel() * 0.5)
+        out += [(lens(x[0], middle) - lens(x[1], middle)).ravel() * 0.5, TWINS * (_box(x[0]) - _box(x[1]))]
     return np.concatenate(out)
 
 
@@ -339,13 +347,13 @@ def fit(picture, x, marks, pixels):
     """The View of a clean big picture, from a rough lens and marks (places on the usual pitch) that people clicked at pixels.
 
     The marks lead to the paint and then hold only what the paint leaves open. Paint says where a line is, not where on it.
-    Several searches are made, wide and narrow ones, and the view that explains most paint wins. Two lenses must earn it.
+    Several searches are made, wide and narrow ones, and the view that explains most paint wins, with one lens or two.
     """
     white = whiteness(picture)
     x = solve(lambda x: np.r_[_soft((lens(x, marks) - pixels).ravel(), 6), usual(x)], np.asarray(x, float))
     one = _search(View(x, SIZE), white, FIRST, marks, pixels)
     two = _search(View(np.r_[one[1].x, one[1].x], one[1].size), white, FIRST, marks, pixels)
-    return two[1] if two[0] > 1.1 * one[0] else one[1]
+    return max(two, one, key=lambda b: b[0])[1]
 
 
 def _search(view, white, widths, marks, pixels):
@@ -370,7 +378,7 @@ def _nearer(view, white, reach, marks, pixels):
     def miss(q):
         line = ((see(q[:n], metres + move * (q[n:] - was)) - at) * across).sum(1) - off[:, 0]
         mark = (see(q[:n], stretch(marks, q[n:])) - pixels).ravel()
-        return np.r_[_soft(line, max(reach / 3, 1)), 0.05 * _soft(mark, 6), 0.5 * usual(q[:n]), (q[n:] - SIZE) * 0.05]
+        return np.r_[_soft(line, max(reach / 3, 1)), CLICKS * _soft(mark, 6), 0.5 * usual(q[:n]), (q[n:] - SIZE) * 0.05]
     q = solve(miss, np.r_[view.x.ravel(), was], 8)
     return View(q[:n], q[n:])
 
@@ -404,7 +412,9 @@ class Scene:
             view = fit(picture, start(read_table(data / f"raw/{match}/{match}_camera_intrinsics.npz")),
                        spots * [1, -1], np.array(list(marks.values()), float))
             store.parent.mkdir(parents=True, exist_ok=True)
-            np.savez(store, x=view.x, size=view.size, moved=moved.astype(np.float32))
+            half_done = store.with_suffix(".part.npz")
+            np.savez(half_done, x=view.x, size=view.size, moved=moved.astype(np.float32))
+            half_done.replace(store)                                     # others may be looking for it
         z = np.load(store)
         self.view = View(z["x"], z["size"])
         self.corner = self.window[:, :2] - z["moved"]                    # of each image, in the big video at rest
