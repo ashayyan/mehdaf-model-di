@@ -28,6 +28,7 @@ SUSPECT = 0.15             # heat from which a place looks a little like a perso
 PLAYING = 0.6              # with a smaller share of the players in sight the list does not fit: a break in play
 BIG = 40                   # height in pixels from which a box is checked against the picture
 RIGHT = 0.87, 1.2          # height of a whole box over that of a person who stands there
+FARTHER = 0.22, 0.4        # so many heights sideways, up or down may a whole box reach beyond the finder's, no neighbour
 
 
 def on_the_pitch(scene, i):
@@ -45,21 +46,25 @@ def on_the_pitch(scene, i):
 def whole(image, box, high):
     """The box around all of a big player, or None if it cannot be told. high is how tall a person is there in pixels.
 
-    What is not grass is found by the mix of its colours, not by its light, so that a shadow counts as grass.
+    What is not grass is found by the mix of its colours, not by its light, so that most of a shadow counts as grass.
+    The rest of the shadow and the lines are thin from top to bottom, unlike a body, and are taken away.
     """
     x0, y0, x1, y1 = box[:4]
     left, top = max(int(x0 - 0.4 * high), 0), max(int(min(y0, y1 - high) - 0.2 * high), 0)
     part = image[top:int(max(y1, y0 + high) + 0.2 * high), left:int(x1 + 0.4 * high)]
-    mix = part + 5.0
+    mix = cv2.GaussianBlur(part, (3, 3), 0) + 5.0
     mix = (mix / mix.sum(2, keepdims=True))[..., :2] - 1 / 3                       # 0, 0 is grey
     grass = np.median(np.concatenate([mix[:, :4].reshape(-1, 2), mix[:, -4:].reshape(-1, 2)]), 0)
     other = (np.linalg.norm(mix - grass, axis=2) > 0.45 * np.linalg.norm(grass)).astype(np.uint8)
+    other = cv2.morphologyEx(other, cv2.MORPH_OPEN, np.ones((int(0.12 * high) | 1, 1), np.uint8))
     _, names, stats, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(other, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)))
     inside = names[max(int(y0) - top, 0):int(y1) - top, max(int(x0) - left, 0):int(x1) - left]
     sizes = np.bincount(inside[inside > 0], minlength=2)
     x, y, w, h, _ = stats[sizes.argmax()]
-    if sizes.any() and RIGHT[0] <= h / high <= RIGHT[1] and w < 0.75 * h and x > 0 and x + w < part.shape[1]:
-        return np.array([left + x, top + y, left + x + w, top + y + h], float)
+    new = np.array([left + x, top + y, left + x + w, top + y + h], float)
+    beyond = np.maximum(box[:2] - new[:2], new[2:] - box[2:4]) / high
+    if sizes.any() and RIGHT[0] <= h / high <= RIGHT[1] and (beyond < FARTHER).all():
+        return new
     return np.asarray(box[:4], float) if RIGHT[0] <= (y1 - y0) / high <= RIGHT[1] else None
 
 

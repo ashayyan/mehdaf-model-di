@@ -2,24 +2,24 @@ import cv2
 import numpy as np
 import pytest
 
-from training.finder_exam import cells, maps, pairs
+from training.finder_exam import cells, maps, pairs, tall
 from training.finder_material import teach, whole
 
 GRASS, SHIRT, SHADE = (60, 140, 70), (230, 230, 230), (30, 70, 35)
 
 
 class Flat:
-    """A pitch seen from straight above, five pixels to the metre, on which people are drawn upright all the same."""
+    """A pitch that looks the same size everywhere, five pixels to the metre across and three along: a person has seven."""
     size = (120.0, 68.0)
 
     def __init__(self, *metres):
         self.people = np.array(metres, float).reshape(-1, 2)
 
     def image(self, i, metres):
-        return np.asarray(metres, float).reshape(-1, 2) * (5, -5) + (320, 180)
+        return np.asarray(metres, float).reshape(-1, 2) * (5, -3) + (320, 180)
 
     def metres(self, i, xy):
-        return (np.asarray(xy, float).reshape(-1, 2) - (320, 180)) * (0.2, -0.2)
+        return (np.asarray(xy, float).reshape(-1, 2) - (320, 180)) * (1 / 5, -1 / 3)
 
     def standing(self, i):
         n = len(self.people)
@@ -27,7 +27,7 @@ class Flat:
 
 
 def answer(*boxes):
-    """Outputs of the network with these boxes: x0, y0, x1, y1, heat. Nine pixels are a person here."""
+    """Outputs of the network with these boxes: x0, y0, x1, y1, heat. """
     ball, player, box = np.zeros((1, 1, 90, 160)), np.zeros((1, 1, 45, 80)), np.zeros((1, 4, 45, 80))
     for x0, y0, x1, y1, heat in boxes:
         c, r = int((x0 + x1) / 16), int((y0 + y1) / 16)
@@ -36,21 +36,40 @@ def answer(*boxes):
     return [np.float32(o) for o in (ball, player, box)]
 
 
-def at(x, y, heat, high=9, wide=5):
+def at(x, y, heat, high=7, wide=4):
     """A box for somebody who stands at these metres."""
-    x, y = 320 + 5 * x, 180 - 5 * y
+    x, y = 320 + 5 * x, 180 - 3 * y
     return x - wide / 2, y - high, x + wide / 2, y, heat
 
 
 def cell(x, y):
-    return int((180 - 5 * y - 4.5) // 8), int((320 + 5 * x) // 8)
+    return int((180 - 3 * y - 3.5) // 8), int((320 + 5 * x) // 8)
+
+
+class Tilted:
+    """A camera that looks down at the pitch at this angle, a thousand pixels of focal length, forty metres away."""
+
+    def __init__(self, degrees):
+        self.down = np.radians(degrees)
+
+    def image(self, i, metres, up=0.0):
+        x, y = np.asarray(metres, float).reshape(-1, 2).T
+        deep = 40 + y * np.cos(self.down) - up * np.sin(self.down)
+        return np.c_[320 + 1000 * x / deep, 180 - 1000 * (y * np.sin(self.down) + up * np.cos(self.down)) / deep]
+
+
+@pytest.mark.parametrize("degrees", [5, 20, 45])
+def test_a_person_seen_from_above_looks_shorter(degrees):
+    camera, spot = Tilted(degrees), np.zeros((1, 2))
+    true = camera.image(0, spot)[0, 1] - camera.image(0, spot, 1.8)[0, 1]
+    assert tall(camera, 0, spot)[0] == pytest.approx(true, rel=0.05)
 
 
 def test_a_picture_says_who_is_there_and_who_is_not():
     scene, image = Flat((10, 10), (-20, 5), (30, -20)), np.full((360, 640, 3), GRASS, np.uint8)
     found = answer(at(10.4, 10, .7), at(-20, 5.3, .6), at(-5, -15, .6), at(60, 3.66, .5), at(20, 25, .2))
     boxes, care = teach(found, scene, 0, image)
-    assert sorted(boxes[:, 0].round()) == [round(320 - 100 - 2.5), round(320 + 52 - 2.5)]
+    assert sorted(boxes[:, 0].round()) == [320 - 100 - 2, 320 + 52 - 2]
     assert care[cell(0, 0)] and care[cell(-40, 20)]                    # empty grass: nobody
     assert care[cell(60, 3.66)]                                        # a goalpost: nobody
     assert not care[cell(-5, -15)] and not care[cell(20, 25)]          # may be the referee
@@ -71,6 +90,21 @@ def test_the_box_of_a_big_player_is_made_whole():
     assert whole(image, (302, 100, 320, 145), 120) is None             # far too small for the place where he stands
     empty = np.full((360, 640, 3), GRASS, np.uint8)
     assert whole(empty, (302, 100, 320, 172), 70).tolist() == [302, 100, 320, 172]
+
+
+def test_a_shadow_or_line_that_touches_a_big_player_is_not_part_of_him():
+    image = np.full((360, 640, 3), GRASS, np.uint8)
+    cv2.rectangle(image, (300, 100), (319, 169), SHIRT, -1)
+    cv2.line(image, (319, 166), (420, 176), (70, 70, 40), 3)           # a shadow that is a little blue
+    cv2.line(image, (200, 130), (420, 140), SHIRT, 2)
+    assert whole(image, (302, 100, 320, 145), 70) == pytest.approx([300, 100, 320, 170], abs=2)
+
+
+def test_the_box_of_a_big_player_does_not_take_in_his_neighbour():
+    image = np.full((360, 640, 3), GRASS, np.uint8)
+    cv2.rectangle(image, (300, 100), (319, 169), SHIRT, -1)
+    cv2.rectangle(image, (312, 80), (331, 149), (200, 60, 30), -1)     # somebody behind him
+    assert whole(image, (301, 103, 319, 168), 70).tolist() == [301, 103, 319, 168]
 
 
 def test_answers_of_the_network_survive_being_kept():

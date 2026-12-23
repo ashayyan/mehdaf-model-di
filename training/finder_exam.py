@@ -99,11 +99,12 @@ def drift(n, metres, rng):
 
 
 def tall(scene, i, metres):
-    """How many pixels a person of 1.8 m has at these places."""
+    """How many pixels a person of 1.8 m has at these places. The more the camera looks down at him, the fewer."""
     if not len(metres):
         return np.zeros(0)
     step = np.stack([scene.image(i, metres + d) - scene.image(i, metres - d) for d in np.eye(2) / 2], 2)
-    return 1.8 * np.linalg.svd(step, compute_uv=False)[:, 0]
+    across, along = np.linalg.svd(step, compute_uv=False).T      # pixels for a metre of ground, across and along the view
+    return 1.8 * np.sqrt(across ** 2 - along ** 2)
 
 
 def pairs(boxes, scene, i):
