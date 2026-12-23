@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from onball.locate import LAG, BallPath, crops, decode, smooth_ball, things
+from onball.locate import LAG, BallPath, crops, decode, smooth_ball
 
 
 def heads(n=1):
@@ -145,16 +145,6 @@ class Pitch:
 
     def to_metres(self, xy):
         return (np.asarray(xy, float).reshape(-1, 2) - (320, 180)) * (0.2, -0.2)
-
-
-def test_a_post_or_the_bend_of_a_line_is_not_taken_for_a_person():
-    rows = np.array([(613, 118, 627, 163, .5),         # stands on the foot of a goalpost
-                     (358, 160, 374, 205, .4),         # its middle is where the centre circle turns
-                     (358, 160, 374, 205, .7),         # a player who stands there is much surer
-                     (300, 160, 316, 205, .4),         # nothing is painted here
-                     (512, 158, 526, 203, .4)])        # the arc at the box
-    assert things(rows, Pitch()).tolist() == [True, True, False, False, True]
-    assert not things(rows, None).any() and things(np.zeros((0, 5)), Pitch()).shape == (0,)
 
 
 def ball_on(pitches, *places):

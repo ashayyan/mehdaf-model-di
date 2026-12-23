@@ -24,9 +24,10 @@ ALIKE, WIDEST = 4.0, 1.5       # colours nearer than this, in units of teams.EVE
 STRANGE = 3.0                  # farther than this from both teams it is somebody else: of the players 3% are, of referees 80%
 FEW = 12                       # looks needed to learn what a keeper or the referee wears
 TURN = 30.0                    # metres times minutes that show that the teams have changed ends
+PART = 100000                  # boxes that are worked on at once, to need less memory
 A, B, KEEPER_A, KEEPER_B, REFEREE, OTHER = range(6)
 ROLES = np.array(["player", "player", "keeper", "keeper", "referee", ""], "U8")
-SHARES = np.array([0.4, 0.4, 0.1, 0.1, 0.05, 0.05])
+SHARES = np.array([0.4, 0.4, 0.1, 0.1, 0.05, 0.05], np.float32)
 
 
 def people(images, pitch=None, rate=FPS):
@@ -99,7 +100,7 @@ class Known:
 
 def _places(boxes, cuts, pitch):
     """Metres of the feet in each box, NaN if not known, and the size of the pitch."""
-    feet, out = np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]], np.full((len(boxes), 2), np.nan)
+    feet, out = np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]], np.full((len(boxes), 2), np.nan, np.float32)
     sizes = []
     for camera, xy, to in zip(pitch, np.split(feet, cuts), np.split(out, cuts)):
         if camera is not None and camera.sure >= PITCH_SURE and len(xy):
@@ -162,12 +163,16 @@ class _Around:
     def mean(self, values, most=1.0):
         """Means of the values (N, k), NaN where none is known. most: times their number, but at most this many."""
         there = np.isfinite(values).all(1)[self.order]
-        ends = lambda v: (s := np.concatenate([np.zeros((1, v.shape[1])), np.cumsum(v, 0)]))[self.last] - s[self.first]
-        total, number = ends(np.where(there[:, None], values[self.order], 0.0)), ends(there[:, None].astype(float))
-        out = np.empty_like(total)
+        number, out = self._sum(there), np.empty(values.shape, np.float32)     # one column at a time: a match has a million rows
         with np.errstate(invalid="ignore", divide="ignore"):
-            out[self.order] = total / number * np.minimum(number, most)
+            share = np.minimum(number, most) / number
+            for k in range(values.shape[1]):
+                out[self.order, k] = self._sum(np.where(there, values[self.order, k], 0)) * share
         return out
+
+    def _sum(self, values):
+        total = np.concatenate([[0], np.cumsum(values, dtype=float)])
+        return total[self.last] - total[self.first]
 
 
 class _Clothes:
@@ -175,12 +180,13 @@ class _Clothes:
 
     def __init__(self, looks, places, ids, lesson):
         self.model = TeamModel().fit(looks[lesson], None if places is None else places[lesson], ids[lesson])
-        self.fits = np.full((len(looks), 6), -np.inf)                  # logarithm of how well each one's clothes fit
+        self.fits = np.full((len(looks), 6), -np.inf, np.float32)      # logarithm of how well each one's clothes fit
         if self.model.centres is None:
-            self.still = np.full((len(looks), 6), np.nan)
+            self.still = np.full((len(looks), 6), np.nan, np.float32)
             self.fits[:, OTHER] = 0
             return
-        self.still = self.model.still(looks, places)
+        self.still = np.concatenate([self.model.still(looks[a:a + PART], None if places is None else places[a:a + PART])
+                                     .astype(np.float32) for a in range(0, len(looks), PART)])
         spread, _, even = self.model.rest
         for team in (A, B):
             self._put(team, self.model.centres[team], spread[team])
@@ -214,11 +220,11 @@ class _Clothes:
     def chances(self, around=None, prior=SHARES):
         """Chance (N, 6) that each one is A, B, a keeper, the referee or somebody else; `around` counts more images."""
         with np.errstate(invalid="ignore"):
-            fits = np.logaddexp(self.fits, self.fits[:, OTHER:] - FLOOR)
+            fits = np.logaddexp(self.fits, self.fits[:, OTHER:] - np.float32(FLOOR))
         if around is not None:
             fits = around.mean(fits, VIEWS)
         with np.errstate(divide="ignore"):
-            fits = fits + np.log(prior * np.isfinite(self.fits).any(0))
+            fits += np.log(prior * np.isfinite(self.fits).any(0))
         fits[np.isnan(fits).any(1)] = np.where(np.arange(6) == OTHER, 0, -np.inf)          # clothes not seen
         fits = np.exp(fits - fits.max(1, keepdims=True))
         return fits / fits.sum(1, keepdims=True)
