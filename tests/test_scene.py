@@ -178,6 +178,21 @@ def test_a_simulated_match_has_the_same_interface(tmp_path):
     assert len(off) > 40 and np.median(off) < 0.3 and set(s.region(where, v.size)) == {"centre"}
 
 
+def test_a_kerb_behind_the_far_line_does_not_count_as_a_miss():
+    class Flat:
+        size = SIZE
+
+        def lines(self):
+            return s.lines(size=SIZE)[1:2]
+
+        def image(self, i, metres):
+            return np.asarray(metres) * [10, -10] + [320, 480]
+    image = np.full((360, 640, 3), (40, 130, 50), np.uint8)
+    y = round(480 - SIZE[1] * 5)
+    image[y - 1:y + 2], image[y - 8:y - 5] = 110, 200
+    assert np.median(s.miss(Flat(), 0, image)[1]) < 1
+
+
 def test_a_half_is_measured_once_and_then_read(tmp_path, monkeypatch):
     for folder in ("found", "gsr", "raw/117093"):
         (tmp_path / folder).mkdir(parents=True)
