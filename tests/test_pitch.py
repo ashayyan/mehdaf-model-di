@@ -114,6 +114,22 @@ def test_nothing_is_said_without_a_pitch():
     assert not any(f.add(empty, grass) for _ in range(25))                  # neither points nor paint: at once
 
 
+def test_a_poor_camera_stays_in_doubt_even_if_a_search_betters_it(monkeypatch):
+    f, true, searched = p.Follower(), pose(), []
+    paint, heat = picture(true)
+    f.add(heat, paint)
+    begin = f._begin
+
+    def poor(seen, image):
+        searched.append(1)
+        return begin(seen, image)
+    monkeypatch.setattr(f, "_begin", poor)
+    level = iter(np.linspace(0.1, 0.4, 500))           # every camera fits a little better than the last, none well
+    monkeypatch.setattr(f, "_fits", lambda seen: next(level))
+    said = [f.add(heat, paint) for _ in range(p.LOST)]
+    assert len(searched) == 2 and said[-1] is None and f.q is None
+
+
 def test_the_lines_alone_keep_the_camera():
     f, true, empty = p.Follower(), pose(), np.zeros((p.POINTS, 45, 80), np.float32)
     f.add(*picture(true)[::-1])

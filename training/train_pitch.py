@@ -207,13 +207,13 @@ def compare(camera, s, i):
     return out
 
 
-def measure(net, video, s, runs=6, length=48):
+def measure(net, video, s, runs=8, length=48):
     """Follow a few runs of images of a video, as the engine would.
 
     Returns metres off for players and lines, and the numbers of images with an answer and of all.
     """
     cap, off, said, path = cv2.VideoCapture(str(video)), [], 0, PitchPath()
-    for start in np.linspace(0.04, 0.93, runs) * len(s.window):
+    for start in (np.arange(runs) + 0.5) / runs * len(s.window):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(start))
         cameras = []
         for a in range(0, length, 8):

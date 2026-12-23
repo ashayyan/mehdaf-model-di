@@ -235,6 +235,16 @@ def _solve(q, was, hold, evidence, limits):
     return q, np.linalg.inv(a)
 
 
+def _costs(starts, seen, limit):
+    """How badly the marks fit each of many cameras (n, 13) that differ neither in bends nor in size: (n,)."""
+    (metres, move, xy), pull, _, share = seen
+    x = _built(starts)
+    p = _look(x[0], metres, move)[2] @ np.c_[x[:, :8], np.ones(len(x))].reshape(-1, 3, 3).transpose(0, 2, 1)
+    miss = _straight(xy, x[0, 8:10]) - p[:, :, :2] / np.where(p[:, :, 2:] > 1e-3, p[:, :, 2:], np.nan)
+    far = np.nan_to_num(((pull @ miss[..., None]) ** 2).sum((2, 3)), nan=1e6)
+    return (share * far / (1 + far / limit ** 2)).sum(1)
+
+
 class Follower:
     """The camera of each image from the finder's marks and the white lines, one image after the other, without delay.
 
@@ -291,15 +301,17 @@ class Follower:
                 far = ((seen[1] @ _miss(_built(q[None])[0], seen[0])[:, :, None]) ** 2).sum((1, 2))
                 far = np.nan_to_num(far, nan=1e6)
                 return (seen[3] * far / (1 + far / limit ** 2)).sum() + (((q - usual) / spread) ** 2).sum()
-            for q in sorted(starts, key=lambda q: cost(q, LOOSE[0]))[:2]:
+            far = ((starts - usual) / spread) ** 2
+            for q in starts[np.argsort(_costs(starts, seen, LOOSE[0]) + far.sum(1), kind="stable")[:2]]:
                 q, off = _solve(q, usual, np.diag(spread ** -2), [seen], np.array(LOOSE) / FAR)
                 found.append((cost(q, FAR), len(found), q, off))
         best, fits = dict(vars(self)), self._fits(seen) if self.q is not None else FITS
         for _, _, self.q, self.off in sorted(found)[:2]:
-            self.speed, self.doubted, self.blind = np.zeros(NUMBERS), 0, 0
+            self.speed, self.blind = np.zeros(NUMBERS), 0
             self._learn(seen, image, 3)
-            if self._fits(seen) > fits:
-                best, fits = dict(vars(self)), self._fits(seen)
+            new = self._fits(seen)
+            if new > fits:
+                best, fits = dict(vars(self), doubted=0 if new > FITS else self.doubted), new
         vars(self).update(best)
         return self.q is not None
 
