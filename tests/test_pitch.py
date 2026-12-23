@@ -137,6 +137,21 @@ def test_the_lines_alone_keep_the_camera():
     assert all(said) and np.median(off(said[-1], true)) < 0.3
 
 
+def test_worn_lines_are_no_reason_to_refuse_many_points_that_agree():
+    true = pose((38, 0))
+    grass, heat = picture(true, paint=False)
+    there = np.flatnonzero(heat.any((1, 2)))
+    assert len(there) >= p.ENOUGH
+    got = p.Follower().add(heat, grass)
+    assert got and got.sure > 0.4 and np.median(off(got, true)) < 0.3
+    few = heat.copy()
+    few[there[5:]] = 0
+    assert p.Follower().add(few, grass) is None                               # five points alone prove nothing
+    rng = np.random.default_rng(1)
+    wrong = heat[rng.permutation(p.POINTS)]
+    assert p.Follower().add(wrong, grass) is None                             # nor do many that do not agree
+
+
 def test_a_camera_that_shows_no_line_at_all_is_no_reason_to_fail():
     f, true = p.Follower(), pose()
     f.add(*picture(true)[::-1])

@@ -150,6 +150,7 @@ LOOSE = 20, 10, 6, 4, 3, 3             # the same for points while a new camera 
 REACH = 8                              # pixels beside its place in which a line is looked for
 CLEAR = 0.05                           # how much brighter paint is than the grass beside it
 FEWEST = 5                             # points that must be seen for a new camera
+ENOUGH = 12                            # so many points that agree need no paint to prove them: lines may be worn
 TURNS = 3                              # steps towards the likeliest camera
 PAINTED = 0.6                          # part of the lines in view that shows clear paint if the camera is right
 FITS, AGAIN, LOST = 0.45, 4, 6         # a camera that fits less is doubted; looks until a new one is tried, and it is given up
@@ -356,11 +357,15 @@ class Follower:
         return found, across[ok][:, None] * HALF / PAINT, OFF, np.ones(ok.sum())
 
     def _fits(self, seen):
-        """From 0 to 1: marks that lie where the camera has them, and lines that are painted where they should be."""
+        """From 0 to 1: marks that lie where the camera has them, and lines that are painted where they should be.
+
+        Many marks that agree stand for the paint where it is worn or too faint to see.
+        """
         places, share = seen[0], seen[3]
-        near = np.linalg.norm(np.nan_to_num(_miss(_built(self.q[None])[0], places), nan=99), axis=1) * HALF < 12
+        miss = np.linalg.norm(np.nan_to_num(_miss(_built(self.q[None])[0], places), nan=99), axis=1) * HALF
+        near = miss < 12
         agree = (near * share).sum() / share.sum() if share.sum() > 2 else 1
-        return float(agree * min(self.painted / PAINTED, 1))
+        return float(agree * min(max(self.painted / PAINTED, (miss < MARK).sum() / ENOUGH * agree), 1))
 
     def _camera(self, fits):
         """The camera with how sure it is: from the metres it may be off where the picture shows the pitch."""
