@@ -1,6 +1,9 @@
 """How well the engine knows the people in real matches: right team, right role.
 
-python -m training.people_exam DATA OUT LOCATOR.onnx WORK --numbers 850 851 852 853
+python -m training.people_exam DATA OUT LOCATOR.onnx WORK --numbers 850 851 852 853 [--whole]
+
+--whole runs the engine over whole halves without a break, with the pitch as it finds it. That is what a user gets, and what
+counts; it takes ten minutes or more for a half. The rest is about the quick exam.
 
 DATA and OUT are the folders of training/soccertrack.py. The finder and the tracker run over WINDOWS pieces of ten seconds
 of each half, and every box is compared with the published players (training/scene.py). Referees, coaches and substitutes
@@ -10,20 +13,23 @@ outsider. What the finder saw is kept in WORK, so that the next run is quick.
 import argparse
 import hashlib
 from collections import Counter
+from itertools import islice
 from pathlib import Path
 
 import cv2
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from onball import teams, tracks
+from onball import engine, locate, pitch, teams, tracks
 from onball.locate import decode
 from onball.people import people
 from onball.runtime import load
 from onball.schema import FPS, FRAME_H
+from onball.video import VideoReader
 from training.scene import scene
 
 WINDOWS, LONG = 20, round(10 * FPS)      # pieces of a half, and images in each
+LOOK = 10                                # of a whole half one image in so many is compared with the truth
 NEAR, ALONE = 2.5, 4.5                   # metres: a box this near to a player is his, one this far from all is not a player
 SAFE = 1.5                               # metres by which players of the other team must be farther off than the own one
 EDGE = 0.5                               # metres: linesmen walk on the line
@@ -153,6 +159,25 @@ class Camera:
         return self.places
 
 
+def whole(video, locator, store):
+    """The engine's own way through a whole half: (ids, boxes, looks) and the camera or None of each image."""
+    if not store.exists():
+        scan = engine._Scan(load(locator, "cpu", threads=1), lambda x: [np.zeros((len(x["crop"]), 1))], 1)
+        with VideoReader(video) as v:
+            frames = v.frames()
+            while images := [image for _, image in islice(frames, engine.BATCH)]:
+                scan.add(images)
+        scan._follow(scan.pitch.finish() if scan.pitch else [])
+        ids, boxes, looks = (np.concatenate([b[k] for b in scan.boxes]) for k in range(3))
+        found = np.array([np.full(13, np.nan) if c is None else [*c.x, c.sure] for c in scan.cameras])
+        store.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(store, ids=ids, boxes=boxes, looks=looks, count=[len(b[0]) for b in scan.boxes], cameras=found)
+    with np.load(store) as z:
+        cuts = np.cumsum(z["count"])[:-1]
+        return list(zip(*(np.split(z[k], cuts) for k in ("ids", "boxes", "looks")))), \
+            [None if np.isnan(c[0]) else pitch.Camera(c[:12], c[12]) for c in z["cameras"]]
+
+
 def cameras(places, size, seed=0):
     """A camera for each image. The error drifts: it is another one in every piece, and changes slowly in it."""
     rng = np.random.default_rng(seed)
@@ -195,6 +220,16 @@ def table(rows):
     return "\n".join(lines)
 
 
+def exam_whole(scene, video, locator, work):
+    """What people() says in one image of LOOK of a whole half: (truth, answers)."""
+    code = hashlib.sha1(b"".join(Path(m.__file__).read_bytes() for m in (engine, locate, pitch, teams, tracks)))
+    code.update(Path(locator).read_bytes())
+    seen, found = whole(video, locator, work / f"whole_{video.stem[-4:]}_{code.hexdigest()[:10]}.npz")
+    some = range(0, min(len(seen), len(scene.window)), LOOK)
+    said = people(seen, found)
+    return [truth(scene, i, seen[i][1]) for i in some], [said[i] for i in some]
+
+
 def main():
     ap = argparse.ArgumentParser()
     for name in ("data", "out", "locator", "work"):
@@ -202,11 +237,15 @@ def main():
     ap.add_argument("--pitch", choices=("true", "none"), default="true")
     ap.add_argument("--shirts", action="store_true", help="shirt colours alone, as the engine of version 1 did")
     ap.add_argument("--numbers", nargs="+", type=int, default=[850, 851, 852, 853])
+    ap.add_argument("--whole", action="store_true", help="whole halves without a break, as the app does it")
     a = ap.parse_args()
     cv2.setNumThreads(1)
     rows, code = {}, hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:10]
     for n in a.numbers:
         s, video = scene(a.data, a.out, None, n), a.out / f"rendered/match_{n:04d}.mp4"
+        if a.whole:
+            rows[f"{n:04d}"] = count(*exam_whole(s, video, a.locator, a.work))
+            continue
         which = pieces(len(s.window))
         boxes = look(video, which, a.locator, a.work / f"boxes_{n:04d}.npz")
         seen = follow(video, which, boxes, a.work)

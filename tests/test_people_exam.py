@@ -1,6 +1,8 @@
 import numpy as np
 
-from training.people_exam import LONG, WINDOWS, count, pieces, table, truth
+from onball.pitch import EVERY, POINTS, Camera
+from training import people_exam
+from training.people_exam import LONG, WINDOWS, count, pieces, table, truth, whole
 
 
 class Flat:
@@ -55,3 +57,47 @@ def test_the_count_does_not_depend_on_which_team_is_called_a():
         assert c["keeper"]["role"] == c["keeper"]["right"] == c["referee"]["in a team"] == 1
         assert c["referee"]["role"] == c["outside"]["in a team"] == 0 and c["outside"]["role"] == c["thing"]["role"] == 1
     assert table({"0850": c, "0851": c}).splitlines()[-1].split()[2:5] == ["10", "60.0", "20.0"]
+
+
+def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypatch):
+    class Video:
+        def __init__(self, path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def frames(self):
+            return ((k / 12.5, np.full((360, 640, 3), (60, 120, 50), np.uint8)) for k in range(19))
+
+    class Pitch:
+        """Knows the camera from the second look on, and three images late."""
+        seen = said = 0
+
+        def add(self, heats, images, cuts):
+            assert not any(cuts)
+            self.seen += len(images)
+            return self.finish(self.seen - 3)
+
+        def finish(self, until=19):
+            out = [Camera(np.r_[1, np.zeros(3), 1, np.zeros(5), 105, 68], 0.5) if k > 3 else None for k in range(self.said, until)]
+            self.said = until
+            return out
+
+    def net(x):
+        n = len(x["image"])
+        player, box = np.zeros((n, 1, 45, 80), np.float32), np.full((n, 4, 45, 80), 20, np.float32)
+        player[:, 0, 10, 10] = 0.9
+        return [np.zeros((n, 1, 90, 160), np.float32), player, box, np.zeros((-(-n // EVERY), POINTS, 45, 80), np.float32)]
+    monkeypatch.setattr(people_exam, "load", lambda *a, **k: net)
+    monkeypatch.setattr(people_exam, "VideoReader", Video)
+    monkeypatch.setattr(people_exam.engine, "PitchPath", Pitch)
+    first = whole("v.mp4", "l.onnx", tmp_path / "s.npz")
+    monkeypatch.setattr(people_exam, "load", None)                 # the second time it is only read
+    for seen, found in (first, whole("v.mp4", "l.onnx", tmp_path / "s.npz")):
+        assert len(seen) == len(found) == 19 and [c is None for c in found] == [True] * 4 + [False] * 15
+        assert {int(i) for ids, *_ in seen for i in ids} == {0} and seen[3][1].shape == (1, 5) and seen[3][2].shape == (1, 10)
+        assert found[5].sure == 0.5 and found[5].size == (105, 68)
