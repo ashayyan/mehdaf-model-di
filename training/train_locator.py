@@ -136,7 +136,7 @@ def mine(net, pictures, rng, count):
         shown = [pictures.one(int(f.stem), int(k)) for k in ks]
         images = np.stack([cv2.imdecode(np.frombuffer(raw, np.uint8), 1)[..., ::-1] for raw, *_ in shown])
         heat = net(torch.from_numpy(images.transpose(0, 3, 1, 2).copy()).float() / 255)[0][:, 0].numpy()
-        rows += [(int(f.stem), int(k), x, y) for k, (_, ball, _), h in zip(ks, shown, heat) if ball is not None
+        rows += [(int(f.stem), int(k), x, y) for k, (_, ball, *_), h in zip(ks, shown, heat) if ball is not None
                  for x, y in false_alarms(h, ball)]
     net.train()
     return rows

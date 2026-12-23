@@ -9,8 +9,8 @@ torch = pytest.importorskip("torch")
 
 from onball.heatmaps import focal
 from training.exam import exam, without_unclear
-from training.train_encoder import loss_fn
-from training.train_locator import Pictures
+from training.train_encoder import check, loss_fn, mean_parts
+from training.train_locator import Pictures, mine
 from training.train_locator import loss_fn as locator_loss
 from training.train_temporal import as_seen, truth
 
@@ -92,3 +92,34 @@ def test_pictures_say_what_is_known(tmp_path):
         (tmp_path / f"{name}.loc").write_bytes(raw)
         np.savez(tmp_path / f"{name}.npz", **common, **more)
     assert [x[-1].tolist() for x in Pictures(tmp_path, False)] == [[1, 1], [1, 0]]
+
+
+def test_false_alarms_are_looked_for_only_where_the_ball_is_known(tmp_path):
+    raw = cv2.imencode(".jpg", np.full((360, 640, 3), 90, np.uint8))[1].tobytes()
+    for name, seen, known in (("0100", True, (1, 1)), ("1000", True, (1, 0)), ("1100", False, (0, 1))):
+        (tmp_path / f"{name}.loc").write_bytes(raw)
+        np.savez(tmp_path / f"{name}.npz", loc_ends=[len(raw)], loc_at=[0], seen=np.full(1, seen), xy=np.full((1, 2), 50.0),
+                 loc_boxes=np.full((1, 3, 4), np.nan), loc_known=np.array(known))
+
+    class Net(torch.nn.Module):
+        def forward(self, x):
+            heat = torch.zeros(len(x), 1, 90, 160)
+            heat[:, 0, 60, 100] = 0.9
+            return heat, heat, heat
+    rows = mine(Net(), Pictures(tmp_path, True), np.random.default_rng(0), 160)
+    assert {r[0] for r in rows} == {100, 1000} and {r[2:] for r in rows} == {(402, 242)}
+
+
+def test_batches_without_facts_do_not_make_the_facts_loss_look_better():
+    assert mean_parts([[1.0, 0.6, 0.8], [3.0, 0.0, 0.0]], [10, 0]).tolist() == [2.0, 0.6, 0.8]
+    assert mean_parts([[1.0, 0.0, 0.0]], [0]).tolist() == [1.0, 0.0, 0.0]
+
+
+def test_the_check_of_the_encoder_runs_on_partly_known_clips():
+    facts = torch.full((1, 3, 10), torch.nan)
+    batch = dict(crop=torch.zeros(1, 3, 3, 4, 4), overview=torch.zeros(1, 3, 3, 4, 4), where=torch.zeros(1, 3, 4),
+                 action=torch.tensor([[0, -1, 1]]), facts=facts, seen=torch.ones(1, 3, dtype=torch.bool))
+    logits = torch.zeros(1, 3, 9)
+    logits[..., 1] = 5                      # says "pass" for every image; the second is open and must not count
+    line = check(Same(torch.zeros(3, 5)), Same(logits, torch.zeros(1, 3, 10), torch.zeros(1, 3, 10)), [batch], torch.ones(9))
+    assert "pass 0.67/1" in line and "nan" not in line

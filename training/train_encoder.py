@@ -85,13 +85,20 @@ def loss_fn(net, head, batch, weight):
     return a, fact_loss(facts), fact_loss(single), action
 
 
+def mean_parts(parts, known):
+    """Mean of (action, facts, single) losses. The last two count by how many images had known facts."""
+    parts, known = np.array(parts), np.array(known)
+    return np.r_[parts[:, 0].mean(), (parts[:, 1:] * known[:, None]).sum(0) / max(known.sum(), 1)]
+
+
 @torch.no_grad()
 def check(net, head, loader, weight):
     net.eval(), head.eval()
-    parts, hit, n, tp, fp = [], np.zeros(9), np.zeros(9), np.zeros(9), np.zeros(9)
+    parts, known, n, tp, fp = [], [], np.zeros(9), np.zeros(9), np.zeros(9)
     for batch in loader:
         a, f, s, action = loss_fn(net, head, batch, weight)
         parts.append([float(a), float(f), float(s)])
+        known.append(int((batch["facts"].isfinite().all(-1) & batch["seen"]).sum()))
         got, want = action.argmax(-1).flatten().numpy(), batch["action"].flatten().numpy()
         for k in range(9):
             n[k] += (want == k).sum()
@@ -100,7 +107,7 @@ def check(net, head, loader, weight):
     net.train(), head.train()
     f1 = 2 * tp / np.maximum(2 * tp + fp + (n - tp), 1)
     names = ["none", *ACTIONS]
-    return " ".join(f"{v:.3f}" for v in np.mean(parts, 0)) + " | per-image F1 " + \
+    return " ".join(f"{v:.3f}" for v in mean_parts(parts, known)) + " | per-image F1 " + \
         " ".join(f"{names[k]} {f1[k]:.2f}/{int(n[k])}" for k in range(9))
 
 
