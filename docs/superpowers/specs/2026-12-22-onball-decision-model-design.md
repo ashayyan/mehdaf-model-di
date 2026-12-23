@@ -35,7 +35,11 @@ Live streaming input, offside or tactics analysis, automatic real names for play
 
 - No labelled match video is reachable from the build machine; the hosts are blocked and mostly need an account or a
   signed agreement. First training data therefore comes from a football simulator (Google Research Football,
-  Apache-2.0) patched to log every ball touch.
+  Apache-2.0) patched to log every ball touch. Its players almost never force a corner or a throw-in or clear the
+  ball, so in training matches half of the goal kicks become corners, some fouls become throw-ins and pressed defenders
+  sometimes kick the ball away. Four of the test matches (900-903) are left as the simulator plays them.
+- One labelled real clip of 30 s is reachable (SoccerTrack v2 demo, CC BY 4.0). It is used as a check, never for
+  training: too short for a score, long enough to see whether the simulator-trained networks work on real pictures.
 - No GPU on the build machine. GPU paths can be written and checked for loading, not measured.
 - Passes last about 1.3 s (median) and long ones 2.4 s. 10-15 *consecutive* images cover 0.4-0.6 s, too short to see
   the outcome. Images after the action are kept at 10-15 but spaced to cover about 3 s.
@@ -94,6 +98,8 @@ first start each provider is timed and its output compared with CPU; the fastest
 
 Training: PyTorch with `cuda` device code, which also covers AMD's ROCm build. "Quick training" fits only the temporal
 network on stored vectors and works on a CPU. "Full training" also adapts the encoder and wants a GPU.
+When the user has marked the ball in at least 20 pictures it adapts the locator too, and keeps the old one if the new
+one is not at least as good on marks that were held out.
 
 ### Labelling app
 
