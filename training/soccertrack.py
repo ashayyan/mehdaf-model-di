@@ -19,6 +19,7 @@ import json
 import pickle
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 
@@ -39,9 +40,14 @@ PITCH = np.array([105.0, 68.0])
 KICKS = {"PASS", "HIGH PASS", "CROSS", "THROW IN", "FREE KICK", "HEADER"}
 CARRY_M = 5.0
 SAME_MS = 600                 # an entry of the raw export this near to an action of the same player is about that action
+OTHER_MS = 60                 # rows of two players this near are about the same touch
+RUN_S = 8.0                   # the longest time between winning the ball and the next touch in one run
+LENGTH_S = 5.0                # a clearance that is picked up later than this has no clear length
 SAVE_S = 3.0                  # a save comes this soon after a shot
 CENTRE_M = 5.0                # a kick-off is this near to the centre spot
 STRAIGHT_M, BENT_M = 2.0, 2.5  # usual distance of the ball from the player who has it; a track further off is corrected, or refused
+CELL, OFTEN = 8, 0.12          # a spot of so many pixels where the finder fires in more images than this is no ball
+CLEAR = 0.4                   # confidence from which a ball may teach the finder
 LOOKS = (640, 960)            # widths of the windows in which the finder looks for the ball
 
 
@@ -103,6 +109,20 @@ def _is_save(kinds):
     return _any(kinds, "save", "shotSave")
 
 
+def _has_ball(kinds):
+    """The player has the ball after this touch, it was not only played on."""
+    return (bool(kinds & {"possession", "intercept", "tackleSucceeded"}) or _any(kinds, "passReceived", "dribble")) \
+        and not _plays_on(kinds)
+
+
+def _plays_on(kinds):
+    return _is_kick(kinds) or _is_clearance(kinds) or _is_shot(kinds)
+
+
+def _touches(kinds):
+    return _has_ball(kinds) or _plays_on(kinds) or _is_save(kinds) or _any(kinds, "cutoff", "ballMissed", "block", "deflection")
+
+
 def _lost_duel(kinds):
     return _any(kinds, "aerialDuelFailed", "groundDuelFailed", "looseBallDuelFailed", "duelFailed", "tackleFailed", "offside",
                 "setPieceShotConceded")
@@ -119,11 +139,13 @@ def _not_his(label, kinds):
     return label in KICKS and _lost_duel(kinds) and not _is_kick(kinds) and not _is_clearance(kinds)
 
 
-def read_events(actions, entries, ball, bend=lambda metres: metres):
+def read_events(actions, entries, ball, bend=lambda metres: metres, where=lambda player, ms: None):
     """Actions of one half -> (events, unclear). actions and entries are rows of the two files, ball is (n, 2) metres.
     bend corrects places of the export like those of the ball track, see straighten().
+    where gives the place of a player in metres, or None.
 
-    unclear is what nobody can call right or wrong: runs too short to be a carry, and balls picked up after a clearance.
+    unclear is what nobody can call right or wrong: runs too short to be a carry, balls picked up after a clearance, and
+    balls that came loose from a player who had them.
     Teams are 0 for left and 1 for right.
     """
     shift = _shift(actions, entries)
@@ -134,15 +156,35 @@ def read_events(actions, entries, ball, bend=lambda metres: metres):
         if a.get("player_id"):
             side.setdefault(str(a["player_id"]), []).append(a["team"] == "right")
     side = {p: int(np.mean(v) > 0.5) for p, v in side.items()}
-    acts = []
+    acts, open_acts, taken = [], [], set()
     for a in sorted(actions, key=lambda a: int(a["position"])):
         ms, player = int(a["position"]), str(a["player_id"]) if a.get("player_id") else None
         near = [(abs(e["ms"] - ms), k) for k, e in enumerate(entries) if e["player_id"] == player
                 and abs(e["ms"] - ms) <= SAME_MS]
         k = min(near)[1] if near and a["label"] != "OUT" else None
         kinds = set() if k is None else entries[k]["kinds"]
-        if not _not_his(a["label"], kinds):
-            acts.append(dict(label=a["label"], ms=ms, player=player, team=int(a["team"] == "right"), entry=k, kinds=kinds))
+        act = dict(label=a["label"], ms=ms, player=player, team=int(a["team"] == "right"), entry=k, kinds=kinds)
+        if _not_his(a["label"], kinds):
+            open_acts.append(act)
+        elif player is None and a["label"] not in ("OUT", "BALL PLAYER BLOCK"):
+            open_acts.append(act)
+        else:
+            acts.append(act)
+            taken.add(k)
+    for a in open_acts:                 # the list names nobody or the wrong player: the raw export knows who it was
+        near = [k for k, e in enumerate(entries) if abs(e["ms"] - a["ms"]) <= OTHER_MS and side.get(e["player_id"]) is not None
+                and (_touches(e["kinds"]) if a["player"] is None else e["player_id"] != a["player"] and _plays_on(e["kinds"])
+                     and a["label"] != "PLAYER SUCCESSFUL TACKLE")]
+        free = sorted((k for k in near if k not in taken), key=lambda k: not _plays_on(entries[k]["kinds"]))
+        if free:
+            e = entries[free[0]]
+            label = "SHOT" if _is_shot(e["kinds"]) and a["label"] != "GOAL" else a["label"]
+            acts.append(dict(label=label, ms=e["ms"], player=e["player_id"], team=side[e["player_id"]], entry=free[0],
+                             kinds=e["kinds"]))
+            taken.add(free[0])
+        elif a["player"] is None and not near:
+            acts.append(a)
+    acts = _runs(sorted(acts, key=lambda a: a["ms"]), entries, side)
     events, unclear, used = [], [], set()
 
     def add(kind, ms, player, team, **more):
@@ -158,15 +200,33 @@ def read_events(actions, entries, ball, bend=lambda metres: metres):
     def place(ms):
         return ball[min(int(ms / 1000 * SOURCE_FPS), len(ball) - 1)]
 
+    def had(ms, team):
+        """Whether the last touch before was by a player of this team who then had the ball."""
+        last = [e for e in touches if e["ms"] < ms]
+        return bool(last) and not any(last[-1]["ms"] < o < ms for o in outs) \
+            and any(_has_ball(e["kinds"]) and side.get(e["player_id"]) == team for e in last if e["ms"] == last[-1]["ms"])
+
+    def ran(a, after):
+        """Metres of a run. If somebody else has the next touch, the ball may have rolled on alone: the player must have run."""
+        ball_m = np.linalg.norm(place(after["ms"]) - place(a["ms"]))
+        spots = [where(a["player"], ms) for ms in (a["ms"], after["ms"])] if a["player"] else [None]
+        if any(s is None for s in spots):
+            return ball_m
+        player_m = np.linalg.norm(spots[1] - spots[0])
+        return (ball_m + player_m) / 2 if after["player"] == a["player"] else min(ball_m, player_m)
+
     def won(kinds, ms, player, team):
         """A pass that was caught, or the ball taken from an opponent who had it."""
         if _any(kinds, "intercept", "aerialClearanceSucceededByCatch"):
             add("interception", ms, player, team, success=True)
         elif "cutoff" in kinds:
             before = [a for a in acts if a["ms"] < ms and a["label"] != "OUT"][-1:]
-            taken = "groundDuelSucceeded" in kinds or any(a["label"] == "DRIVE" and a["team"] != team for a in before)
-            add("tackle" if taken else "interception", ms, player, team, success=True)
+            theirs = "groundDuelSucceeded" in kinds or had(ms, 1 - team) \
+                or any(a["label"] == "DRIVE" and a["team"] != team for a in before)
+            add("tackle" if theirs else "interception", ms, player, team, success=True)
 
+    touches = [e for e in entries if _touches(e["kinds"])]
+    outs = [a["ms"] for a in acts if a["label"] == "OUT"]
     blocks = [e for e in entries if _any(e["kinds"], "block")]
     kickoff = True
     for i, a in enumerate(acts):
@@ -192,7 +252,7 @@ def read_events(actions, entries, ball, bend=lambda metres: metres):
             lost = _any(kinds, "passFailed", "crossFailed", "goalKickFailed")
             add("pass", ms, player, team, setpiece=restart, length=length, success=True if worked else False if lost else None)
         elif label == "DRIVE":
-            if after and np.linalg.norm(place(after["ms"]) - place(ms)) >= CARRY_M:
+            if after and ran(a, after) >= CARRY_M:
                 own = after["team"] == team
                 # over the line is lost; when the opponent put it there, the list does not say who had it
                 add("carry", ms, player, team, success=own if after["label"] != "OUT" else False if own else None)
@@ -217,6 +277,8 @@ def read_events(actions, entries, ball, bend=lambda metres: metres):
         if k in used:
             continue
         won(kinds, ms, player, team)
+        if "possession" in kinds and team is not None and not kinds & {"cutoff", "intercept"} and had(ms, 1 - team):
+            leave_open("tackle", ms)
         if _any(kinds, "tackleSucceeded", "tackleFailed"):
             add("tackle", ms, player, team, success=_any(kinds, "tackleSucceeded"))
         if _is_clearance(kinds):
@@ -230,6 +292,12 @@ def read_events(actions, entries, ball, bend=lambda metres: metres):
     for e in [e for e in events if e["type"] in ("pass", "clearance") and not e["success"]]:
         ms = e["time_s"] * 1000
         after = next((a for a in play if a["ms"] > ms), None)
+        if e["type"] == "clearance" and after and after["label"] != "OUT" and after["ms"] - ms <= LENGTH_S * 1000:
+            e["length"] = length_label(float(np.linalg.norm(place(after["ms"]) - place(ms))))
+        touch = next((n for n in touches if n["ms"] > ms), None)
+        if touch and "possession" in touch["kinds"] and side.get(touch["player_id"]) == 1 - e["team"] \
+                and not any(ms < o < touch["ms"] for o in outs):
+            after = dict(label="DRIVE", ms=touch["ms"], player=touch["player_id"], team=1 - e["team"], kinds=set())
         if after is None or after["label"] in ("OUT", "THROW IN", "FREE KICK") or after["team"] == e["team"] \
                 or _restart(after["kinds"]):
             continue
@@ -245,6 +313,27 @@ def read_events(actions, entries, ball, bend=lambda metres: metres):
         else:
             leave_open("interception", first["ms"])
     return sorted(events, key=lambda e: e["frame"]), unclear
+
+
+def _runs(acts, entries, side):
+    """The list has no DRIVE where a player won the ball or picked it up, and two where he pushed it on. Make it one per run."""
+    touches = [e for e in entries if _touches(e["kinds"])]
+    more = []
+    for i, e in enumerate(touches):
+        after = next((n for n in touches[i + 1:] if n["ms"] > e["ms"]), None)
+        if (e["kinds"] & {"possession", "tackleSucceeded", "intercept", "cutoff"}) and not _plays_on(e["kinds"]) \
+                and side.get(e["player_id"]) is not None and after and after["player_id"] == e["player_id"] \
+                and after["ms"] - e["ms"] <= RUN_S * 1000 \
+                and not any(a["label"] == "DRIVE" and a["player"] == e["player_id"] and abs(a["ms"] - e["ms"]) <= SAME_MS
+                            or a["label"] == "OUT" and e["ms"] <= a["ms"] <= after["ms"] for a in acts):
+            more.append(dict(label="DRIVE", ms=e["ms"], player=e["player_id"], team=side[e["player_id"]], entry=None, kinds=set()))
+    out = []
+    for a in sorted(acts + more, key=lambda a: a["ms"]):
+        if a["label"] == "DRIVE" and a["player"] and out and out[-1]["label"] == "DRIVE" and out[-1]["player"] == a["player"] \
+                and not any(out[-1]["ms"] < t["ms"] < a["ms"] and t["player_id"] != a["player"] for t in touches):
+            continue
+        out.append(a)
+    return out
 
 
 # ---- where the ball is
@@ -348,6 +437,28 @@ def smooth(track, images):
                             borderType=cv2.BORDER_REPLICATE).reshape(len(track), -1)
 
 
+def not_the_ball(places, hint):
+    """Leave out the spots of the panorama where the finder fires all through the half: a line, a board, a goal corner.
+
+    places are lists of (k, 3) for each look, hint is the middle of the windows. The share counts only images that show the spot.
+    """
+    high = max([hint.max()] + [f[:, :2].max() for p in places for f in p if len(f)]) + 1
+    n = int(high // CELL) + 2
+    fired, shown = np.zeros((n, n)), np.zeros((n, n))
+    half = np.array([LOOKS[-1], LOOKS[-1] * 9 / 16]) / 2
+    for i, h in enumerate(hint):
+        a, b = (np.maximum(c // CELL, 0).astype(int) for c in (h - half, h + half))
+        shown[a[0]:b[0] + 1, a[1]:b[1] + 1] += 1
+        cells = np.unique(np.concatenate([p[i][:, :2] for p in places]) // CELL, axis=0).astype(int)
+        fired[cells[:, 0], cells[:, 1]] += 1
+    bad = (fired > OFTEN * shown) & (fired >= 10 * FPS)
+    out = []
+    for p in places:
+        cells = [(f[:, :2] // CELL).astype(int) for f in p]
+        out.append([f[~bad[c[:, 0], c[:, 1]]] for f, c in zip(p, cells)])
+    return out
+
+
 def follow(places, hint, tall):
     """The likeliest path through places (k, 3: x, y, confidence) near the hint. Rows are x, y or NaN.
 
@@ -445,18 +556,67 @@ def film(video, out, hint, path, locator):
     return places
 
 
+def same_people(events, near):
+    """Some files call a player by a team-mate's number for a part of the half: {number in the events: number in the tracks}.
+
+    events are the players of the actions in order, near the players whose track was nearest to the ball then. Returns
+    (k, before, after): the numbers to use for the first k actions and for the others. Only a clear exchange counts.
+    """
+    events, near = np.asarray(events), np.asarray(near)
+
+    def exchange(events, near):
+        other = {}
+        for p in set(events.tolist()):
+            c = Counter(near[events == p].tolist())
+            best, n = c.most_common(1)[0]
+            if best != p and n >= 5 and n >= 2 * c[p]:
+                other[p] = best
+        while set(other) != set(other.values()):
+            other = {p: q for p, q in other.items() if q in other and p in other.values()}
+        right = sum(other.get(e, e) == n for e, n in zip(events.tolist(), near.tolist()))
+        return right, other
+    plain, best = int((events == near).sum()), (0, 0, {}, {})
+    for k in range(0, len(events), 5):
+        (a, before), (b, after) = exchange(events[:k], near[:k]), exchange(events[k:], near[k:])
+        best = max(best, (a + b - plain, k, before, after), key=lambda x: x[0])
+    return best[1:] if best[0] >= 15 else (0, {}, {})
+
+
 def _ball(data, half, people):
-    """(ball track in metres, laid over the players if it is bent, the function that did it)."""
+    """(ball track in metres, laid over the players if it is bent, the function that did it, where(player, ms))."""
     track = np.load(data / f"ball/{half}_ball.npz")
     metres, at, player = fill(np.c_[track["x"], track["y"]].astype(float)), [], []
     rows = {k: i for i, k in enumerate(zip(people["frame"].tolist(), people["player"].tolist()))}
-    for a in _actions(data, half):
-        row = rows.get((a["frame"], int(a["player_id"]))) if a.get("player_id") else None
-        if a["label"] in ("PASS", "HIGH PASS", "DRIVE") and row is not None and a["frame"] <= len(metres):
-            at.append(a["frame"] - 1)
-            player.append(people["pitch"][row])
+    acts = [(a["frame"], int(a["player_id"])) for a in _actions(data, half)
+            if a["label"] in ("PASS", "HIGH PASS", "DRIVE") and a.get("player_id") and a["frame"] <= len(metres)]
+    acts = [a for a in acts if a in rows]
+    for frame, p in acts:
+        at.append(frame - 1)
+        player.append(people["pitch"][rows[frame, p]])
     bend = straighten(metres, at, np.array(player, float))
-    return bend(metres), bend
+
+    order = np.argsort(people["frame"], kind="stable")
+    team, frames, near = dict(zip(people["player"].tolist(), people["team"].tolist())), people["frame"][order], []
+    for frame, p in acts:
+        k = order[slice(*np.searchsorted(frames, [frame, frame + 1]))]
+        k = k[people["team"][k] == team[p]]
+        off = np.linalg.norm(people["pitch"][k] - bend(metres[frame - 1:frame]), axis=1)
+        near.append(int(people["player"][k[np.nanargmin(off)]]))
+    k, before, after = same_people([p for _, p in acts], near)
+    until = acts[k][0] if k else 0
+
+    def row(p, frame):
+        return rows.get((frame, (before if frame < until else after).get(p, p)))
+    if before or after:
+        print(f"{half}: exchanged numbers {before} until {until / SOURCE_FPS / 60:.1f} min, then {after}", flush=True)
+        player = [people["pitch"][row(p, f)] if row(p, f) is not None else (np.nan, np.nan) for f, p in acts]
+        bend = straighten(metres, at, np.array(player, float))
+
+    def where(p, ms):
+        at = row(int(p), int(ms / 1000 * SOURCE_FPS) + 1)
+        spot = None if at is None else people["pitch"][at].astype(float)
+        return spot if spot is not None and np.isfinite(spot).all() else None
+    return bend(metres), bend, where
 
 
 def _actions(data, half):
@@ -475,7 +635,7 @@ def shoot(data, out, half, minutes, locator_file):
     cv2.setNumThreads(1)
     match, name, rng = half[:6], f"{number(half):04d}", np.random.default_rng(number(half))
     people = dict(np.load(data / f"gsr/{half}.npz"))
-    metres, _ = _ball(data, half, people)
+    metres = _ball(data, half, people)[0]
     video = next((data / "videos").glob(f"**/{match}_panorama_{half[7:]}_half.mp4"))
     cap = cv2.VideoCapture(str(video))
     size, frames = (int(cap.get(3)), int(cap.get(4))), min(int(cap.get(7)), len(metres), int(minutes * 60 * SOURCE_FPS))
@@ -514,8 +674,12 @@ def build(data, out, half):
     z = dict(np.load(out / f"found/{name}.npz"))
     hint, tall, path, n = z["hint"], z["tall"], z["path"], len(z["hint"])
     places = [np.split(z[f"places{k}"], np.cumsum(z[f"count{k}"])[:-1]) for k in range(len(LOOKS))]
+    places = not_the_ball(places, hint)
     ball = follow([np.concatenate(p) for p in zip(*places)], hint, tall)
-    apart = [np.linalg.norm(follow(p, hint, tall) - ball, axis=1) for p in places]
+    each = [follow(p, hint, tall) for p in places]
+    apart = [np.linalg.norm(e - ball, axis=1) for e in each]
+    clear = np.all([[(np.r_[f[(f[:, :2] == xy).all(1), 2], 0].max()) >= CLEAR for f, xy in zip(p, e)]
+                    for p, e in zip(places, each)], 0)              # good enough to teach the finder
     sure = np.all([d < 0.25 * tall for d in apart], 0)              # both looks say the same
     xy = (ball - path[:, :2]) * (FRAME_W / path[:, 2:])
     outside = ~((xy >= 0) & (xy < [FRAME_W, FRAME_H])).all(1)       # also true where it was not found
@@ -525,8 +689,8 @@ def build(data, out, half):
                                   *_ball(data, half, dict(np.load(data / f"gsr/{half}.npz"))))
     events, unclear = ([e for e in x if e["frame"] < n] for x in (events, unclear))
     (out / "prepared").mkdir(parents=True, exist_ok=True)
-    _store(out / f"rendered/match_{name}.mp4", out / f"prepared/{name}", xy, seen, sure & ~outside, events, unclear, rng)
-    return n, len(events), round(float(seen.mean()), 3), round(float((sure & ~outside).mean()), 3)
+    _store(out / f"rendered/match_{name}.mp4", out / f"prepared/{name}", xy, seen, sure & clear & ~outside, events, unclear, rng)
+    return n, len(events), round(float(seen.mean()), 3), round(float((sure & clear & ~outside).mean()), 3)
 
 
 def convert(data, out, half, minutes, locator_file, rebuild):
@@ -560,8 +724,10 @@ def _store(video, base, xy, seen, sure, events, unclear, rng):
             loc_blobs.append(_jpeg(img, 93))
             loc_ends.append(len(loc_blobs[-1]))
             loc_at.append(i)
-    base.with_suffix(".img").write_bytes(b"".join(blobs))
-    base.with_suffix(".loc").write_bytes(b"".join(loc_blobs))
+    for kind, parts in ((".img", blobs), (".loc", loc_blobs)):       # a training that reads the old file keeps it
+        new = base.with_suffix(kind + ".new")
+        new.write_bytes(b"".join(parts))
+        new.replace(base.with_suffix(kind))
     base.with_suffix(".events.json").write_text(json.dumps(events + [dict(e, unclear=True) for e in unclear], default=float))
     np.savez(base.with_suffix(".npz"), ends=np.cumsum(ends), loc_ends=np.cumsum(loc_ends), loc_at=np.array(loc_at, int),
              loc_boxes=np.full((len(loc_at), 1, 4), np.nan, np.float32), loc_known=np.array([True, False]),

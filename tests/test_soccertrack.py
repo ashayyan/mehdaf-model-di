@@ -217,3 +217,94 @@ def test_the_length_of_a_kick_is_corrected_with_the_track():
     lengths = [read_events([action("PASS", 0, "7", team)], kick, BALL, bend)[0][0]["length"]
                for team in ("left", "right") for bend in (lambda xy: xy, lambda xy: xy * [0.5, 1], lambda xy: xy * [1, 0.5])]
     assert lengths == ["medium", "short", "medium"] * 2
+
+
+def carries(actions, entries, ball=BALL, **more):
+    got, unclear = read_events([action("PASS", 0, "7"), action("PASS", 90000, "20", "right"), *actions],
+                               [entry(0, "7", "passSucceeded"), entry(90000, "20", "passSucceeded"), *entries], ball, **more)
+    return [(e["time_s"], e["team"], e["success"]) for e in got if e["type"] == "carry"], \
+        [(e["type"], e["time_s"]) for e in unclear]
+
+
+RUN = np.c_[np.arange(3000) * 0.2, np.zeros(3000)]         # the ball moves five metres each second
+
+
+def test_a_run_after_a_won_ball_is_a_carry_although_the_list_is_silent():
+    kick = action("PASS", 13000, "20", "right"), entry(13000, "20", "passSucceeded")
+    for gain in ("possession", "tackleSucceeded groundDuelSucceeded", "intercept"):
+        assert carries([kick[0]], [entry(10000, "20", gain), kick[1]], RUN) == ([(10, 1, True)], [])
+    assert carries([kick[0]], [entry(12600, "20", "possession"), kick[1]], RUN) == ([], [("carry", 12.6)])
+    assert carries([kick[0], action("OUT", 11000, None)], [entry(10000, "20", "possession"), kick[1]], RUN)[0] == []
+    assert carries([kick[0]], [entry(10000, "20", "possession"), entry(11000, "7", "cutoff"), kick[1]], RUN)[0] == []
+
+
+def test_a_run_with_a_push_on_the_way_is_one_carry():
+    way = [action("DRIVE", 10000, "7"), action("DRIVE", 12000, "7"), action("PASS", 14000, "7")]
+    rows = [entry(10000, "7", "passReceived"), entry(12000, "7", "dribbleToSpace"), entry(14000, "7", "passSucceeded")]
+    assert carries(way, rows, RUN)[0] == [(10, 0, True)]
+    assert carries(way, [*rows, entry(11000, "20", "cutoff")], RUN)[0] == [(10, 0, True), (12, 0, True)]
+
+
+def test_a_ball_that_rolls_on_alone_is_no_carry():
+    way = [action("DRIVE", 10000, "7"), action("PASS", 13000, "8")], [entry(13000, "8", "passSucceeded")]
+    assert carries(*way, RUN)[0] == [(10, 0, True)]
+    stands = carries(*way, RUN, where=lambda player, ms: np.zeros(2))
+    assert stands == ([], [("carry", 10)])
+    assert carries(*way, RUN, where=lambda player, ms: np.array([ms / 200, 0]))[0] == [(10, 0, True)]
+
+
+def test_the_raw_export_knows_who_a_nameless_action_was():
+    side = [action("PASS", 40000, "20", "right"), action("PASS", 50000, "8")], \
+        [entry(40000, "20", "passSucceeded"), entry(50000, "8", "passSucceeded")]
+    nameless = action("PASS", 10000, None)
+    got, _ = found([nameless, *side[0]], [entry(10000, "20", "intercept passSucceeded"), *side[1]])
+    assert [e for e in got if e[1] == 10] == [("interception", 10, 1, True), ("pass", 10, 1, True)]
+    got, _ = found([nameless, *side[0]], [entry(10000, "20", "clearance"), *side[1]])
+    assert [e for e in got if e[1] == 10] == [("clearance", 10, 1, None)]
+    lost, _ = found([action("PASS", 10000, "7"), *side[0]], [entry(10000, "7", "aerialDuelFailed"),
+                                                           entry(10000, "20", "aerialDuelSucceeded passSucceeded"), *side[1]])
+    assert [e for e in lost if e[1] == 10] == [("pass", 10, 1, True)]
+    shot, _ = found([action("SHOT", 10000, "7"), *side[0]], [entry(10000, "7", "aerialDuelFailed"),
+                                                           entry(10000, "20", "aerialDuelSucceeded shotOnTarget"), *side[1]])
+    assert [e[:3] for e in shot if e[1] == 10] == [("shot", 10, 1)]
+
+
+def test_who_had_the_ball_is_read_from_the_raw_export():
+    side = [action("PASS", 40000, "20", "right"), action("PASS", 50000, "8")], \
+        [entry(40000, "20", "passSucceeded"), entry(50000, "8", "passSucceeded")]
+    got, _ = found(side[0], [entry(10000, "7", "possession dribbleFailed"), entry(10200, "20", "cutoff"), *side[1]])
+    assert ("tackle", 10.2, 1, True) in got and "interception" not in [e[0] for e in got]
+    got, _ = found([action("PASS", 10000, "7"), action("OUT", 12000, None), *side[0]],
+                   [entry(10000, "7", "passFailed"), entry(11000, "20", "possession"), *side[1]])
+    assert ("interception", 11, 1, True) in got
+    _, unclear = found(side[0], [entry(10000, "7", "possession"), entry(11000, "20", "possession"), *side[1]])
+    assert ("tackle", 11) in [(e["type"], e["time_s"]) for e in unclear]
+
+
+def test_a_clearance_gets_its_length_from_the_ball():
+    def length(after):
+        got = read_events([action("PASS", 0, "7"), action("PASS", 10000, "7"), after],
+                          [entry(0, "7", "passSucceeded"), entry(10000, "7", "clearance"),
+                           *([entry(int(after["position"]), "20", "passSucceeded")] if after["player_id"] else [])], RUN)[0]
+        return next(e["length"] for e in got if e["type"] == "clearance")
+    assert length(action("PASS", 12000, "20", "right")) == "short" and length(action("PASS", 14000, "20", "right")) == "medium"
+    assert length(action("PASS", 16000, "20", "right")) is None and length(action("OUT", 12000, None)) is None
+
+
+def test_exchanged_player_numbers_are_found():
+    events = [1, 2, 3, 1, 2] * 20
+    swapped = [{1: 2, 2: 1}.get(e, e) if i % 9 else 3 for i, e in enumerate(events)]
+    assert soccertrack.same_people(events, swapped)[1:] in (({1: 2, 2: 1}, {}), ({}, {1: 2, 2: 1}), ({1: 2, 2: 1},) * 2)
+    k, before, after = soccertrack.same_people(events, swapped[:60] + events[60:])
+    assert (before, after) == ({1: 2, 2: 1}, {}) and abs(k - 60) <= 5
+    assert soccertrack.same_people(events, events) == (0, {}, {})
+    assert soccertrack.same_people(events, [2] * 100) == (0, {}, {})       # everybody near number 2 is no exchange
+
+
+def test_a_spot_that_always_fires_is_not_the_ball():
+    hint = np.full((1000, 2), 900.0)
+    line = [np.array([[1000.0, 700, 0.6], [800 + i % 90, 900 + i % 70, 0.5]]) if i % 3 == 0 else np.zeros((0, 3)) for i in range(1000)]
+    got = soccertrack.not_the_ball([line, line], hint)
+    assert [len(g) for g in got] == [1000, 1000] and all(len(f) == (i % 3 == 0) for i, f in enumerate(got[0]))
+    seldom = [f if i < 60 else f[:0] for i, f in enumerate(line)]
+    assert sum(map(len, soccertrack.not_the_ball([seldom, seldom], hint)[0])) == 40    # a ball at rest for some seconds stays
