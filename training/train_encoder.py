@@ -143,6 +143,7 @@ def main():
         if step % 50 == 0:
             print(f"{done:5.0%} step {step} action {seen[0] / 50:.3f} facts {seen[1] / 50:.3f} single {seen[2] / 50:.3f} "
                   f"{50 * a.batch * LENGTH / (time.time() - last):.1f} img/s", flush=True)
+            torch.save(dict(net=net.state_dict(), head=head.state_dict()), a.out)
             seen[:], last = 0, time.time()
         if done >= 1 or time.time() - checked > 900:
             print("check", check(net, head, held, weight), flush=True)
