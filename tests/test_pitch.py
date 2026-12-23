@@ -1,0 +1,124 @@
+import cv2
+import numpy as np
+import pytest
+
+from onball import pitch as p
+
+# a camera 60 m from the middle and 15 m up that looks at a place on the pitch
+UP, BACK = 15.0, 60.0
+
+
+def pose(aim=(0.0, 5.0), zoom=2.2, bends=(0.03, -0.02), size=(105.0, 68.0)):
+    eye = np.array([0, -BACK, UP])
+    ahead = np.array([*aim, 0]) - eye
+    ahead /= np.linalg.norm(ahead)
+    right = np.cross(ahead, [0, 0, 1])
+    right /= np.linalg.norm(right)
+    turn = np.stack([right, -np.cross(right, ahead), ahead])
+    h = np.diag([zoom, zoom, 1]) @ np.c_[turn[:, :2] * p.UNIT, -turn @ eye]
+    return p.Camera(np.r_[(h / h[2, 2]).ravel()[:8], bends, size])
+
+
+def picture(camera, paint=True):
+    """The pitch as this camera sees it (RGB), and the finder's map with a mark on every visible point."""
+    img = np.full((360, 640, 3), (50, 130, 40), np.uint8)
+    img = np.clip(img + np.random.default_rng(0).normal(0, 4, img.shape), 0, 255).astype(np.uint8)
+    if paint:
+        place, _ = p.lines(0.25, camera.size)
+        at = camera.to_image(place)
+        for a, b in zip(at, at[1:]):
+            if np.isfinite([a, b]).all() and np.abs([a, b]).max() < 2000 and np.linalg.norm(a - b) < 15:
+                cv2.line(img, *(tuple(int(v) for v in np.round(e * 16)) for e in (a, b)), (235, 235, 235), 3, cv2.LINE_AA, 4)
+    heat = np.zeros((p.POINTS, 45, 80), np.float32)
+    y, x = np.mgrid[:45, :80]
+    for k, (u, v) in enumerate(camera.to_image(p.points(camera.size))):
+        if 0 <= u < 640 and 0 <= v < 360:
+            g = np.exp(-((x - (u - 3.5) / 8) ** 2 + (y - (v - 3.5) / 8) ** 2) / 2)
+            heat[k] = 0.9 * g / g.sum()
+    return img, heat
+
+
+def grid(camera):
+    """Places of the pitch that the picture shows."""
+    g = np.stack(np.meshgrid(np.linspace(-50, 50, 41), np.linspace(-33, 33, 23)), -1).reshape(-1, 2)
+    at = camera.to_image(g)
+    return g[((at > 5) & (at < [635, 355])).all(1)]
+
+
+def off(got, true):
+    g = grid(true)
+    return np.linalg.norm(got.to_metres(true.to_image(g)) - g, axis=1)
+
+
+def test_metres_and_pixels_undo_each_other():
+    c = pose()
+    g = grid(c)
+    assert len(g) > 100 and c.to_metres(c.to_image(g)) == pytest.approx(g, abs=0.01)
+    assert np.isnan(c.to_metres([[320, -300]])).all()
+    near, far, right = c.to_image([[0, 0], [0, 20], [10, 0]])
+    assert far[1] < near[1] and right[0] > near[0]
+
+
+def test_the_lines_lie_where_the_points_are():
+    place, along = p.lines(0.05)
+    assert np.linalg.norm(along, axis=1) == pytest.approx(1)
+    away = np.linalg.norm(p.points()[:, None] - place, axis=2).min(1)
+    assert np.sort(away)[:-3].max() < 0.05 and (away > 1).sum() == 3 - 1        # only the penalty spots lie on no line
+
+
+@pytest.mark.parametrize("aim", [(0, 5), (-35, 5), (38, 0)])
+def test_one_picture_is_enough(aim):
+    true = pose(aim)
+    got = p.Follower().add(*picture(true)[::-1])
+    assert got.sure > 0.5 and np.median(off(got, true)) < 0.15 and np.percentile(off(got, true), 90) < 0.6
+
+
+def test_wrong_marks_do_not_matter():
+    true = pose((-35, 5))
+    img, heat = picture(true)
+    k = np.flatnonzero(heat.max((1, 2)) > 0)
+    for j in k[::4]:
+        heat[j] = np.roll(heat[j], (9, -14), (0, 1))
+    got = p.Follower().add(heat, img)
+    assert np.median(off(got, true)) < 0.2
+
+
+def test_a_moving_picture_is_followed_when_points_are_missing():
+    f, misses = p.Follower(), []
+    for i in range(30):
+        true = pose((-30 + i, 5), 2.2 + 0.02 * i)
+        img, heat = picture(true)
+        if i > 5:
+            heat[np.random.default_rng(i).random(p.POINTS) < 0.7] = 0
+        misses.append(np.median(off(f.add(heat, img), true)))
+    assert max(misses) < 0.4
+
+
+def test_after_a_cut_the_old_camera_is_forgotten():
+    f, near = p.Follower(), pose((-35, 5))
+    for _ in range(5):
+        f.add(*picture(near)[::-1])
+    true = pose((36, 0), 2.6)
+    f.reset()
+    assert np.median(off(f.add(*picture(true)[::-1]), true)) < 0.2
+    for _ in range(p.LOST + 1):                        # a cut that nobody noticed
+        got = f.add(*picture(near)[::-1])
+    assert np.median(off(got, near)) < 0.2
+
+
+def test_nothing_is_said_without_a_pitch():
+    f, true, empty = p.Follower(), pose(), np.zeros((p.POINTS, 45, 80), np.float32)
+    grass = picture(true, paint=False)[0]
+    assert f.add(empty, grass) is None
+    f.add(*picture(true)[::-1])
+    said = [f.add(empty, grass) for _ in range(25)]
+    assert said[0] is not None and said[-1] is None and said[0].sure > said[3].sure
+
+
+def test_the_size_of_the_pitch_is_learned_and_survives_a_cut():
+    f = p.Follower()
+    for i in range(40):
+        got = f.add(*picture(pose((-26 + i, 0), 1.3, size=(101, 64)))[::-1])
+    assert got.size == pytest.approx((101, 64), abs=0.7)
+    f.reset()
+    assert f.size == pytest.approx((101, 64), abs=0.7)

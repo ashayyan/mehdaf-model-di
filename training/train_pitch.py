@@ -1,0 +1,215 @@
+"""Teach the finder where the points of the pitch are. The finder itself does not change.
+
+python -m training.train_pitch look FINDER.pt FOLDER --data ST2 --sim SIM       pictures -> what the finder sees in them
+python -m training.train_pitch train FOLDER OUT.pt --minutes 30                 only the new head learns
+"""
+import os
+
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+import argparse
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+
+from onball.nets import Locator, PitchHead
+from onball.pitch import FLIP, POINTS, STRIDE, marks, points
+from onball.schema import FRAME_H, FRAME_W
+from training.augment import Look
+from training.scene import SIM_ARC, scene
+
+ROWS, COLS = FRAME_H // STRIDE, FRAME_W // STRIDE
+WIDTH = 1.0                                        # spread of a mark, in cells
+LAYERS = {"s8": (24, 45, 80), "s16": (48, 23, 40), "s32": (576, 12, 20)}
+REAL = [n for n in range(1002, 1012)]              # 1000 and 1001 have a wrong camera
+SIM = list(range(100, 134))
+CHECK = list(range(850, 854))
+MOST = 300, 50                                     # pictures of a real and of a simulated match
+TWICE = 2                                          # how often each real picture is used, each time varied anew
+
+
+# ---- pictures
+
+def shown(folder, name):
+    """Pictures of a prepared match with their image numbers."""
+    z = np.load(folder / f"{name:04d}.npz")
+    blob, ends = np.memmap(folder / f"{name:04d}.loc", np.uint8, "r"), z["loc_ends"]
+    for a, b, i in zip(np.r_[0, ends[:-1]], ends, z["loc_at"]):
+        yield int(i), np.array(blob[a:b])
+
+
+def places(s, i):
+    """Pixels of every marked point in image i of a scene; NaN for those outside."""
+    at = s.image(i, points(s.size, SIM_ARC if int(s.half[:4]) < 800 else 11.0))
+    return inside(at)
+
+
+def inside(at):
+    ok = (at > -0.5).all(1) & (at < [FRAME_W - 0.5, FRAME_H - 0.5]).all(1)
+    return np.where(ok[:, None], at, np.nan)
+
+
+def vary(img, at, rng):
+    """Another zoom, side, camera angle and look for a picture and its points.
+
+    One in ten is a close-up, in which there is little or nothing to see of the pitch.
+    """
+    size = np.array([FRAME_W, FRAME_H])
+    corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]]) * size
+    zoom = rng.uniform(3, 7) if rng.random() < 0.1 else np.exp(rng.uniform(np.log(0.8), np.log(2.8)))
+    part = size / zoom
+    corner = rng.uniform(np.minimum(0, size - part), np.maximum(0, size - part))
+    source = corner + corners / zoom
+    if rng.random() < 0.6:
+        lean = np.radians(rng.normal(0, 3))
+        turn = np.array([[np.cos(lean), np.sin(lean)], [-np.sin(lean), np.cos(lean)]])
+        middle = source.mean(0)
+        source = (source - middle) @ turn + middle + rng.uniform(-0.12, 0.12, (4, 2)) * part
+    mirror = rng.random() < 0.5
+    if mirror:
+        corners = corners * [-1, 1] + [FRAME_W - 1, 0]
+    m = cv2.getPerspectiveTransform(source.astype(np.float32), corners.astype(np.float32))
+    img = cv2.warpPerspective(img, m, (FRAME_W, FRAME_H), borderValue=[int(rng.integers(0, 60))] * 3)
+    moved = np.c_[at, np.ones(len(at))] @ m.T
+    with np.errstate(invalid="ignore"):
+        at = np.where(moved[:, 2:] > 0, moved[:, :2] / moved[:, 2:], np.nan)
+    return Look(rng)(img, rng), inside(at[FLIP] if mirror else at)
+
+
+@torch.no_grad()
+def look(net, folder, job, jobs):
+    """Store what the finder's body sees in `jobs`, a list of (match, picture bytes, points, seed or None)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    out = {k: np.lib.format.open_memmap(folder / f"{job}.{k}.npy", "w+", np.float16, (len(jobs), *s))
+           for k, s in LAYERS.items()}
+    at = np.zeros((len(jobs), POINTS, 2), np.float32)
+    for a in range(0, len(jobs), 8):
+        images = []
+        for k, (_, raw, spots, seed) in enumerate(jobs[a:a + 8], a):
+            img = cv2.imdecode(raw, 1)
+            if seed is not None:
+                img, spots = vary(img, spots, np.random.default_rng(seed))
+            at[k] = spots
+            images.append(img[..., ::-1].transpose(2, 0, 1))
+        layers = net.body(net.norm(torch.from_numpy(np.stack(images)).float() / 255))
+        for name, x in zip(LAYERS, layers[2:]):
+            out[name][a:a + 8] = x.numpy()
+        if a % 400 == 0:
+            print(job, a, "of", len(jobs), flush=True)
+    np.savez(folder / f"{job}.npz", at=at, match=np.array([j[0] for j in jobs]))
+
+
+# ---- learning
+
+def target(at):
+    """Shares (N, POINTS, cells + 1) for points at these pixels (N, POINTS, 2)."""
+    cell = (at - (STRIDE - 1) / 2) / STRIDE
+    gone = torch.isnan(cell).any(-1, keepdim=True)
+    cell = torch.nan_to_num(cell)
+    x = torch.exp(-((torch.arange(COLS) - cell[..., :1]) / WIDTH) ** 2 / 2)
+    y = torch.exp(-((torch.arange(ROWS) - cell[..., 1:]) / WIDTH) ** 2 / 2)
+    share = (y / y.sum(-1, keepdim=True))[..., None] * (x / x.sum(-1, keepdim=True))[..., None, :]
+    return torch.cat([share.flatten(-2) * ~gone, gone.float()], -1)
+
+
+def loss(logits, at):
+    return -(target(at) * logits.log_softmax(2)).sum(2).mean()
+
+
+class Seen:
+    """What look() stored; too much to be held in memory."""
+
+    def __init__(self, folder, job):
+        self.layers = [np.load(folder / f"{job}.{k}.npy", mmap_mode="r") for k in LAYERS]
+        z = np.load(folder / f"{job}.npz")
+        self.at, self.match = z["at"], z["match"]
+
+    def batch(self, which):
+        which = np.sort(which)
+        return [torch.from_numpy(x[which].astype(np.float32)) for x in self.layers], torch.from_numpy(self.at[which])
+
+
+@torch.no_grad()
+def check(head, seen, which):
+    """How many of the visible points are found, how many found ones are more than 12 pixels off, and the usual miss."""
+    head.eval()
+    miss, found, there = [], 0, 0
+    for a in range(0, len(which), 16):
+        parts, at = seen.batch(which[a:a + 16])
+        for heat, truth in zip(head(*parts).numpy(), at.numpy()):
+            k, xy, *_ = marks(heat)
+            miss.append(np.nan_to_num(np.linalg.norm(xy - truth[k], axis=1), nan=999))
+            found, there = found + np.isfinite(truth[k, 0]).sum(), there + np.isfinite(truth[:, 0]).sum()
+    head.train()
+    miss = np.concatenate(miss)
+    return dict(found=found / there, wrong=float((miss > 12).mean()), pixels=float(np.median(miss)), marks=len(miss))
+
+
+def train(folder, out, minutes, batch, lr, matches=None):
+    seen, held = Seen(folder, "train"), Seen(folder, "check")
+    pool = np.flatnonzero(np.isin(seen.match, matches)) if matches else np.arange(len(seen.match))
+    torch.manual_seed(0)
+    head, rng = PitchHead(), np.random.default_rng(0)
+    opt = torch.optim.AdamW(head.parameters(), lr, weight_decay=1e-2)
+    begin, step, total = time.time(), 0, 0.0
+    while (done := (time.time() - begin) / minutes / 60) < 1:
+        for g in opt.param_groups:
+            g["lr"] = lr * min(1, (step + 1) / 50) * (0.02 + 0.98 * 0.5 * (1 + np.cos(np.pi * done)))
+        parts, at = seen.batch(rng.choice(pool, batch, replace=False))
+        wrong = loss(head.raw(*parts), at)
+        opt.zero_grad()
+        wrong.backward()
+        torch.nn.utils.clip_grad_norm_(head.parameters(), 5)
+        opt.step()
+        step, total = step + 1, total + float(wrong.detach())
+        if step % 100 == 0:
+            print(f"{done:5.0%} step {step} loss {total / 100:.4f}", flush=True)
+            total = 0.0
+        if step % 500 == 0:
+            print("check", check(head, held, np.arange(0, len(held.match), 4)), flush=True)
+            torch.save(head.state_dict(), out)
+    print("last check", check(head, held, np.arange(len(held.match))), flush=True)
+    torch.save(head.state_dict(), out)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="what", required=True)
+    one = sub.add_parser("look")
+    one.add_argument("finder", type=Path)
+    one.add_argument("folder", type=Path)
+    one.add_argument("--data", type=Path, required=True)
+    one.add_argument("--sim", type=Path, required=True)
+    two = sub.add_parser("train")
+    two.add_argument("folder", type=Path)
+    two.add_argument("out", type=Path)
+    two.add_argument("--minutes", type=float, default=30)
+    two.add_argument("--batch", type=int, default=32)
+    two.add_argument("--lr", type=float, default=3e-3)
+    two.add_argument("--matches", type=int, nargs="+", help="learn from these matches only")
+    a = ap.parse_args()
+    cv2.setNumThreads(1)
+    torch.set_num_threads(1)
+    if a.what == "train":
+        return train(a.folder, a.out, a.minutes, a.batch, a.lr, a.matches)
+    net, rng = Locator().eval(), np.random.default_rng(0)
+    net.load_state_dict(torch.load(a.finder, weights_only=True))
+    for job, names in (("check", CHECK), ("train", REAL + SIM)):
+        jobs = []
+        for name in names:
+            s = scene(a.data, a.data / "real", a.sim / "set", name)
+            folder = a.data / "real/prepared" if name >= 800 else a.sim / "prep"
+            pictures = [(name, raw, places(s, i), None) for i, raw in shown(folder, name)]
+            if job == "check":
+                jobs += pictures[::4]
+                continue
+            most, again = (MOST[0], TWICE) if name >= 800 else (MOST[1], 1)
+            for k in rng.permutation(len(pictures))[:most]:
+                jobs += [(*pictures[k][:3], int(rng.integers(1 << 31))) for _ in range(again)]
+        look(net, a.folder, job, jobs)
+
+
+if __name__ == "__main__":
+    main()

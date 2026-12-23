@@ -4,6 +4,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from .pitch import POINTS
 from .schema import ACTIONS, LENGTHS, RESTARTS
 
 BACKBONE = "mobilenetv3_small_100"
@@ -53,7 +54,10 @@ class Locator(nn.Module):
 
     def raw(self, image):
         """Logits, for training."""
-        _, s4, s8, s16, s32 = self.body(self.norm(image))
+        return self._read(self.body(self.norm(image)))
+
+    def _read(self, layers):
+        _, s4, s8, s16, s32 = layers
         x = self.lat[3](s32)
         for skip, lat, mix in ((s16, self.lat[2], self.mix[2]), (s8, self.lat[1], self.mix[1])):
             x = mix(F.interpolate(x, size=skip.shape[-2:], mode="nearest") + lat(skip))
@@ -64,6 +68,46 @@ class Locator(nn.Module):
     def forward(self, image):
         ball, player, box = self.raw(image)
         return ball.sigmoid(), player.sigmoid(), box
+
+
+class PitchHead(nn.Module):
+    """Where each marked point of the pitch is: for every point shares of 1 over the cells at 1/8 size.
+
+    What is missing to 1 is the share for "not in this picture".
+    """
+
+    def __init__(self, width=48):
+        super().__init__()
+        self.lat = nn.ModuleList(nn.Conv2d(c, width, 1) for c in (24, 48, 576))
+        self.whole = nn.Linear(576, width)
+        self.mix16 = nn.Sequential(_sep(width, width), _sep(width, width))
+        self.mix8 = nn.Sequential(_sep(width, width), _sep(width, width), nn.Conv2d(width, POINTS, 1))
+        self.none = nn.Linear(576, POINTS)
+
+    def raw(self, s8, s16, s32):
+        """Logits (N, POINTS, cells + 1); the last one stands for "not in this picture"."""
+        mean = s32.mean((2, 3))
+        x = self.lat[2](s32) + self.whole(mean)[:, :, None, None]
+        x = self.mix16(F.interpolate(x, size=s16.shape[-2:], mode="nearest") + self.lat[1](s16))
+        x = self.mix8(F.interpolate(x, size=s8.shape[-2:], mode="nearest") + self.lat[0](s8))
+        return torch.cat([x.flatten(2), self.none(mean)[:, :, None]], 2)
+
+    def forward(self, s8, s16, s32):
+        return self.raw(s8, s16, s32).softmax(2)[:, :, :-1].reshape(-1, POINTS, *s8.shape[-2:])
+
+
+class PitchFinder(Locator):
+    """The finder with the points of the pitch as a fourth answer. The other three stay exactly as they are."""
+    outputs = ("ball", "player", "box", "pitch")
+
+    def __init__(self, width=48, weights=None):
+        super().__init__(width, weights)
+        self.pitch = PitchHead()
+
+    def forward(self, image):
+        layers = self.body(self.norm(image))
+        ball, player, box = self._read(layers)
+        return ball.sigmoid(), player.sigmoid(), box, self.pitch(*layers[2:])
 
 
 class Encoder(nn.Module):
