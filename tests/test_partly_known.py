@@ -10,7 +10,7 @@ torch = pytest.importorskip("torch")
 from onball.heatmaps import focal
 from training.exam import exam, without_unclear
 from training.train_encoder import check, loss_fn, mean_parts
-from training.train_locator import Pictures, mine
+from training.train_locator import OPEN, Pictures, false_people, mine
 from training.train_locator import loss_fn as locator_loss
 from training.train_temporal import as_seen, truth
 
@@ -123,3 +123,47 @@ def test_the_check_of_the_encoder_runs_on_partly_known_clips():
     logits[..., 1] = 5                      # says "pass" for every image; the second is open and must not count
     line = check(Same(torch.zeros(3, 5)), Same(logits, torch.zeros(1, 3, 10), torch.zeros(1, 3, 10)), [batch], torch.ones(9))
     assert "pass 0.67/1" in line and "nan" not in line
+
+
+def real_picture(folder):
+    """A picture in which one box is known, and nobody can say who is in its right half."""
+    raw = cv2.imencode(".jpg", np.full((360, 640, 3), 90, np.uint8))[1].tobytes()
+    care = np.ones((1, 45, 80), bool)
+    care[:, :, 40:] = False
+    (folder / "1002.loc").write_bytes(raw)
+    np.savez(folder / "1002.npz", loc_ends=[len(raw)], loc_at=[0], seen=np.zeros(1, bool), xy=np.zeros((1, 2)),
+             loc_boxes=np.float32([[[100, 100, 120, 160], [np.nan] * 4]]), loc_known=np.array([[False, True]]), loc_care=care)
+
+
+def test_no_answer_is_wrong_where_nobody_can_say_who_stands_there(tmp_path):
+    real_picture(tmp_path)
+    pictures = Pictures(tmp_path, True)
+    pictures.train = False                                  # the whole picture as it is
+    _, _, p, _, on, _, marked = pictures.item(*pictures.one(1002, 0), np.random.default_rng(0))
+    assert marked.tolist() == [0, 1] and on.sum() == 1 and p[0, 16, 13] == 1
+    assert (p[0, :, 40:] == OPEN).all() and p[0, :, :40].max(where=on[0, :, :40] == 0, initial=0) < 0.5
+    target = torch.from_numpy(p)[None]
+    wild = torch.where(target == OPEN, 9.0, -9.0) + 18 * (target == 1)
+    assert float(focal(wild, target)) == pytest.approx(float(focal(18 * (target == 1) - 9.0, target)), abs=1e-3)
+    wild[0, 0, 5, 5] = 9.0                                  # somebody on the empty grass
+    assert float(focal(wild, target)) > 5
+
+
+def test_what_nobody_knows_moves_with_the_picture(tmp_path):
+    real_picture(tmp_path)
+    pictures, shares = Pictures(tmp_path, True), []
+    for seed in range(12):
+        img, _, p, *_ = pictures.item(*pictures.one(1002, 0), np.random.default_rng(seed), np.array([320.0, 180.0]))
+        assert img.shape == (3, 192, 320) and p.shape == (1, 24, 40)
+        open_ = p[0] == OPEN
+        inside = open_[~open_.all(1)]                       # beyond the edge of a picture made smaller all is open
+        assert (inside == inside[:1]).all()                 # still a straight edge, wherever the window lies
+        shares.append(open_.mean())
+    assert min(shares) < 0.4 and max(shares) > 0.6
+
+
+def test_false_people_are_the_bright_places_without_a_box():
+    heat, care = np.zeros((45, 80), np.float32), np.ones((45, 80), bool)
+    heat[16, 13], heat[5, 5], heat[30, 60] = 0.9, 0.5, 0.8
+    care[:, 40:] = False
+    assert false_people(heat, np.float32([[100, 100, 120, 160], [np.nan] * 4]), care) == [(44, 44)]

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from onball.locate import LAG, BallPath, crops, decode, smooth_ball
+from onball.locate import LAG, BallPath, crops, decode, smooth_ball, things
 
 
 def heads(n=1):
@@ -43,6 +43,25 @@ def test_overlapping_boxes_of_one_player_become_one():
     box[0, :, 10, 20] = 0, 0, 20, 60
     box[0, :, 12, 20] = 0, -1.5, 20, 60
     assert len(decode(ball, player, box)[0]["players"]) == 1
+
+
+def people(*rows):
+    """What decode() makes of boxes given as x0, y0, x1, y1, sureness."""
+    ball, player, box = heads()
+    for x0, y0, x1, y1, sure in rows:
+        c, r = int((x0 + x1) / 16), int((y0 + y1) / 16)
+        player[0, 0, r, c] = sure
+        box[0, :, r, c] = (x0 + x1) / 16 - c, (y0 + y1) / 16 - r, x1 - x0, y1 - y0
+    return decode(ball, player, box)[0]["players"]
+
+
+def test_a_big_player_seen_as_an_upper_and_a_lower_part_gets_one_whole_box():
+    np.testing.assert_allclose(people((400, 100, 420, 152, .6), (402, 126, 422, 176, .5)), [(400, 100, 422, 176, .6)], atol=1e-4)
+
+
+def test_two_players_one_behind_the_other_keep_their_boxes():
+    assert len(people((400, 100, 414, 134, .6), (401, 116, 416, 152, .5))) == 2
+    assert len(people((400, 100, 420, 152, .6), (412, 130, 432, 184, .5))) == 2
 
 
 def test_decode_gives_the_best_places_for_the_ball_first():
@@ -109,3 +128,68 @@ def test_crops_stay_inside_the_image_and_keep_their_scale():
     np.testing.assert_array_equal(crops(image, (-50, 1000))[0], image[232:, :128])
     np.testing.assert_array_equal(crops(image, (639, 0))[0], image[:128, 512:])
     assert crop.base is None                                 # a view would keep the whole image in memory
+
+
+class Pitch:
+    """Five pixels are one metre, the middle of the picture is the middle of the pitch."""
+    size, sure = (120.0, 68.0), 0.9
+
+    def to_metres(self, xy):
+        return (np.asarray(xy, float).reshape(-1, 2) - (320, 180)) * (0.2, -0.2)
+
+
+def test_a_post_or_the_bend_of_a_line_is_not_taken_for_a_person():
+    rows = np.array([(613, 118, 627, 163, .5),         # stands on the foot of a goalpost
+                     (358, 160, 374, 205, .4),         # its middle is where the centre circle turns
+                     (358, 160, 374, 205, .7),         # a player who stands there is much surer
+                     (300, 160, 316, 205, .4),         # nothing is painted here
+                     (512, 158, 526, 203, .4)])        # the arc at the box
+    assert things(rows, Pitch()).tolist() == [True, True, False, False, True]
+    assert not things(rows, None).any() and things(np.zeros((0, 5)), Pitch()).shape == (0,)
+
+
+def ball_on(pitches, *places):
+    return smooth_ball([seen(*sorted(p, key=lambda b: -b[2])) for p in zip(*places)], pitches)
+
+
+def share_at(path, place):
+    return (path[:, 3].astype(bool) & (np.abs(path[:, :2] - place).max(1) < 1)).mean()
+
+
+ARC, CORNER = (525, 158), (537, 79)      # where the arc at the box turns, and a corner of the box, for Pitch()
+
+
+def test_a_ball_seen_faintly_wins_over_a_bend_of_a_line_that_looks_brighter():
+    way = np.c_[np.linspace(100, 300, 120), np.full(120, 250.0)]
+    ball, bend = [(*p, .3) for p in way], [(*ARC, .4)] * 120
+    assert share_at(ball_on(None, ball, bend), way) < 0.1          # as long as nobody knows where the pitch lies
+    assert share_at(ball_on([Pitch()] * 120, ball, bend), way) > 0.95
+
+
+def test_a_spare_ball_behind_the_goal_loses_against_the_ball():
+    way = np.c_[np.linspace(100, 300, 120), np.full(120, 200.0)]
+    ball, spare = [(*p, .5) for p in way], [(320 + 5 * 66, 170, .9)] * 120
+    assert share_at(ball_on([Pitch()] * 120, ball, spare), way) > 0.95
+
+
+@pytest.mark.parametrize("place", [(320, 180), (400, 250), (320 + 5 * 49, 180), (320 + 5 * 60, 350), (537, 79),
+                                   (320 + 5 * 54.5, 134), (300, 355)])
+def test_a_ball_that_lies_still_for_a_kick_or_throw_is_kept(place):
+    """Kick-off, free kick, penalty, corner, on a corner of the box, goal kick, throw-in just outside; for twenty seconds."""
+    boots = [(150 + 3 * (i % 40), 220, .3) for i in range(250)]    # somebody runs about
+    lies, then = [(*place, .85)] * 250, [(place[0] - 8 * i, place[1], .8) for i in range(1, 20)]
+    path = ball_on([Pitch()] * 269, lies + then, boots + boots[:19])
+    assert share_at(path, [(p[0], p[1]) for p in lies + then]) > 0.98
+
+
+def test_a_doubtful_place_is_no_worse_without_a_pitch():
+    rng = np.random.default_rng(0)
+    dets = [seen(*[(*rng.uniform(0, 300, 2), rng.random()) for _ in range(rng.integers(0, 4))]) for _ in range(100)]
+    np.testing.assert_array_equal(smooth_ball(dets), smooth_ball(dets, [None] * 100))
+
+
+def test_a_pitch_that_is_hardly_known_changes_little():
+    way = np.c_[np.linspace(100, 300, 120), np.full(120, 200.0)]
+    ball, bend, vague = [(*p, .2) for p in way], [(*ARC, .6)] * 120, Pitch()
+    vague.sure = 0.05
+    assert share_at(ball_on([vague] * 120, ball, bend), ARC) > 0.95
