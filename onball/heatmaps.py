@@ -29,8 +29,9 @@ def targets(ball, boxes, size=(FRAME_W, FRAME_H)):
     return b[None], p[None], box, on[None]
 
 
-def focal(logit, target):
+def focal(logit, target, known=1):
+    """known is 0 for pictures in which nobody can say what is right."""
     p, hit = logit.sigmoid(), (target > 0.999).float()
     pos = -F.logsigmoid(logit) * (1 - p) ** 2 * hit
     neg = -F.logsigmoid(-logit) * p ** 2 * (1 - target) ** 4 * (1 - hit)
-    return (pos.sum() + neg.sum()) / hit.sum().clamp(min=1)
+    return ((pos + neg) * known).sum() / hit.sum().clamp(min=1)

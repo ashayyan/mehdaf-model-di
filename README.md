@@ -13,31 +13,44 @@ and Intel graphics cards, and without any.
 
 ## How good is it?
 
-**On real football it is not good yet.** The networks that come with it have only seen simulated matches. On the one real
-clip we could try, 30 seconds long with 12 known actions, it found 3 of them within one second and 5 within two, and
-reported 13. Use it to find moments for you to check. Your answers are what teaches it real football, see
+**On real football it is a help, not yet a counter you can trust alone.** It finds two of three passes and the right team
+five times out of six, but no shots yet. Use it to find moments for you to check. Your answers make it better, see
 [Training](#training).
 
-On four simulated matches that it had never seen (20 minutes, 681 actions):
+Measured on two real matches that it had never seen (100 minutes, 1,933 actions; a hit is the right action within one
+second):
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 83% | 84% | 324 |
-| Shot | 83% | 83% | 35 |
-| Carry | 65% | 68% | 135 |
-| Clearance | 58% | 58% | 26 |
-| Tackle | 32% | 42% | 95 |
-| Interception | 28% | 52% | 60 |
-
-Blocks and saves were too few to say anything.
+| Pass | 67% | 71% | 1282 |
+| Carry | 42% | 45% | 326 |
+| Tackle | 26% | 14% | 92 |
+| Block | 24% | 6% | 33 |
+| Interception | 21% | 11% | 128 |
+| Clearance | 21% | 7% | 33 |
+| Shot | 0% | 0% | 29 |
+| Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 94% | 83% | 58% |
-| Short, medium or long | 94% | 89% | 70% |
-| Did it work | 94% | 83% | 74% |
-| Shot on target (29 shots) | 97% | 93% | 52% |
-| Corner, throw-in, free kick or open play | 100% | 99% | 80% |
+| Which team | 92% | 84% | 65% |
+| Short, medium or long | 60% | 69% | 51% |
+| Did it work | 93% | 83% | 84% |
+| Corner, throw-in, free kick or open play | 97% | 96% | 95% |
+
+The last two are no better than always giving the most common answer. Asked for the right action within half a second,
+the model scores 0.47 (F1). The first version, which had only seen simulated matches, scored 0.32.
+
+Three limits of this measurement:
+
+- The matches come from one data set, filmed in Japan by a fixed camera that sees the whole pitch. A computer cut a
+  moving view out of that, like a cameraman would. Television pictures can look different.
+- Other stadiums, cameras and shirts were not measured. Expect less there.
+- It learned from six real matches of the same data set, and two more set its limits. That is little: shots and saves
+  are rare in them.
+
+On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.63 within half a second, a little
+less than the first version (0.67).
 
 Speed: on 4 processor cores without a graphics card it worked 5 times faster than the video plays, so 90 minutes take
 about 18. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
@@ -106,7 +119,8 @@ This writes `counts.csv`, `events.csv` and `events.json`. Give every video its o
 
 ## Training
 
-The version that comes with the app has only seen simulated football. **Your own matches are what makes it good.** Check
+The version that comes with the app has seen simulated football and a few real matches from one data set. **Your own
+matches are what makes it good.** Check
 one whole match first, then train, then check the next one: each time there is less to correct. Four to seven matches
 are a sensible first goal.
 
@@ -141,7 +155,7 @@ keep.
 - Teams are told apart by shirt colour. If the two kits look alike in the video, the team stays open.
 - A length, a result or a start that is less than 60% sure is left open. An action that is less than 60% sure gets a `?`
   in the list, but it is counted until you reject it. **Counts** can also show only the moments that you checked.
-- Kick-offs are counted as open play until the app has learned them from you (key 9): the simulated matches have none.
+- Kick-offs are mostly counted as open play until the app has learned them from you (key 9): it has seen only 18.
 - Joined recordings whose clock jumps can give wrong times. Convert such a file once with a video converter.
 
 ## How it works
@@ -162,10 +176,14 @@ Three small networks do the work. They are plain ONNX files and run through Dire
 |---|---|
 | `onball` | the engine, the training and the app (`onball/app`) |
 | `models` | the networks |
-| `sim`, `training` | making simulated matches and the first version of the networks from them |
+| `sim`, `training` | making simulated matches, converting real ones, and training the networks on both |
 | `packaging` | building the Windows app |
 
 Tests: in a new `.venv`, `python -m pip install -e ".[cpu,app,train,test]"`, then `python -m pytest -q`.
 
 The work of others in OnBall and its licences: [licences/THIRD-PARTY.md](licences/THIRD-PARTY.md). Only analyse and train
 on videos that you may use.
+
+The networks learned from [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-v2) (Atom Scott and others,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Its videos were cut to a moving view and its labels were
+corrected and converted for this.

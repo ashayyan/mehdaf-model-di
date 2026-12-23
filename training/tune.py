@@ -3,7 +3,7 @@ import numpy as np
 
 from onball.schema import ACTIONS
 from onball.spot import pick
-from onball.score import score
+from onball.score import match_events, score
 
 
 def temperature(logits, answers):
@@ -24,6 +24,15 @@ def temperature(logits, answers):
     return float(grid[np.argmin([cost(t) for t in grid])])
 
 
+def without_unclear(pred, truth, tol_s):
+    """(guesses, true events) to compare. A guess that fits only an unclear event is neither right nor wrong."""
+    known, unclear = ([e for e in truth if bool(e.get("unclear")) == flag] for flag in (False, True))
+    right = {i for i, _ in match_events(pred, known, tol_s)}
+    rest = [i for i in range(len(pred)) if i not in right]
+    open_ = {rest[i] for i, _ in match_events([pred[i] for i in rest], unclear, tol_s)}
+    return [p for i, p in enumerate(pred) if i not in open_], known
+
+
 def best_thresholds(runs, tol_s=1.0):
     """runs = [(action probabilities (T, 9), offsets, truth events)]. The best F1 for each action over all runs."""
     grid = np.arange(0.1, 0.92, 0.04)
@@ -32,7 +41,7 @@ def best_thresholds(runs, tol_s=1.0):
         total = {a: [0, 0] for a in ACTIONS}
         for prob, offset, truth in runs:
             pred = [dict(type=a, time_s=s) for _, s, a, _ in pick(prob, offset, dict.fromkeys(ACTIONS, t))]
-            for a, r in score(pred, truth, tol_s).items():
+            for a, r in score(*without_unclear(pred, truth, tol_s), tol_s).items():
                 total[a][0] += r["matched"]
                 total[a][1] += r["truth"] + r["predicted"]
         for a, (hit, all_) in total.items():
