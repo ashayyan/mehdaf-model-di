@@ -2,6 +2,7 @@ import os
 
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 torch.set_num_threads(1)
 from onball.nets import Temporal  # noqa: E402
-from onball.train import empty_targets, fit_temporal, lessons, predict, quick  # noqa: E402
+from onball.train import empty_targets, fit_temporal, lessons, predict, quick, split  # noqa: E402
 
 
 def toy(n, seed):
@@ -107,9 +108,57 @@ def test_quick_training_learns_from_labels_and_keeps_the_old_model(labelled):
 
 def test_too_few_labels_says_how_many_are_needed(labelled):
     label(labelled, 7)
-    with pytest.raises(ValueError, match="20.*7"):
+    with pytest.raises(ValueError, match="20.*7.*No action"):
         quick(labelled["project"], labelled["caches"], labelled["models"], labelled["out"])
     assert not labelled["out"].exists()
+
+
+def test_labels_past_the_analysed_part_do_not_count(labelled):
+    from onball.schema import new_event
+    for i in range(22):
+        labelled["project"].save_label(None, labelled["video"], new_event("pass", labelled["n"] / 12.5 + i, team="A"))
+    with pytest.raises(ValueError, match="20.*0"):
+        quick(labelled["project"], labelled["caches"], labelled["models"], labelled["out"])
+
+
+def match(labels, seconds=1000):
+    """A match as split() sees it, with this many labels, evenly spread."""
+    return dict(use=np.ones(round(seconds * 12.5), bool),
+                events=[dict(time_s=(i + .5) * seconds / labels, status="confirmed") for i in range(labels)])
+
+
+def test_a_match_that_was_learned_is_not_kept_out_as_a_whole():
+    videos = {1: match(40), 2: match(60)}
+    assert split(videos) == {1: 0, 2: 12500}
+    start = split(videos, {"1": 9000})                  # the last part of both, or the new one would teach nothing
+    assert 9000 <= start[1] < 12500 and 9000 < start[2] < 12500
+    assert split({**videos, 3: match(30)}, {"1": 9000}) == {1: 12500, 2: 12500, 3: 0}
+
+
+def test_the_part_that_was_learned_is_never_kept_out():
+    assert split({1: match(40)}, {"1": 11000}) == {1: 11000}
+    assert split({1: match(40)}, {"1": 99999}) == {1: 12500}
+
+
+def test_the_new_version_knows_what_it_learned(labelled):
+    d = labelled
+    label(d, 40)
+    r = quick(d["project"], d["caches"], d["models"], d["out"], steps=1)
+    first = json.loads((d["out"] / "meta.json").read_text())["learned"][str(d["video"])]
+    assert d["at"][31] < first <= d["at"][32]           # the last eight were kept out
+    assert r["new"]["pass"]["truth"] == 8 and not r["note"]
+    assert "learned" not in json.loads((d["models"] / "meta.json").read_text())
+    for e in d["project"].events(d["video"])[32:]:      # only what it learned is left to test it on
+        d["project"].reject(e["id"])
+    r = quick(d["project"], d["caches"], d["out"], d["out"].with_name("newer"), steps=1)
+    assert (r["old"], r["new"]) == ({}, {}) and "cannot be compared" in r["note"]
+
+
+def test_a_missing_onnx_package_shows_before_the_training(monkeypatch):
+    monkeypatch.setitem(sys.modules, "onnx", None)
+    monkeypatch.delitem(sys.modules, "onball.onnx_export")
+    with pytest.raises(ImportError):
+        import onball.onnx_export  # noqa: F401
 
 
 def test_stopping_writes_nothing(labelled):

@@ -36,6 +36,12 @@ def test_unknown_answers_are_marked_for_skipping():
     assert t["restart"][15] == -1
 
 
+def test_a_restart_that_nobody_knows_is_not_taught_as_open_play():
+    events = [ev("pass", 10, probs={"setpiece": .35}), ev("pass", 20, probs={"setpiece": .9}), ev("shot", 30, probs={}),
+              ev("pass", 40, setpiece="corner", probs={"setpiece": .35})]
+    assert event_targets(events, 50)["restart"][[10, 20, 30, 40]].tolist() == [-1, 0, 0, 1 + RESTARTS.index("corner")]
+
+
 def test_frame_facts_describe_the_player_at_the_ball():
     ball = np.array([[11.0, -3.6, 0.3]] * 3)
     players = np.full((3, 2, 11, 2), 40.0)

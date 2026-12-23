@@ -1,7 +1,12 @@
-"""Write events and counts to files. CSV files start with a byte order mark so that Excel reads every alphabet."""
+"""Write events and counts to files.
+
+CSV files start with a byte order mark, so that Excel reads every alphabet, and use the signs that Excel expects on this
+PC. JSON files are the same everywhere.
+"""
 
 import csv
 import json
+import sys
 from pathlib import Path
 
 from onball.project import confidence, to_plain
@@ -23,11 +28,25 @@ def _yes_no(value):
     return None if value is None else "yes" if value else "no"
 
 
+def _signs():
+    """What stands between columns and before decimals. Excel takes both from the settings of Windows."""
+    if sys.platform != "win32":
+        return ",", "."
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International") as key:
+            between, point = (winreg.QueryValueEx(key, name)[0] for name in ("sList", "sDecimal"))
+    except OSError:
+        return ",", "."
+    return (between, point) if len(between) == len(point) == 1 else (",", ".")
+
+
 def _write(path, columns, rows):
+    between, point = _signs()
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.writer(f)
+        writer = csv.writer(f, delimiter=between)
         writer.writerow(columns)
-        writer.writerows(rows)
+        writer.writerows([str(v).replace(".", point) if isinstance(v, float) else v for v in row] for row in rows)
 
 
 def to_csv(events, path):
@@ -41,7 +60,7 @@ def to_csv(events, path):
                      _yes_no(e["success"]) if kind in HAS_SUCCESS else None,
                      _yes_no(e["on_target"]) if kind in HAS_TARGET else None,
                      e["outcome"] if kind in HAS_TARGET else None, e["setpiece"],
-                     None if sure is None else f"{sure:.3f}", e["source"]))
+                     None if sure is None else round(float(sure), 3), e["source"]))
     _write(path, EVENT_COLUMNS, rows)
 
 

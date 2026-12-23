@@ -33,24 +33,28 @@ class Analysis:
     events: list = field(default_factory=list)
     done_s: float = 0.0        # how far the video was analysed
     error: str | None = None   # what went wrong, such as a video that breaks off
-    device: str | None = None
+    device: str | None = None  # what the ball finder ran on
     seconds: float = 0.0       # time it took
+    devices: dict = field(default_factory=dict)    # what each network ran on: locator, encoder, temporal
 
 
 def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, cache=None):
     """Find the events of a video.
 
+    device is a name, or a dict such as Analysis.devices with one for each network.
     on_progress(done_s, duration_s) is called often. When cancelled() turns true, or the video breaks off, the events
-    up to there are returned. cache is the .npz file to write for training: features, ball, version. A cancelled run
-    does not replace a cache that reaches further.
+    up to there are returned. cache is the .npz file to write for training: features, ball, version. A run that
+    was cancelled or broke off does not replace a cache that reaches further.
     """
     began, models = time.perf_counter(), Path(models_dir)
     meta = json.loads((models / "meta.json").read_text(encoding="utf-8"))
+    devices = device if isinstance(device, dict) else dict.fromkeys(("locator", "encoder", "temporal"), device)
     with VideoReader(path) as video:
-        locator = _load(models / "locator.onnx", device, image=(BATCH, 3, FRAME_H, FRAME_W))
-        encoder = _load(models / "encoder.onnx", device, crop=(BATCH, 3, CROP, CROP),
+        locator = _load(models / "locator.onnx", devices["locator"], image=(BATCH, 3, FRAME_H, FRAME_W))
+        encoder = _load(models / "encoder.onnx", devices["encoder"], crop=(BATCH, 3, CROP, CROP),
                         overview=(BATCH, 3, OVER_H, OVER_W))
-        temporal = _load(models / "temporal.onnx", device, sequence=(1, WINDOW, meta["feature_dim"] + 4))
+        temporal = _load(models / "temporal.onnx", devices["temporal"],
+                         sequence=(1, WINDOW, meta["feature_dim"] + 4))
         scan, pictures, stopped = _Scan(locator, encoder, meta["feature_dim"]), video.frames(), False
         while True:
             stopped = bool(cancelled and cancelled())
@@ -64,10 +68,13 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
                 on_progress(scan.seen / FPS, video.duration_s)
         pictures.close()
         scan.finish()
-        result = Analysis(done_s=scan.seen / FPS, error=video.error, device=locator.device)
+        result = Analysis(done_s=scan.seen / FPS, error=video.error, device=locator.device,
+                          devices={"locator": locator.device, "encoder": encoder.device, "temporal": temporal.device})
     if scan.seen:
         result.events = _events(_answers(temporal, scan.features, scan.ball, meta["temperature"]), scan, meta)
-    if cache and not (stopped and scan.seen <= _length(Path(cache))):
+    before = _length(Path(cache)) if cache else 0
+    # a file that always breaks off at the same place must still get a cache from a new version
+    if cache and not (stopped and scan.seen <= before or result.error and scan.seen < before):
         try:
             _save(Path(cache), features=scan.features, ball=scan.ball.astype(np.float32), version=str(meta["version"]))
         except OSError as e:       # full disk, or the file is in use: no reason to lose the events

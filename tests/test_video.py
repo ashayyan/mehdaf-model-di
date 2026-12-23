@@ -181,25 +181,77 @@ def test_bare_stream_without_times(tmp_path):
         assert [number(video.at(t)) for t in (1.0, 0.2, 1.8)] == [25, 5, 45]
 
 
+def make_avi(path, count, codec="mpeg4"):
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream(codec, rate=25, options={"g": "12", "bf": "2"})
+        coder = stream.codec_context
+        coder.width, coder.height, coder.pix_fmt = W, H, "yuv420p"
+        for n in range(count):
+            frame = av.VideoFrame.from_ndarray(picture(n), format="rgb24")
+            frame.pts = n
+            out.mux(stream.encode(frame))
+        out.mux(stream.encode(None))
+    return path
+
+
 @pytest.mark.parametrize("codec", ["mpeg4", "libx264"])
 def test_avi_stores_pictures_out_of_order(tmp_path, codec):
     """AVI only has the order of decoding, which is not the order on screen."""
     if codec not in av.codecs_available:
         pytest.skip(f"no {codec} encoder here")
-    path, times = tmp_path / "a.avi", steady(25, 100)
-    with av.open(str(path), "w") as out:
-        stream = out.add_stream(codec, rate=25, options={"g": "12", "bf": "2"})
-        coder = stream.codec_context
-        coder.width, coder.height, coder.pix_fmt = W, H, "yuv420p"
-        for n in range(100):
-            frame = av.VideoFrame.from_ndarray(picture(n), format="rgb24")
-            frame.pts = n
-            out.mux(stream.encode(frame))
-        out.mux(stream.encode(None))
+    path, times = make_avi(tmp_path / "a.avi", 100, codec), steady(25, 100)
     with VideoReader(path) as video:
         assert [number(p) for _, p in video.frames()] == list(range(0, 100, 2))
         assert [number(p) for _, p in video.frames(start_s=2.0)] == list(range(50, 100, 2))
         assert [number(video.at(t)) for t in (1.0, 0.0, 2.04, 3.9)] == [shown(times, t) for t in (1.0, 0.0, 2.04, 3.9)]
+
+
+def test_damage_in_an_avi_does_not_move_the_times_after_it(tmp_path):
+    """Lost pictures are not numbered while reading, so the times must come from the index at the end of the file."""
+    data = bytearray(make_avi(tmp_path / "a.avi", 250).read_bytes())
+    data[len(data) * 2 // 5:len(data) * 2 // 5 + 8192] = np.random.default_rng(0).bytes(8192)
+    (tmp_path / "broken.avi").write_bytes(data)
+    with VideoReader(tmp_path / "broken.avi") as video:
+        got = [number(p) for _, p in video.frames()]
+        assert len(got) == 125 and got[-25:] == list(range(200, 250, 2))
+        assert number(video.at(8.0)) == 200 and "damaged" in video.error
+
+
+def test_pictures_lost_from_an_avi_are_reported(tmp_path):
+    """The decoder does not notice when a packet cannot be found in the file, but the index does."""
+    data = make_avi(tmp_path / "a.avi", 100).read_bytes()
+    with VideoReader(tmp_path / "a.avi") as video:
+        assert len(list(video.frames())) == 50 and video.error is None
+    start = -1
+    for _ in range(51):
+        start = data.index(b"00dc", start + 1)
+    (tmp_path / "broken.avi").write_bytes(data[:start] + bytes(4) + data[start + 4:])
+    with VideoReader(tmp_path / "broken.avi") as video:
+        assert len(list(video.frames())) == 50
+        assert "damaged" in video.error
+
+
+@pytest.mark.parametrize("wrong_s,place,near", [(1200, 98, "3.9 s"), (2, 98, "3.9 s"), (1200, 238, "9.6 s")])
+def test_one_wrong_time_does_not_freeze_the_picture(tmp_path, wrong_s, place, near):
+    """A reception error in a TV recording can put one picture far ahead of its neighbours. 238 is shown last."""
+    clip = make_clip(tmp_path / "a.ts", steady(25, 240))
+    with av.open(str(clip)) as source, av.open(str(tmp_path / "b.ts"), "w") as out:
+        stream = out.add_stream_from_template(source.streams.video[0])
+        for n, packet in enumerate(p for p in source.demux(video=0) if p.dts is not None):
+            packet.pts += wrong_s * 90000 * (n == place)
+            packet.stream = stream
+            out.mux(packet)
+    with VideoReader(tmp_path / "b.ts") as video:
+        got = [number(p) for _, (_, p) in zip(range(500), video.frames())]
+        assert len(got) == 120 and np.abs(np.array(got) - range(0, 240, 2)).max() <= 1
+        assert f"damaged near {near}" in video.error
+
+
+def test_a_real_gap_between_pictures_is_kept(tmp_path):
+    times = steady(25, 25) + [3 + t for t in steady(25, 25)] + [6.0]       # the last one stands alone
+    with VideoReader(make_clip(tmp_path / "a.mkv", times)) as video:
+        assert [number(p) for _, p in video.frames()] == [shown(times, k / 12.5) for k in range(76)]
+        assert number(video.at(2.5)) == 24 and video.error is None
 
 
 @pytest.mark.parametrize("second_start", [100.0, 0.0])
@@ -254,6 +306,33 @@ def test_cut_short_file_gives_what_is_there_and_says_where_it_ends(tmp_path):
         assert f"{video.done_s:.1f} s" in video.error and "8.0 s" in video.error
         assert video.done_s == pytest.approx(len(got) / 12.5, abs=0.1)
         assert number(video.at(7.5)) in (got[-1], got[-1] + 1)
+
+
+def test_sound_that_runs_on_is_not_a_missing_picture(tmp_path):
+    """FLV only stores the length of the whole file, sound included."""
+    path = tmp_path / "a.flv"
+    with av.open(str(path), "w") as out:
+        stream, sound = out.add_stream("flv1", rate=25), out.add_stream("aac", rate=44100, layout="mono")
+        coder = stream.codec_context
+        coder.width, coder.height, coder.pix_fmt = W, H, "yuv420p"
+        frame = av.AudioFrame.from_ndarray(np.zeros((1, 1024), np.float32), format="fltp", layout="mono")
+        frame.sample_rate = 44100
+        for n in range(9 * 43):                       # 9 s of sound, 5 s of pictures
+            if n % 43 < 25 and n < 5 * 43:
+                image = av.VideoFrame.from_ndarray(picture(n // 43 * 25 + n % 43), format="rgb24")
+                image.pts = n // 43 * 25 + n % 43
+                out.mux(stream.encode(image))
+            frame.pts = n * 1024
+            out.mux(sound.encode(frame))
+        out.mux(stream.encode(None))
+        out.mux(sound.encode(None))
+    with VideoReader(path) as video:
+        assert len(list(video.frames())) in (62, 63)
+        assert video.error is None and video.duration_s == pytest.approx(5.0, abs=0.1)
+    (tmp_path / "cut.flv").write_bytes(path.read_bytes()[:path.stat().st_size // 2])
+    with VideoReader(tmp_path / "cut.flv") as video:
+        list(video.frames())
+        assert video.duration_s > 8.5 and f"up to {video.done_s:.1f} s of" in video.error
 
 
 def test_damage_in_the_middle_is_reported_and_reading_goes_on(tmp_path):

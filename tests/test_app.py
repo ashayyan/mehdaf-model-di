@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from onball.app import main_window, workers
+from onball.app import main_window, train_view, workers
 from onball.app.main_window import MainWindow
 from onball.engine import Analysis
 from onball.project import Project
@@ -75,10 +76,13 @@ def app():
 def window(app, tmp_path, monkeypatch):
     mistakes = []                                          # errors in the window's own code do not reach a test
     monkeypatch.setattr(sys, "excepthook", lambda *e: mistakes.append("".join(traceback.format_exception(*e))))
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "meta.json").touch()
     w = MainWindow(tmp_path / "data", tmp_path / "models")
     w.resize(1366, 768)
     w.show()
     yield w
+    w.panel.touched = False                                # answers that are not saved keep the window open
     w.close()
     w.deleteLater()
     assert mistakes == []
@@ -156,6 +160,37 @@ def test_an_unsure_start_is_not_shown_as_a_guess(ready):
         assert button.property("state") == state
     press(ready, "0")
     assert button.property("state") == "mine"
+
+
+def test_only_an_answered_start_is_stored_as_sure(ready):
+    """Open play and "not known" are both None. The app's low probability tells them apart, for the training."""
+    unsure = guess("pass", 2.0)
+    unsure["probs"]["setpiece"] = 0.35
+    ready.project.add_events(ready.video, [unsure])
+
+    def saved(*keys, show="candidate"):
+        ready.show_event(ready.project.events(ready.video, show)[0])
+        press(ready, *keys, "Return")
+        e, = confirmed(ready)
+        return e["type"], e["setpiece"], e["probs"].get("setpiece")
+    assert saved() == ("pass", None, 0.35)
+    assert saved(show="confirmed") == ("pass", None, 0.35)           # looking at it again is no answer
+    assert saved("S", show="confirmed") == ("shot", None, 0.35)      # nor is another action
+    assert saved("0", show="confirmed") == ("shot", None, None)
+    assert saved("4", show="confirmed") == ("shot", "corner", None)
+
+
+def test_a_guessed_start_that_was_taken_away_is_not_open_play(ready):
+    corner = guess("pass", 2.0, setpiece="corner")
+    corner["probs"]["setpiece"] = 0.8
+    ready.project.add_events(ready.video, [corner])
+    ready.reload()
+    ready._select(next(r for r, e in enumerate(ready.listed) if e["setpiece"]))
+    press(ready, "4", "4")                                 # yes, and then: no, I do not know
+    assert ready.panel.buttons["setpiece", None].property("state") == ""
+    press(ready, "Return")
+    e, = confirmed(ready)
+    assert e["setpiece"] is None and e["probs"]["setpiece"] < 0.6
 
 
 def test_an_answer_can_be_taken_away_again(ready):
@@ -244,6 +279,100 @@ def test_shift_enter_marks_the_seconds_as_complete(ready):
     assert len(confirmed(ready)) == 1
     (start, end), = ready.project.reviewed(ready.video)
     assert start == pytest.approx(2.0) and end == pytest.approx(5.0)
+
+
+def test_undo_takes_back_the_complete_seconds_too(ready):
+    press(ready, "Return", modifier=SHIFT)
+    press(ready, "Z", modifier=CTRL)
+    assert confirmed(ready) == [] and ready.project.reviewed(ready.video) == []
+    press(ready, "Z", modifier=CTRL)
+    assert "nothing to undo" in ready.banner.text()
+
+
+def test_seconds_that_were_stored_without_the_label_can_be_undone(ready, monkeypatch):
+    press(ready, "X")
+    with monkeypatch.context() as m:
+        def full(*_):
+            raise sqlite3.OperationalError("database or disk is full")
+        m.setattr(ready.project, "save_label", full)
+        press(ready, "Return", modifier=SHIFT)
+    assert "NOT saved" in ready.banner.text() and len(ready.project.reviewed(ready.video)) == 1
+    press(ready, "Z", modifier=CTRL)
+    assert ready.project.reviewed(ready.video) == []
+    assert len(ready.project.events(ready.video, "rejected")) == 1
+    press(ready, "Z", modifier=CTRL)
+    assert ready.project.events(ready.video, "rejected") == []
+
+
+@pytest.mark.parametrize("which", [0, 1, 3])
+def test_nothing_else_happens_answers_the_other_guesses_there(ready, which):
+    ready.project.add_events(ready.video, [guess("pass", 2.0, 0.3), guess("carry", 3.5, 0.1), guess("block", 4.8),
+                                           guess("shot", 7.0)])
+    ready.which.setCurrentIndex(which)
+    ready.reload()
+    if which == 3:
+        press(ready, "Insert", "P")
+    else:
+        ready._select(next(r for r, e in enumerate(ready.listed) if e["time_s"] == 2.0))
+    press(ready, "Return", modifier=SHIFT)
+    assert [e["type"] for e in ready.project.events(ready.video, "rejected")] == ["carry"]
+    shown = {e["time_s"] for e in ready.listed}
+    assert shown == ({3.5} if which == 3 else {4.8, 7.0}) and ready.moments.rowCount() == len(shown)
+    assert ready.current["time_s"] in shown
+    press(ready, "Z", modifier=CTRL)
+    assert len(ready.project.events(ready.video, "candidate")) == 4 and confirmed(ready) == []
+
+
+def test_answers_that_were_not_saved_are_not_lost_in_silence(ready):
+    press(ready, "Insert", "S", "Y", "B", "Down")
+    assert "0:02.0 were not saved" in ready.banner.text() and not ready.panel.draft
+    ready.banner_action.click()
+    panel = ready.panel
+    assert panel.draft and (panel.answers["type"], panel.answers["on_target"], panel.answers["team"]) == \
+        ("shot", True, "B")
+    press(ready, "Return")
+    e, = confirmed(ready)
+    assert (e["type"], e["on_target"], e["team"], e["time_s"]) == ("shot", True, "B", 2.0)
+    assert not ready.banner_box.isVisible()
+
+    ready._select(2)
+    assert ready.current["player"] == "A-3"
+    press(ready, "B", "Up")
+    assert "0:08.0 were not saved" in ready.banner.text() and ready.current["time_s"] == 5.0
+    press(ready, "Y")                                      # and now an answer for this one
+    ready.banner_action.click()
+    assert ready.current["time_s"] == 8.0 and ready.panel.player.text() == ""
+    assert "0:05.0 were not saved" in ready.banner.text()
+    press(ready, "Return")
+    assert confirmed(ready)[1]["team"] == "B"
+    press(ready, "Down", "Up")
+    assert not ready.banner_box.isVisible()                # nothing was answered
+
+
+def test_new_action_after_an_answer_that_was_not_saved(ready):
+    press(ready, "Y", "Insert")
+    assert ready.panel.draft and "were not saved" in ready.banner.text()
+    ready.banner_action.click()
+    assert not ready.panel.draft and ready.panel.answers["success"] is True
+
+
+def test_answers_that_were_not_saved_hold_the_match_and_the_window(ready, clip, tmp_path):
+    other, video = shutil.copy(clip, tmp_path / "other.mp4"), ready.video
+    press(ready, "Y")
+    ready.tabs.setCurrentWidget(ready.stats)
+    ready.open_video(other)
+    assert ready.video == video and "not saved yet" in ready.banner.text()
+    press(ready, "Return")
+    assert confirmed(ready)[0]["success"] is True
+    press(ready, "Y")
+    ready.open_video(other)
+    ready.banner_action.click()                            # go on without them
+    wait(lambda: ready.video not in (None, video))
+    press(ready, "Insert", "S")
+    assert not ready.close() and ready.isVisible()
+    ready.banner_action.click()
+    assert not ready.isVisible()
+
 
 def reanalyse(window, *events):
     """A new analysis is stored, and the window does not know it yet: the shirt colours are still being looked up."""
@@ -382,7 +511,8 @@ def test_missing_models_are_explained(ready):
 def slow_engine(monkeypatch):
     """Stands in for the engine: finds one pass and works until it is stopped or told to finish."""
     control = types.SimpleNamespace(started=threading.Event(), finish=threading.Event(), done_s=4.0,
-                                    events=[guess("pass", 1.0)], error=None)
+                                    events=[guess("pass", 1.0)], error=None,
+                                    devices=dict.fromkeys(("locator", "encoder", "temporal"), "cpu"))
 
     def analyse(path, models, device, on_progress, cancelled, cache):
         control.device = device
@@ -391,7 +521,9 @@ def slow_engine(monkeypatch):
             on_progress(3.0, 12.0)
         if isinstance(control.error, Exception):
             raise control.error
-        return Analysis(control.events, control.done_s, control.error, "cpu", 1.0)
+        result = Analysis(control.events, control.done_s, control.error, control.devices["locator"], 1.0)
+        result.devices = control.devices
+        return result
     monkeypatch.setattr(workers, "analyse", analyse)
     monkeypatch.setattr(main_window, "missing_models", lambda folder: [])
     return control
@@ -407,7 +539,7 @@ def test_analysis_with_the_real_engine(window, tmp_path):
         for k in range(round(SECONDS * FPS)):
             out.mux(stream.encode(av.VideoFrame.from_ndarray(draw(k), format="rgb24")))
         out.mux(stream.encode())
-    window.models = make_models(tmp_path / "models")
+    window.models = make_models(tmp_path / "real models")
     open_match(window, path)
     window.which.setCurrentIndex(1)
     window.start_analysis()
@@ -419,6 +551,11 @@ def test_analysis_with_the_real_engine(window, tmp_path):
     x0, y0, x1, y1 = window.view.picture.player            # the red player at the ball, as drawn in the clip
     assert abs((x0 + x1) / 2 - 156) < 12 and abs((y0 + y1) / 2 - 164) < 8
     assert (window.folder / "cache" / f"{window.video}.npz").is_file()
+    before = [e["time_s"] for e in window.listed]
+    window.start_analysis()                                # now with the remembered devices
+    assert window.work.device == dict.fromkeys(("locator", "encoder", "temporal"), "cpu")
+    wait(lambda: window.work is None, 30)
+    assert [e["time_s"] for e in window.listed] == before and not window.banner_box.isVisible()
 
 
 def test_closing_during_analysis_keeps_labels(ready, slow_engine):
@@ -484,9 +621,26 @@ def test_a_stopped_analysis_keeps_unanswered_moments_it_did_not_reach(ready, slo
 def test_a_note_about_the_video_does_not_hide_that_moments_were_not_stored(ready, slow_engine):
     slow_engine.error = "x.mp4 is damaged near 3.0 s"
     ready.start_analysis()
+    wait(slow_engine.started.is_set)
     ready.stop_work()
     wait(lambda: ready.work is None)
     assert "earlier" in ready.banner.text() and "damaged near" in ready.banner.text()
+
+
+def test_a_video_that_breaks_off_does_not_replace_a_longer_analysis(window, clip, slow_engine):
+    open_match(window, clip)
+    slow_engine.finish.set()
+
+    def analysed(done_s, error, *events):
+        slow_engine.done_s, slow_engine.error, slow_engine.events = done_s, error, events
+        window.start_analysis()
+        wait(lambda: window.work is None)
+        return [e["time_s"] for e in window.project.events(window.video)], window.banner.text()
+    assert analysed(12.0, None, guess("pass", 1.0), guess("shot", 11.0))[0] == [1.0, 11.0]
+    times, text = analysed(2.0, "m.mp4 can only be read up to 2.0 s of 12.0 s", guess("save", 1.5))
+    assert times == [1.0, 11.0] and float(window._kept("reached_s")) == 12.0
+    assert "earlier" in text and "only be read" in text and "stopped" not in text
+    assert analysed(12.0, "m.mp4 is damaged near 3.0 s", guess("save", 1.5))[0] == [1.5]     # as far as before
 
 
 def test_moments_count_even_if_the_shirt_colours_cannot_be_read(window, clip, slow_engine, monkeypatch):
@@ -500,6 +654,31 @@ def test_moments_count_even_if_the_shirt_colours_cannot_be_read(window, clip, sl
     assert window.moments.rowCount() == 1 and not window.banner_box.isVisible()
 
 
+def test_auto_remembers_the_device_of_every_network(window, clip, slow_engine, monkeypatch, tmp_path):
+    """A network that is wrong or slow on the graphics card must stay on the processor."""
+    monkeypatch.setattr(main_window.runtime, "available", lambda: ["directml", "cpu"])
+    slow_engine.devices = {"locator": "directml", "encoder": "directml", "temporal": "cpu"}
+    open_match(window, clip)
+    slow_engine.finish.set()
+
+    def used():
+        window.start_analysis()
+        wait(lambda: window.work is None)
+        return slow_engine.device
+    assert [used(), used()] == ["auto", slow_engine.devices]
+    trained = tmp_path / "trained"
+    trained.mkdir()
+    (trained / "meta.json").touch()
+    os.utime(trained / "meta.json", (1, 1))
+    window._use_models(trained)                            # other networks: nobody has tried them here
+    assert [used(), used()] == ["auto", slow_engine.devices]
+    slow_engine.error = RuntimeError("the driver stopped")
+    used()
+    assert window.banner_action.isVisible() and "processor" in window.banner_action.text()
+    slow_engine.error = None
+    assert used() == "auto"
+
+
 def test_auto_remembers_the_device_and_a_failure_is_shown(window, clip, slow_engine):
     open_match(window, clip)
     slow_engine.finish.set()
@@ -508,7 +687,7 @@ def test_auto_remembers_the_device_and_a_failure_is_shown(window, clip, slow_eng
     assert slow_engine.device == "auto"
     window.start_analysis()
     wait(lambda: window.work is None)
-    assert slow_engine.device == "cpu"
+    assert slow_engine.device == slow_engine.devices
     slow_engine.error = RuntimeError("the driver stopped")
     window.start_analysis()
     wait(lambda: window.work is None)
@@ -562,6 +741,28 @@ def test_training_without_the_add_on_says_how_to_get_it(ready, monkeypatch):
     ready.start_training()
     wait(lambda: ready.work is None)
     assert ready.training.add_on.isVisible() and "training add-on" in ready.training.add_on.text()
+
+
+def test_the_command_for_the_add_on_can_be_pasted():
+    go, install = [line for line in train_view.GET_IT.splitlines() if "pushd" in line or "pip" in line]
+    assert go == f'pushd "{Path(sys.executable).parent}"'
+    program, rest = install.split(" ", 1)                  # no quotes and no pythonw: both fail in a Windows terminal
+    assert (Path(sys.executable).parent / program).is_file() and "pythonw" not in program
+    assert rest == "-m pip install torch timm onnx"
+
+
+def test_only_confirmed_actions_count_for_the_training(ready):
+    press(ready, "Return", "X")
+    ready.tabs.setCurrentWidget(ready.training)
+    assert "confirmed 1 action in 1 match" in ready.training.have.text()
+    press(ready, "Z", modifier=CTRL)
+    ready.tabs.setCurrentWidget(ready.check)
+    press(ready, "Z", modifier=CTRL)
+    press(ready, "Z", modifier=CTRL)
+    press(ready, "X")
+    ready.tabs.setCurrentWidget(ready.training)
+    assert "confirmed 0 actions in 0 matches" in ready.training.have.text()
+    assert not ready.training.train_button.isEnabled()
 
 
 def test_training_shows_before_and_after(ready, monkeypatch):
@@ -641,6 +842,101 @@ def test_the_last_match_opens_again_and_a_moved_one_can_be_found(app, tmp_path, 
     assert Path(w.project.videos()[0]["path"]) == clip
     w.close()
 
+
+@pytest.fixture
+def renamed(window, clip, tmp_path):
+    """A match with one label whose file got another name. Returns (its id, the new path)."""
+    old, new = tmp_path / "old.mp4", tmp_path / "renamed.mp4"
+    shutil.copy(clip, old)
+    open_match(window, old)
+    window.project.save_label(None, window.video, new_event("shot", 3))
+    video = window.video
+    window._close_video()
+    old.rename(new)
+    return video, new
+
+
+def test_a_renamed_match_gets_its_answers_back_after_it_was_opened_as_new(window, renamed):
+    video, new = renamed
+    open_match(window, new)
+    other = window.video
+    assert other != video and "another name" in window.banner.text()
+    window._keep("A/name", "Reds")
+    window._cache(other).parent.mkdir(parents=True)
+    window._cache(other).touch()
+    window.open_known(video, find=lambda: str(new))
+    wait(lambda: window.video == video)
+    assert window.project.videos() == [{"id": video, "path": str(new)}] and len(confirmed(window)) == 1
+    assert not window._cache(other).exists() and window.settings.value(f"video{other}/A/name") is None
+
+
+def test_a_new_match_is_not_questioned_when_nothing_is_missing(window, clip, tmp_path):
+    open_match(window, clip)
+    window.project.save_label(None, window.video, new_event("shot", 3))
+    open_match(window, shutil.copy(clip, tmp_path / "second.mp4"))
+    assert not window.banner_box.isVisible()
+
+
+def test_two_matches_with_answers_are_not_joined(window, renamed):
+    video, new = renamed
+    open_match(window, new)
+    window.project.save_label(None, window.video, new_event("pass", 1))
+    window.open_known(video, find=lambda: str(new))
+    wait(lambda: "already uses" in window.banner.text())
+    assert len(window.project.videos()) == 2 and window.video is None
+
+
+def test_a_wrong_answer_to_where_a_match_is_can_be_corrected(window, renamed, clip, tmp_path):
+    video, new = renamed
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a video" * 100)
+    answers = [str(bad), "", str(clip), "", str(new)]
+    asked = []
+
+    def find():
+        asked.append(answers[len(asked)])
+        return asked[-1]
+
+    def stored():
+        return Path(window.project.videos()[0]["path"]).name
+    window.open_known(video, find)
+    wait(lambda: "could not be opened" in window.banner.text())
+    assert stored() == "old.mp4"
+    window.open_known(video, find)
+    window.open_known(video, find)                         # a video, but of another match
+    wait(lambda: window.video == video)
+    assert stored() == clip.name and "old.mp4" in window.banner.text()
+    window.banner_action.click()                           # the wrong file. Asked again, but the user gives up
+    assert len(asked) == 4 and window.video is None and stored() == "old.mp4"
+    window.open_known(video, find)
+    wait(lambda: window.video == video)
+    assert stored() == "renamed.mp4" and len(confirmed(window)) == 1
+
+
+def test_an_analysed_match_is_not_given_up_without_asking(window, renamed):
+    video, new = renamed
+    open_match(window, new)
+    other = window.video
+    window.project.add_events(other, [guess("pass", 1.0)])
+    window.open_known(video, find=lambda: str(new))
+    assert window.video == other and len(window.project.events(other)) == 1 and "guesses" in window.banner.text()
+    window.banner_action.click()
+    wait(lambda: window.video == video)
+    assert len(window.project.videos()) == 1 and len(confirmed(window)) == 1
+
+
+def test_a_file_is_not_joined_while_it_is_analysed(window, renamed, slow_engine):
+    video, new = renamed
+    open_match(window, new)
+    other = window.video
+    window.start_analysis()
+    window.open_known(video, find=lambda: str(new))
+    assert "analysis" in window.banner.text() and window.video == other
+    window.stop_work()
+    wait(lambda: window.work is None)
+    assert len(window.project.videos()) == 2
+
+
 def test_which_version_is_used(app, tmp_path, monkeypatch):
     for name in ("trained", "asked for", "came with it", "came with the update"):
         (tmp_path / name).mkdir()
@@ -684,3 +980,14 @@ def test_self_test_without_models_fails_clearly(tmp_path):
 def test_app_does_not_load_torch():
     code = "import sys, onball.app.main_window; sys.exit('torch' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], cwd=ROOT).returncode == 0
+
+
+def test_a_training_that_cannot_be_compared_says_so_instead_of_giving_a_verdict(app):
+    view = train_view.TrainView()
+    note = "The old and the new version cannot be compared."
+    view.show_result({}, {}, note)
+    assert view.summary.text().endswith(note) and "about as good" not in view.summary.text()
+    assert view.table.isHidden() and view.about.isHidden() and not view.use.isHidden() and not view.keep.isHidden()
+    row = {"pass": dict(matched=3, truth=4, predicted=4)}
+    view.show_result(row, row, "Left out, because the video was not found: a.mp4.")
+    assert "3 of 4" in view.summary.text() and "a.mp4" in view.summary.text() and not view.table.isHidden()

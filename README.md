@@ -59,7 +59,7 @@ fastest one that gives the right numbers.
    | Space | play | Insert | add an action that the app missed |
 
 3. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
-4. **Counts** shows the table for each team and player, and saves it for Excel. Two numbers that are the same player can
+4. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two numbers that are the same player can
    be joined there.
 5. **Training**, see below.
 

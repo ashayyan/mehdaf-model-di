@@ -145,10 +145,24 @@ class LabelPanel(QWidget):
         self.moment, self.draft, self.mine, self.touched = event, draft, set(), False
         self.answers = {name: event[name] if event else None for name in QUESTIONS}
         if event and event.get("status") == "confirmed":
-            self.mine = {name for name in QUESTIONS if event[name] is not None or name == "setpiece"}
+            self.mine = {name for name in QUESTIONS if event[name] is not None}
+            if event["probs"].get("setpiece", 1) >= look.UNSURE:
+                self.mine.add("setpiece")        # open play; a low probability means that nobody answered it
         self.player.setText((event and event["player"]) or "")
         self.player.clearFocus()
         self.questions.setEnabled(event is not None)
+        self._refresh()
+
+    def unsaved(self):
+        """What restore() needs to bring these answers back."""
+        typed = self.player.text() if self.moment and self.player.text() != (self.moment["player"] or "") else None
+        return self.moment, self.draft, self.answers, self.mine, typed
+
+    def restore(self, moment, draft, answers, mine, player):
+        self.show_event(moment, draft)
+        self.answers, self.mine, self.touched = answers, mine, True
+        if player is not None:
+            self.player.setText(player)
         self._refresh()
 
     def answer(self, name, value):
@@ -194,7 +208,8 @@ class LabelPanel(QWidget):
         for (name, value), button in self.buttons.items():
             chosen = self.moment is not None and self.answers[name] == value
             if chosen and name == "setpiece" and value is None and name not in self.mine:
-                chosen = self.moment["probs"].get(name, 1) >= look.UNSURE        # None can also mean: not known
+                # None can also mean: not known, or a guess that the user took away
+                chosen = self.moment[name] is None and self.moment["probs"].get(name, 1) >= look.UNSURE
             state = "mine" if chosen and name in self.mine else "guess" if chosen else ""
             if button.property("state") != state:
                 look.mark(button, state=state)
@@ -225,8 +240,12 @@ class LabelPanel(QWidget):
         old = self.moment
         found = {name: self.answers[name] if self._applies(name) else None for name in QUESTIONS if name != "type"}
         new = dict(found, type=self.answers["type"], player=self.player.text().strip() or None)
-        probs = {}
-        if new["type"] == old["type"]:       # how sure the app was, for the guesses that the user kept
-            probs = {k: p for k, p in old["probs"].items() if k not in new or new[k] == old[k]}
+        same = new["type"] == old["type"]    # how sure the app was, for the guesses that the user kept
+        probs = {k: p for k, p in old["probs"].items()
+                 if (same or k == "setpiece") and (k not in new or new[k] == old[k])}
+        if "setpiece" in self.mine or not self._applies("setpiece"):
+            probs.pop("setpiece", None)      # its answer None is open play, but not known if this is low
+        elif old["setpiece"] and not new["setpiece"]:
+            probs["setpiece"] = 0.0          # the user took the guess away
         return new_event(time_s=old["time_s"], end_s=old["end_s"], x=old["x"], y=old["y"], probs=probs, source="user",
                          **new)

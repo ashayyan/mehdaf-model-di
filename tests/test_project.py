@@ -51,8 +51,32 @@ def test_moved_video_keeps_its_labels(project, video, tmp_path):
     assert times(project.events(video)) == [3]
 
 
+def test_moved_video_takes_the_place_of_a_match_without_answers(project, video, tmp_path):
+    """The user opened the renamed file as a new match before telling where the old one is."""
+    project.save_label(None, video, new_event("shot", 3))
+    other = project.add_video(tmp_path / "renamed.mp4")
+    project.add_events(other, [candidate(1)])
+    project.set_video_path(video, tmp_path / "renamed.mp4")
+    assert project.videos() == [{"id": video, "path": str(tmp_path / "renamed.mp4")}]
+    assert times(project.events(video)) == [3] and project.events(other) == []
+    assert project.add_video(tmp_path / "next.mp4") > other        # what is kept elsewhere under the id is not its own
+
+
+@pytest.mark.parametrize("answer", [
+    lambda p, v: p.save_label(None, v, new_event("pass", 1)), lambda p, v: p.reject(p.events(v)[0]["id"]),
+    lambda p, v: p.set_player(p.events(v)[0]["id"], "9"), lambda p, v: p.set_reviewed(v, 0, 3),
+    lambda p, v: p.mark_ball(v, 1, 5, 5)])
+def test_a_match_with_answers_is_never_replaced(project, video, tmp_path, answer):
+    other = project.add_video(tmp_path / "b.mp4")
+    project.add_events(other, [candidate(1)])
+    answer(project, other)
+    with pytest.raises(ValueError, match="b.mp4"):
+        project.set_video_path(video, tmp_path / "b.mp4")
+    assert len(project.videos()) == 2 and times(project.events(other))[0] == 1
+
+
 def test_wrong_video_changes_are_refused(project, video, tmp_path):
-    project.add_video(tmp_path / "b.mp4")
+    project.save_label(None, project.add_video(tmp_path / "b.mp4"), new_event("pass", 1))
     with pytest.raises(ValueError, match="b.mp4"):
         project.set_video_path(video, tmp_path / "b.mp4")
     with pytest.raises(ValueError, match="99"):
@@ -176,8 +200,67 @@ def test_new_analysis_replaces_only_candidates(project, video):
     project.set_player(c["id"], "8")
     project.add_events(video, [candidate(60)])
     assert [(e["time_s"], e["status"]) for e in project.events(video)] == [
-        (10, "confirmed"), (20, "rejected"), (30, "candidate"), (60, "candidate")]
+        (10, "confirmed"), (20, "rejected"), (60, "candidate")]
     assert times(project.events(other)) == [1]
+
+
+def test_named_players_stay_named_but_their_old_guesses_do_not_stay(project, video):
+    def found(time_s, type="pass", player="A-7"):
+        return candidate(time_s, type, team="A", player=player)
+
+    def shown():
+        return [(e["time_s"], e["type"], e["player"]) for e in project.events(video)]
+    project.add_events(video, [found(2), found(6), found(9, player="A-3"), found(12)])
+    for e in project.events(video):
+        if e["player"] == "A-7":
+            project.set_player(e["id"], "10")
+    project.reject(project.events(video)[3]["id"])
+    again = [found(2.1), found(2.3, "shot"), found(8, "carry"), found(9.1, player="A-3"), found(12.1)]
+    kept = [(2.1, "pass", "10"), (2.3, "shot", "10"), (8, "carry", "10"), (9.1, "pass", "A-3"), (12, "pass", "10")]
+    for _ in range(2):                                     # the second time, only names that were carried over help
+        project.add_events(video, again)
+        assert shown() == kept
+    project.add_events(video, [found(8.1, "carry")])
+    assert shown() == [(8.1, "carry", "10"), (12, "pass", "10")]
+
+
+def test_one_moment_that_moved_to_another_player_does_not_rename_that_player(project, video):
+    def found(time_s, player):
+        return candidate(time_s, team="A", player=player)
+    project.add_events(video, [found(1, "A-7"), found(5, "A-7"), found(10, "A-4"), found(15, "A-4"), found(20, "A-4")])
+    for e in project.events(video)[:2]:
+        project.set_player(e["id"], "10")
+    project.add_events(video, [found(1, "A-7"), *(found(t, "A-4") for t in (5, 10, 15, 20, 25)), found(30, "A-7")])
+    assert [(e["time_s"], e["player"]) for e in project.events(video)] == [
+        (1, "10"), (5, "10"), (10, "A-4"), (15, "A-4"), (20, "A-4"), (25, "A-4"), (30, "10")]
+
+
+def test_a_named_player_is_also_known_by_moments_in_watched_seconds(project, video):
+    project.add_events(video, [candidate(3, team="A", player="A-7")])
+    e, = project.events(video)
+    project.set_player(e["id"], "10")
+    project.save_label(e["id"], video, dict(e, player="10"))
+    project.set_reviewed(video, 2, 5)
+    project.add_events(video, [candidate(3, team="A", player="A-9"), candidate(8, team="A", player="A-9")])
+    assert [(e["time_s"], e["player"]) for e in project.events(video)] == [(3, "10"), (8, "10")]
+
+
+def test_undoing_a_name_does_not_bring_back_an_old_guess(project, video):
+    project.add_events(video, [candidate(1, player="A-1"), candidate(5, player="A-2")])
+    a, b = project.events(video)
+    project.set_player(a["id"], "9")
+    project.set_player(b["id"], "10")
+    project.add_events(video, [candidate(1.2, player="A-1")])
+    assert project.undo() and project.undo()
+    assert [(e["time_s"], e["player"]) for e in project.events(video)] == [(1.2, "A-1")]
+
+
+def test_new_analysis_adds_nothing_where_the_user_saw_everything(project, video):
+    project.save_label(None, video, new_event("pass", 2))
+    project.add_events(video, [candidate(3)])
+    project.set_reviewed(video, 2, 5)
+    project.add_events(video, [candidate(t, "carry") for t in (1.9, 2.4, 3, 4.4, 4.6, 5.1)])
+    assert times(project.events(video, "candidate")) == [1.9, 2.4, 4.6, 5.1]     # near the ends nobody can be sure
 
 
 def test_new_analysis_does_not_ask_again_about_an_answered_moment(project, video):
@@ -242,6 +325,16 @@ def test_reviewed_ranges_are_merged(project, video):
     assert project.reviewed(project.add_video("other.mp4")) == []
     with pytest.raises(ValueError):
         project.set_reviewed(video, 5, 4)
+
+
+def test_undo_restores_the_reviewed_ranges(project, video):
+    project.set_reviewed(video, 0, 2)
+    project.set_reviewed(video, 8, 9)
+    project.set_reviewed(video, 1, 8.5)
+    assert project.reviewed(video) == [(0, 9)]
+    assert project.undo() and project.reviewed(video) == [(0, 2), (8, 9)]
+    assert project.undo() and project.undo() and project.reviewed(video) == []
+    assert not project.undo()
 
 
 def test_labelling_while_another_thread_adds_events(project, video):

@@ -1,4 +1,5 @@
 """The main window: open a match, find its moments, check them, count, train."""
+import json
 import os
 import sqlite3
 import sys
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QFileDialo
 
 from onball import runtime
 from onball.export import clock
-from onball.project import Project, confidence
+from onball.project import SAME_S, Project, confidence
 from onball.schema import FPS, new_event
 
 from . import look
@@ -43,7 +44,7 @@ class MainWindow(QMainWindow):
         self.original_models = Path(models or models_folder())
         chosen = None if models else self.settings.value("models")
         self.models = Path(chosen) if chosen and not missing_models(chosen) else self.original_models
-        self.video = self.path = self.pictures = self.work = self.current = None
+        self.video = self.path = self.pictures = self.work = self.current = self.moved = None
         self.undos = []                          # (video, event to show again, how many changes it was)
         self.names = {"A": "Team A", "B": "Team B"}
         self.colours = {"A": None, "B": None}
@@ -284,21 +285,34 @@ class MainWindow(QMainWindow):
                                                                     str(path.parent), VIDEOS)[0]
             if not found:
                 return
-            try:
-                self.project.set_video_path(video, found)
-            except ValueError as e:
-                self.tell(str(e))
+            found = Path(found).absolute()
+            if isinstance(self.work, Analyse) and found == self.work.path:
+                self.tell("Wait until the analysis of this file is done, or stop it.")
                 return
-            path = found
-        self.open_video(path)
 
-    def open_video(self, path):
+            def go_on():
+                self.open_video(found, (video, path, find))
+            other = next((v["id"] for v in self.project.videos() if Path(v["path"]) == found), None)
+            if other and self.project.events(other) and not self.project.has_answers(other):
+                self.tell(f"{found.name} was already analysed as a match of its own. If it is the same match as "
+                          f"{path.name}, the guesses of that analysis are removed and your answers stay.",
+                          "It is the same match", go_on)
+            else:
+                go_on()
+        else:
+            self.open_video(path)
+
+    def open_video(self, path, moved=None):
+        """moved: (match, its old path, find), when this is the new place of a match."""
         path = Path(path).absolute()
         if not os.path.isfile(path):
             self.tell(f"There is no such file: {path}")
             return
+        if self._unsaved(lambda: self.open_video(path, moved)):
+            return
         self.banner_box.hide()
         self._close_video()
+        self.moved = moved
         self.pictures = Pictures(path, self.models)
         self.pictures.opened.connect(self._opened)
         self.pictures.refused.connect(self._refused)
@@ -308,11 +322,42 @@ class MainWindow(QMainWindow):
 
     def _opened(self, pictures):
         """The file is a readable video: it becomes a match of this project."""
-        if pictures is self.pictures:            # not one that was replaced meanwhile
-            self.path, self.video = pictures.path, self.project.add_video(pictures.path)
-            self.settings.setValue("last_video", self.video)
-            self.view.set_pictures(pictures)
-            self._show_match()
+        if pictures is not self.pictures:        # one that was replaced meanwhile
+            return
+        known = self.project.videos()
+        if self.moved:                           # only now, because the user can pick a file that is no video
+            try:
+                self._join(self.moved[0], pictures.path)
+            except ValueError as e:
+                self._refused(pictures, str(e))
+                return
+        self.path, self.video = pictures.path, self.project.add_video(pictures.path)
+        self.settings.setValue("last_video", self.video)
+        self.view.set_pictures(pictures)
+        self._show_match()
+        if self.moved:
+            video, old, find = self.moved
+
+            def wrong():
+                self.panel.touched = False
+                self._close_video()
+                self.project.set_video_path(video, old)
+                self.open_known(video, find)
+            self.tell(f"Your answers for {old.name} are now shown with {self.path}.", "This is the wrong file", wrong)
+        elif all(v["id"] != self.video for v in known) and \
+                any(self.project.has_answers(v["id"]) and not os.path.isfile(v["path"]) for v in known):
+            self.tell("This is a new match. If you checked it before under another name or in another folder, choose "
+                      "its old name in the menu beside Open match, and then this file.")
+
+    def _join(self, video, path):
+        """This is the new place of the match. If the file was opened as a new match before, that one goes away."""
+        gone = self.project.set_video_path(video, path)
+        if gone is not None:
+            self.settings.remove(f"video{gone}")
+            try:
+                self._cache(gone).unlink(missing_ok=True)
+            except OSError:                      # in use; nothing will read it again
+                pass
 
     def _refused(self, pictures, why):
         if pictures is self.pictures:
@@ -430,7 +475,40 @@ class MainWindow(QMainWindow):
         self.moments.blockSignals(False)
         self._picked()
 
+    def _tell_unsaved(self):
+        """The questions are about to show something else. Say so if answers get lost by that, and keep them."""
+        if not self.panel.touched:
+            return
+        moment, draft, *answers = self.panel.unsaved()
+
+        def back():
+            row = next((row for row, e in enumerate(self.listed) if e["id"] == moment["id"]), None)
+            self.tabs.setCurrentWidget(self.check)
+            if row is not None:
+                self._select(row)
+            else:
+                self._tell_unsaved()
+                self.view.show_moment(moment)
+                self.current = self.current if draft else moment
+            self.panel.restore(moment if row is None else self.listed[row], draft, *answers)
+        self.tell(f"Your answers for the moment at {clock(moment['time_s'])} were not saved. Press Enter to save "
+                  f"before you move on.", "Bring them back", back)
+
+    def _unsaved(self, go_on):
+        """True if there are answers that are not saved. Asks what to do; without them, go_on() comes next."""
+        if not self.panel.touched:
+            return False
+
+        def drop():
+            self.panel.touched = False
+            go_on()
+        self.tabs.setCurrentWidget(self.check)
+        self.tell(f"Your answers for the moment at {clock(self.panel.moment['time_s'])} are not saved yet. Press Enter "
+                  f"to save them.", "Go on without them", drop)
+        return True
+
     def _picked(self):
+        self._tell_unsaved()
         rows = self.moments.selectionModel().selectedRows()
         row = rows[0].row() if rows else None
         after = self.listed[row + 1] if row is not None and row + 1 < len(self.listed) else None
@@ -488,17 +566,30 @@ class MainWindow(QMainWindow):
         if self.panel.answers["type"] is None:
             self.tell("Choose first what happened.")
             return
-        stored = []
+        done, others = [], []                    # ids of the changed events; guesses that the user ruled out by this
 
         def change():                            # the label last: a second try must not store it twice
             if complete:
                 start = self.view.clip.first / FPS
-                self.project.set_reviewed(self.video, start, start + self.view.span)
-            stored.append(self.project.save_label(event["id"], self.video, self.panel.result()))
+                end = start + self.view.span
+                self.project.set_reviewed(self.video, start, end)
+                done.append(event["id"])
+                for e in self.project.events(self.video, "candidate"):
+                    if e["id"] != event["id"] and start + SAME_S < e["time_s"] < end - SAME_S:
+                        self.project.reject(e["id"])
+                        others.append(e["id"])
+                        done.append(event["id"])
+            done.append(self.project.save_label(event["id"], self.video, self.panel.result()))
         added = self.panel.draft
-        if self._change(change):
-            self.undos.append((self.video, stored[0], 1))
-            self._leave_draft() if added else self._go_on(event["id"], "confirmed")
+        fine = self._change(change)
+        if done:
+            self.undos.append((self.video, done[-1], len(done)))
+        if not fine:
+            self.reload(quiet=True)
+        elif added:
+            self._leave_draft()
+        else:
+            self._go_on(event["id"], "confirmed", others)
 
     def reject(self):
         if self.panel.draft:
@@ -520,18 +611,26 @@ class MainWindow(QMainWindow):
         if fine:
             self._go_on(event["id"], "rejected")
 
-    def _go_on(self, event_id, status):
-        """After an answer: on to the next moment. The event leaves the list if it no longer belongs there."""
+    def _go_on(self, event_id, status, others=()):
+        """After an answer: on to the next moment. The event leaves the list if it no longer belongs there.
+
+        others: guesses near it that became "no action" by the same answer.
+        """
+        self.panel.touched = False
         self.banner_box.hide()
+        shown = LISTS[self.which.currentIndex()][1]
         row = next((r for r, e in enumerate(self.listed) if e["id"] == event_id), None)
         if row is None:                          # a new analysis has replaced the list meanwhile
             self.reload()
-        elif LISTS[self.which.currentIndex()][1] == status:
+        elif shown == status or others and shown == "rejected":
             self.reload(self.listed[min(row + 1, len(self.listed) - 1)]["id"])
         else:
-            del self.listed[row]
             self.moments.blockSignals(True)
-            self.moments.removeRow(row)
+            for r in reversed(range(len(self.listed))):
+                if self.listed[r]["id"] in (event_id, *others):
+                    del self.listed[r]
+                    self.moments.removeRow(r)
+                    row -= r < row
             self.moments.blockSignals(False)
             self._select(min(row, len(self.listed) - 1))
             self._progress_text()
@@ -553,10 +652,12 @@ class MainWindow(QMainWindow):
         """Start a new action at the time on screen."""
         if self.view.clip:
             self.view.pause()
+            self._tell_unsaved()
             self.panel.show_event(new_event("pass", self.view.time_s) | {"type": None}, draft=True)
 
     def _leave_draft(self):
         if self.panel.draft:
+            self.panel.touched = False
             self.banner_box.hide()
             self.reload()
 
@@ -578,6 +679,7 @@ class MainWindow(QMainWindow):
         if not fine:
             self.undos.append((video, event_id, count - len(done)))
         else:
+            self.panel.touched = False
             self.banner_box.hide()
             self.reload(event_id)
             self._refresh_tab()
@@ -601,7 +703,7 @@ class MainWindow(QMainWindow):
             self.stats.show_events(events, self.names, self.path.parent if self.path else Path.home())
         elif self.tabs.currentWidget() is self.training:
             videos = [v["id"] for v in self.project.videos()]
-            answers = [sum(e["status"] != "candidate" for e in self.project.events(v)) for v in videos]
+            answers = [len(self.project.events(v, "confirmed")) for v in videos]
             quiet = sum(end - start for v in videos for start, end in self.project.reviewed(v))
             self.training.show_state(sum(answers), sum(n > 0 for n in answers), quiet,
                                      self.models == self.original_models,
@@ -623,14 +725,19 @@ class MainWindow(QMainWindow):
         return self.folder / "cache" / f"{video}.npz"
 
     def _device(self):
-        """The device to use, and the note under which an automatic choice is remembered."""
+        """The device to use, and the note under which an automatic choice is remembered.
+
+        The automatic choice is one device per network: {"locator", "encoder", "temporal"} -> device.
+        """
         choice, known = self.device.currentIndex(), runtime.available()
         if choice == 2 or known == ["cpu"] and choice == 1:
             return "cpu", None
         if choice == 1:
             return next(d for d in known if d != "cpu"), None
-        note = f"fastest/{'-'.join(known)}"
-        return self.settings.value(note, "auto"), note
+        # Other networks have to be tried again. Their time stamp also changes when an update replaces them.
+        note = f"fastest/{'-'.join(known)}/{os.path.getmtime(self.models / 'meta.json'):.0f}"
+        chosen = self.settings.value(note)
+        return json.loads(chosen) if chosen else "auto", note
 
     def start_analysis(self):
         missing = missing_models(self.models)
@@ -651,8 +758,8 @@ class MainWindow(QMainWindow):
             return
         video = self.work.video
         if self.work.note:
-            self.settings.setValue(self.work.note, result.device)
-        reached = f"The analysis was stopped at {clock(result.done_s)}"
+            self.settings.setValue(self.work.note, json.dumps(result.devices))
+        reached = f"The analysis {'was stopped at' if self.work.stopping else 'only got to'} {clock(result.done_s)}"
         if stored:
             self._keep("reached_s", result.done_s, video)
             for team, colour in colours.items():
@@ -696,7 +803,7 @@ class MainWindow(QMainWindow):
         if self.work.stopping:
             self.tell("The training was stopped. Nothing was changed.")
         else:
-            self.training.show_result(result["old"], result["new"])
+            self.training.show_result(result["old"], result["new"], result.get("note", ""))
 
     def _start(self, work, text):
         self.banner_box.hide()
@@ -747,7 +854,9 @@ class MainWindow(QMainWindow):
             return
         if isinstance(self.work, Analyse) and self.work.note:
             self.settings.remove(self.work.note)                 # choose again next time
-        if isinstance(self.work, Analyse) and self.work.device != "cpu" and runtime.available() != ["cpu"]:
+        used = getattr(self.work, "device", None)
+        used = set(used.values()) if isinstance(used, dict) else {used}
+        if isinstance(self.work, Analyse) and used != {"cpu"} and runtime.available() != ["cpu"]:
             def again():
                 self.device.setCurrentIndex(2)
                 self.start_analysis()
@@ -766,7 +875,10 @@ class MainWindow(QMainWindow):
         self._refresh_tab()
 
     def closeEvent(self, event):
-        """Stop the threads before the project closes. Every answer is already on disk."""
+        """Stop the threads before the project closes. Every saved answer is already on disk."""
+        if self._unsaved(self.close):
+            event.ignore()
+            return
         self.hide()
         if self.pictures:
             self.pictures.stop()

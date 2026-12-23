@@ -5,6 +5,7 @@ import os
 import random
 import sqlite3
 import threading
+from collections import Counter
 from pathlib import Path
 
 from onball.schema import FPS, new_event
@@ -14,10 +15,10 @@ SAME_S = 0.5                     # same action within this time: the same event
 RANDOM_EVERY = 5                 # one in five queued events is random, so confident mistakes are seen too
 
 _TABLES = """
-CREATE TABLE IF NOT EXISTS video (id INTEGER PRIMARY KEY, path TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS video (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS event (
     id INTEGER PRIMARY KEY AUTOINCREMENT, video_id INTEGER NOT NULL REFERENCES video, status TEXT NOT NULL,
-    named INTEGER NOT NULL DEFAULT 0,   -- the user typed in the player
+    named INTEGER NOT NULL DEFAULT 0,   -- the user gave the player this name
     model_type TEXT, model_time_s REAL, -- what the model proposed, before any correction
     body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS event_video ON event (video_id);
@@ -51,13 +52,18 @@ def _body(event):
     return json.dumps(event, default=to_plain, ensure_ascii=False)
 
 
+def _put_back(row):
+    """What stores an event's row as it was."""
+    return f"REPLACE INTO event VALUES ({', '.join('?' * len(row))})", row
+
+
 class Project:
     """Safe to share between threads: one connection, one lock, short transactions."""
 
     def __init__(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._undo = []          # (event id, row before the change or None)
+        self._undo = []          # per change: the [(sql, values)] that take it back
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=FULL")
@@ -81,13 +87,32 @@ class Project:
             return [{"id": i, "path": p} for i, p in self._db.execute("SELECT id, path FROM video ORDER BY id")]
 
     def set_video_path(self, video_id, path):
-        """Tell the project where a moved video is now."""
+        """Tell the project where a moved video is now.
+
+        If the file was added as a new video meanwhile and the user did nothing with it yet, that video goes away.
+        Returns its id then, else None.
+        """
         path = os.path.abspath(path)
         with self._lock, self._db:
             self._need_video(video_id)
-            if self._find_video(path) not in (None, video_id):
-                raise ValueError(f"another video in this project already uses {path}")
+            other = self._find_video(path)
+            if other == video_id:
+                other = None
+            if other is not None:
+                if self.has_answers(other):
+                    raise ValueError(f"another video in this project already uses {path}")
+                self._db.execute("DELETE FROM event WHERE video_id=?", (other,))
+                self._db.execute("DELETE FROM video WHERE id=?", (other,))
             self._db.execute("UPDATE video SET path=? WHERE id=?", (path, video_id))
+            return other
+
+    def has_answers(self, video_id):
+        """Whether the user did anything with this video."""
+        with self._lock:
+            return bool(self._db.execute(
+                "SELECT 1 FROM event WHERE video_id=? AND (status != 'candidate' OR named) "
+                "UNION SELECT 1 FROM reviewed WHERE video_id=? UNION SELECT 1 FROM ball WHERE video_id=?",
+                (video_id,) * 3).fetchone())
 
     def _find_video(self, path):
         same = [v["id"] for v in self.videos() if os.path.normcase(v["path"]) == os.path.normcase(path)]
@@ -110,37 +135,54 @@ class Project:
                       key=lambda e: (e["time_s"], e["id"]))
 
     def add_events(self, video_id, events):
-        """Store a new analysis. It replaces the old candidates and leaves everything the user touched.
+        """Store a new analysis. It replaces the old candidates and leaves everything the user answered.
 
-        A proposal for a moment the user already answered is dropped. One that matches an old candidate keeps its id.
+        A proposal for a moment the user already answered, or in seconds where the user saw everything, is dropped.
+        One that matches an old candidate keeps its id. Names that the user gave to players go over to the new events.
         """
         events = [_checked(e) for e in events]
         with self._lock, self._db:
             self._need_video(video_id)
+            seen = [(start + SAME_S, end - SAME_S) for start, end in self.reviewed(video_id)]
             old, kept, places = set(), set(), {}     # places: (action, half second) -> [(time, event id)]
-            for i, status, named, *proposed, body in self._db.execute(
+            named, names = {}, {}    # event id -> name the user gave; (team, player) now -> how often it had which name
+            for i, status, by_user, *proposed, body in self._db.execute(
                     "SELECT id, status, named, model_type, model_time_s, body FROM event WHERE video_id=?",
                     (video_id,)):
-                (old if status == "candidate" and not named else kept).add(i)
+                (old if status == "candidate" else kept).add(i)
                 now = json.loads(body)
+                if by_user:
+                    named[i] = now["player"]
                 for kind, t in {(now["type"], now["time_s"]), tuple(proposed)}:
                     if kind:
                         places.setdefault((kind, t // SAME_S), []).append((t, i))
+            new, unnamed = [], old - set(named)
             for e in events:
                 kind, time_s = e["type"], e["time_s"]
                 slot = time_s // SAME_S
                 same = [i for s in (slot - 1, slot, slot + 1) for t, i in places.get((kind, s), ())
                         if abs(t - time_s) <= SAME_S]
-                if not kept.isdisjoint(same):
+                if e["player"]:
+                    names.setdefault((e["team"], e["player"]), Counter()).update(
+                        named.get(i) for i in same if i in named or i in unnamed)
+                if not kept.isdisjoint(same) or any(start < time_s < end for start, end in seen):
                     continue
                 match = next((i for i in same if i in old), None)
+                old.discard(match)
+                new.append((match, e))
+            for match, e in new:
+                votes = names.get((e["team"], e["player"]), {})      # one stray moment must not rename a player
+                name = max(votes, key=lambda n: (votes[n], n is not None), default=None)
+                by_user = match in named or name is not None
+                if by_user:
+                    e = dict(e, player=named.get(match, name))
+                row = by_user, e["type"], e["time_s"], _body(e)
                 if match:
-                    old.remove(match)
-                    self._db.execute("UPDATE event SET model_type=?, model_time_s=?, body=? WHERE id=?",
-                                     (kind, time_s, _body(e), match))
+                    self._db.execute("UPDATE event SET named=?, model_type=?, model_time_s=?, body=? WHERE id=?",
+                                     (*row, match))
                 else:
-                    self._db.execute("INSERT INTO event (video_id, status, model_type, model_time_s, body) "
-                                     "VALUES (?, 'candidate', ?, ?, ?)", (video_id, kind, time_s, _body(e)))
+                    self._db.execute("INSERT INTO event (video_id, status, named, model_type, model_time_s, body) "
+                                     "VALUES (?, 'candidate', ?, ?, ?, ?)", (video_id, *row))
             self._db.executemany("DELETE FROM event WHERE id=?", [(i,) for i in old])
 
     def save_label(self, event_id, video_id, event):
@@ -160,45 +202,47 @@ class Project:
                     raise ValueError(f"event {event_id} belongs to video {before[1]}, not {video_id}")
                 else:
                     self._db.execute("UPDATE event SET status='confirmed', body=? WHERE id=?", (body, event_id))
-            self._undo.append((event_id, before))
+            self._undo.append([("DELETE FROM event WHERE id=?", (event_id,)) if before is None else _put_back(before)])
             return event_id
 
     def reject(self, event_id):
         """Mark as not an action. Does nothing if the event is gone."""
-        self._change(event_id, "status='rejected'")
+        with self._lock:
+            before = self._row(event_id)
+            if before is None:
+                return
+            with self._db:
+                self._db.execute("UPDATE event SET status='rejected' WHERE id=?", (event_id,))
+            self._undo.append([_put_back(before)])
 
     def set_player(self, event_id, player):
         """Name the player without confirming the action. Does nothing if the event is gone."""
-        self._change(event_id, "named=1, body=json_set(body, '$.player', ?)", _player(player))
+        sql = "UPDATE event SET named=?, body=json_set(body, '$.player', ?) WHERE id=?"
+        with self._lock:
+            before = self._db.execute("SELECT named, json_extract(body, '$.player') FROM event WHERE id=?",
+                                      (event_id,)).fetchone()
+            if before is None:
+                return
+            with self._db:
+                self._db.execute(sql, (1, _player(player), event_id))
+            self._undo.append([(sql, (*before, event_id))])      # only the name: a new analysis may change the rest
 
     def undo(self):
-        """Take back the user's last label, rejection or player name since opening. False if there is none.
+        """Take back the last label, rejection, player name or watched range since opening. False if there is none.
 
         A new analysis is not undone: it can finish between two labels.
         """
         with self._lock:
             if not self._undo:
                 return False
-            event_id, before = self._undo[-1]
             with self._db:
-                if before is None:
-                    self._db.execute("DELETE FROM event WHERE id=?", (event_id,))
-                else:
-                    self._db.execute(f"REPLACE INTO event VALUES ({', '.join('?' * len(before))})", before)
+                for sql, values in self._undo[-1]:
+                    self._db.execute(sql, values)
             self._undo.pop()
             return True
 
     def _row(self, event_id):
         return self._db.execute("SELECT * FROM event WHERE id=?", (event_id,)).fetchone()
-
-    def _change(self, event_id, assignment, *values):
-        with self._lock:
-            before = self._row(event_id)
-            if before is None:
-                return
-            with self._db:
-                self._db.execute(f"UPDATE event SET {assignment} WHERE id=?", (*values, event_id))
-            self._undo.append((event_id, before))
 
     def queue(self, video_id):
         """Candidates to label: least confident first, every fifth one random.
@@ -220,16 +264,19 @@ class Project:
         """Record that the user watched this range: time without a label in it is truly without an action."""
         if not start_s <= end_s:
             raise ValueError(f"reviewed range ends before it starts: {start_s} to {end_s}")
-        with self._lock, self._db:
-            self._need_video(video_id)
-            merged = []
-            for start, end in sorted([*self.reviewed(video_id), (float(start_s), float(end_s))]):
+        clear, add = "DELETE FROM reviewed WHERE video_id=?", "INSERT INTO reviewed VALUES (?, ?, ?)"
+        with self._lock:
+            before, merged = self.reviewed(video_id), []
+            for start, end in sorted([*before, (float(start_s), float(end_s))]):
                 if merged and start <= merged[-1][1]:
                     merged[-1] = merged[-1][0], max(end, merged[-1][1])
                 else:
                     merged.append((start, end))
-            self._db.execute("DELETE FROM reviewed WHERE video_id=?", (video_id,))
-            self._db.executemany("INSERT INTO reviewed VALUES (?, ?, ?)", [(video_id, *r) for r in merged])
+            with self._db:
+                self._need_video(video_id)
+                self._db.execute(clear, (video_id,))
+                self._db.executemany(add, [(video_id, *r) for r in merged])
+            self._undo.append([(clear, (video_id,)), *((add, (video_id, *r)) for r in before)])
 
     def reviewed(self, video_id):
         """Watched ranges as [(start_s, end_s)], in order and without overlaps."""

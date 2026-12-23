@@ -3,6 +3,7 @@ import numpy as np
 
 from .schema import ACTIONS, FPS, LENGTHS, RESTARTS
 
+SURE = 0.6                     # a restart of None that is less sure than this means "not known" and not "open play"
 RARE = ("shot", "save", "block", "clearance", "interception", "tackle", "pass", "carry")
 
 
@@ -17,7 +18,8 @@ def event_targets(events, n):
         t["success"][at] = -1 if e["success"] is None or e["type"] not in ("pass", "carry", "tackle") else e["success"]
         t["on_target"][at] = -1 if e["on_target"] is None else e["on_target"]
         if e["type"] in ("pass", "shot"):
-            t["restart"][at] = 0 if e["setpiece"] is None else 1 + RESTARTS.index(e["setpiece"])
+            sure = (e.get("probs") or {}).get("setpiece", 1) >= SURE
+            t["restart"][at] = 1 + RESTARTS.index(e["setpiece"]) if e["setpiece"] is not None else 0 if sure else -1
 
     events = sorted((e for e in events if 0 <= e["frame"] < n), key=lambda e: RARE.index(e["type"]))
     for e in events:            # own image first, or the nearest free one when two actions share it

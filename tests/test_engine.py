@@ -161,6 +161,23 @@ def test_cancelling_does_not_replace_a_longer_cache(setup, tmp_path):
         assert 0 < len(z["ball"]) < 99
 
 
+def test_a_video_that_breaks_off_does_not_replace_a_longer_cache(setup, tmp_path, monkeypatch):
+    """As when a network drive drops out during a second analysis."""
+    path, models = setup
+    real, cache = engine.VideoReader.frames, tmp_path / "c.npz"
+
+    def frames(self):
+        yield from (f for f in real(self, end_s=2.0))
+        self.error = "clip.mp4 can only be read up to 2.0 s of 16.0 s"
+    monkeypatch.setattr(engine.VideoReader, "frames", frames)
+    for before, after in ((99, 99), (25, 25), (24, 25), (0, 25)):
+        np.savez(cache, features=np.ones((before, 6)), ball=np.ones((before, 4)), version="old")
+        analyse(path, models, device="cpu", cache=cache)
+        with np.load(cache) as z:
+            # as far as before is good enough: such a file must get a cache from a new version too
+            assert len(z["ball"]) == after and str(z["version"]) == ("old" if before == 99 else "stub")
+
+
 def test_events_survive_a_cache_that_cannot_be_written(setup, tmp_path):
     path, models = setup
     done = [0]
@@ -199,6 +216,32 @@ def test_error_of_the_reader_is_passed_on(setup, monkeypatch):
     monkeypatch.setattr(engine.VideoReader, "frames", frames)
     a = analyse(path, models, device="cpu")
     assert a.error == "damaged near 5.0 s" and len(a.events) == 1 and 5 <= a.done_s < 5.2
+
+
+def test_each_network_has_its_own_device(setup, monkeypatch):
+    """A card can be right for one network and wrong for the next."""
+    path, models = setup
+    used, real = {}, engine.load
+
+    def load(file, device):
+        used[file.stem] = device
+        net = real(file, "cpu")
+        net.device = device
+        return net
+    monkeypatch.setattr(engine, "load", load)
+    monkeypatch.setattr(engine, "available", lambda: ["directml", "cpu"])
+    monkeypatch.setattr(engine, "best", lambda file, sample: "cpu" if file.stem == "temporal" else "directml")
+
+    def run(device):
+        used.clear()
+        a = analyse(path, models, device=device, cancelled=lambda: True)
+        assert a.devices == used and a.device == used["locator"]
+        return a.devices
+    mixed = run("auto")
+    assert mixed == {"locator": "directml", "encoder": "directml", "temporal": "cpu"}
+    monkeypatch.setattr(engine, "best", None)                # what was found out once is not tried again
+    assert run(mixed) == mixed
+    assert run("directml") == dict.fromkeys(mixed, "directml")
 
 
 def test_images_are_not_kept(setup, monkeypatch):

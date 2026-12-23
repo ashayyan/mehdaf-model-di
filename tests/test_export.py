@@ -1,8 +1,12 @@
 import csv
 import json
+import sys
+import types
 
 import numpy as np
+import pytest
 
+from onball import export
 from onball.export import stats_to_csv, to_csv, to_json
 from onball.schema import new_event
 from onball.stats import count_events
@@ -69,3 +73,26 @@ def test_counts_table(tmp_path):
     assert table["unknown", "all", "tackle"]["total"] == "1"
     assert [k[:2] for k in table] == [("A", "all")] * 3 + [("A", "7"), ("A", "10"), ("A", "10"), ("A", "unknown"),
                                                           ("unknown", "all"), ("unknown", "unknown")]
+
+
+@pytest.mark.parametrize("kept, first", [
+    ({"sList": ";", "sDecimal": ","}, "0:02.5;2,5;;10;pass;;;;;;0,5;model"),
+    ({"sList": ",", "sDecimal": "."}, "0:02.5,2.5,,10,pass,,,,,,0.5,model"),
+    ({}, "0:02.5,2.5,,10,pass,,,,,,0.5,model")])
+def test_excel_gets_the_signs_of_this_windows(tmp_path, monkeypatch, kept, first):
+    class Key:
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *_: None
+
+    def value(key, name):
+        if name not in kept:
+            raise FileNotFoundError(name)
+        return kept[name], 1
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(
+        HKEY_CURRENT_USER=1, OpenKey=lambda root, path: Key(), QueryValueEx=value))
+    monkeypatch.setattr(export, "sys", types.SimpleNamespace(platform="win32"), raising=False)
+    event = new_event("pass", 2.5, player="10", probs={"type": 0.5}, source="model")
+    to_csv([event], tmp_path / "e.csv")
+    assert (tmp_path / "e.csv").read_text("utf-8-sig").splitlines()[1] == first
+    stats_to_csv(count_events([event]), tmp_path / "c.csv")
+    assert (tmp_path / "c.csv").read_text("utf-8-sig").splitlines()[1].count(first[6]) == 13

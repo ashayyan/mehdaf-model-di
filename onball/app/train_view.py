@@ -1,5 +1,7 @@
 """Training on the user's answers, and what it changed, in plain words."""
+import os
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QVBoxLayout, QWidget
@@ -7,10 +9,13 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QPushBut
 from . import look
 from .stats_view import _cell, table
 
+# For both terminals of Windows: a path in quotes is no command in PowerShell, and pythonw, which runs the app, shows
+# nothing.
+_PYTHON = Path(sys.executable).with_stem("python") if sys.platform == "win32" else Path(sys.executable)
 GET_IT = "This download of the app comes without it. The README explains under Training how to install it." \
     if getattr(sys, "frozen", False) else \
-    f"To install it (a large download), close the app and run this in a terminal:\n\n" \
-    f"\"{sys.executable}\" -m pip install torch timm\n\nThen start the app again."
+    f"To install it (a large download), close the app and run these two lines in a terminal:\n\n" \
+    f"pushd \"{_PYTHON.parent}\"\n.{os.sep}{_PYTHON.name} -m pip install torch timm onnx\n\nThen start the app again."
 
 
 def _sum(scores):
@@ -93,21 +98,23 @@ class TrainView(QWidget):
 
     def show_state(self, answers, matches, quiet_s, original, marks=0):
         """What there is to learn from; original: the version that came with the app is in use."""
-        word = "match" if matches == 1 else "matches"
-        self.have.setText(f"You have checked {answers} moments in {matches} {word}, and "
+        self.have.setText(f"You have confirmed {answers} action{'' if answers == 1 else 's'} in "
+                          f"{matches} match{'' if matches == 1 else 'es'}, and "
                           f"marked {int(quiet_s) // 60} min {int(quiet_s) % 60} s as complete and the ball in "
                           f"{marks} picture{'' if marks == 1 else 's'}.")
         self.train_button.setEnabled(answers > 0 and not self.busy)
         self.full_button.setEnabled(answers > 0 and not self.busy)
         self.original.setVisible(not original)
 
-    def show_result(self, old, new):
+    def show_result(self, old, new, note=""):
+        """note is for the user; without scores it says why there are none."""
         before, now = _sum(old), _sum(new)
         better = self._quality(now) - self._quality(before)
         verdict = "The new version is better." if better > 0.005 else \
             "The new version is worse. Keep the old one." if better < -0.005 else "The new version is about as good."
-        self.summary.setText(f"{verdict} It found {now['matched']} of {now['truth']} actions; before it was "
-                             f"{before['matched']}.")
+        text = f"{verdict} It found {now['matched']} of {now['truth']} actions; before it was {before['matched']}." \
+            if new else "The new version is ready."
+        self.summary.setText(f"{text}\n\n{note}".strip())
         nothing = dict(matched=0, truth=0, predicted=0)
         rows = [*sorted({**old, **new}, key=lambda k: -new.get(k, nothing)["truth"]), None]
         self.table.setRowCount(len(rows))
@@ -122,8 +129,10 @@ class TrainView(QWidget):
         self.table.setFixedHeight(34 + 24 * len(rows))
         look.mark(self.use, main=better > 0)
         look.mark(self.keep, main=better <= 0)
-        for widget in (self.summary, self.table, self.about, self.use, self.keep):
+        for widget in (self.summary, self.use, self.keep):
             widget.show()
+        self.table.setVisible(bool(new))
+        self.about.setVisible(bool(new))
 
     @staticmethod
     def _quality(row):

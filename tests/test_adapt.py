@@ -1,5 +1,8 @@
 import json
 import os
+import shutil
+import signal
+from contextlib import contextmanager
 
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 import av
@@ -9,6 +12,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 torch.set_num_threads(2)
+from onball import adapt  # noqa: E402
 from onball.adapt import fit_encoder, fit_locator, full  # noqa: E402
 from onball.nets import Encoder, Locator, Temporal  # noqa: E402
 from onball.onnx_export import export  # noqa: E402
@@ -62,6 +66,35 @@ def test_encoder_learns_from_actions_through_the_temporal_network():
     assert not torch.equal(before, encoder.near_out.weight.cpu())
 
 
+def test_encoder_training_ends_when_there_is_nothing_to_learn():
+    n = 300
+    seq = dict(x=np.zeros((n, 12), np.float32), use=np.zeros(n, bool), targets=empty_targets(n), crops={})
+    with time_limit(20):
+        fit_encoder(Encoder(dim=8), Temporal(dim=8, width=16), [seq], steps=3)
+
+
+def test_every_step_of_encoder_training_reads_pictures():
+    n, use, seen = 3000, np.zeros(3000, bool), []
+    use[::50] = True
+    crops = {f: (np.zeros((128, 128, 3), np.uint8), np.zeros((112, 200, 3), np.uint8)) for f in range(1480, 1520)}
+    seq = dict(x=np.zeros((n, 12), np.float32), use=use, targets=empty_targets(n), crops=crops)
+    fit_encoder(Encoder(dim=8), Temporal(dim=8, width=16), [seq], steps=8, batch=1, on_step=lambda *a: seen.append(a))
+    assert len(seen) == 8
+
+
+@contextmanager
+def time_limit(seconds):
+    def late(*_):
+        raise TimeoutError
+    before = signal.signal(signal.SIGALRM, late)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
+
+
 @pytest.fixture
 def small(tmp_path):
     """A 12 second video, labels on it and a models folder of tiny untrained networks."""
@@ -113,3 +146,131 @@ def test_full_training_can_be_stopped_at_any_point(small):
     assert full(small["project"], small["caches"], small["models"], small["out"], cancelled=stop,
                 steps=(2, 2, 3)) == {"old": {}, "new": {}}
     assert not small["out"].exists()
+
+
+@pytest.fixture
+def hollow(small, monkeypatch):
+    """The small project with the slow steps of full() left out. learned = what each of them was given."""
+    learned = dict(finder=[], finder_test=[], encoder=[])
+
+    def analyse(path, models, cache, **_):
+        np.savez(cache, features=np.zeros((150, 8), np.float16), ball=np.zeros((150, 4), np.float32),
+                 version=json.loads((models / "meta.json").read_text())["version"])
+
+    def balls_right(net, marked):
+        learned["finder_test"] = [xy for _, xy in marked]
+        return 1
+    monkeypatch.setattr(adapt, "analyse", analyse)
+    monkeypatch.setattr(adapt, "_balls_right", balls_right)
+    monkeypatch.setattr(adapt, "fit_locator",
+                        lambda net, marked, *_, **k: learned["finder"].extend(xy for _, xy in marked))
+    monkeypatch.setattr(adapt, "fit_encoder", lambda e, t, sequences, *_, **k: learned["encoder"].extend(sequences))
+    return dict(small, learned=learned)
+
+
+def run(d, out=None):
+    return full(d["project"], d["caches"], d["models"], out or d["out"], steps=(1, 1, 1))
+
+
+def second_match(d, labels):
+    """The same video and vectors once more under another name."""
+    path = d["out"].with_name("m2.mp4")
+    shutil.copy(d["project"].videos()[0]["path"], path)
+    v = d["project"].add_video(path)
+    d["caches"][v] = d["caches"][d["video"]]
+    for i in range(labels):
+        d["project"].save_label(None, v, new_event("pass", .4 + i * .5, team="A", success=True))
+    return path
+
+
+def test_the_folder_for_trained_versions_need_not_exist(hollow):
+    out = hollow["out"].with_name("data") / "models" / "first"
+    run(hollow, out)
+    assert (out / "meta.json").is_file()
+
+
+def test_ball_marks_from_the_kept_out_part_only_test_the_finder(hollow):
+    for i in range(30):                                 # from image 114 on, 9.12 s, the video is kept out
+        hollow["project"].mark_ball(hollow["video"], i * .36, i, 180)
+    run(hollow)
+    assert sorted(x for x, _ in hollow["learned"]["finder"]) == list(range(26))
+    assert sorted(x for x, _ in hollow["learned"]["finder_test"]) == list(range(26, 30))
+    assert json.loads((hollow["out"] / "meta.json").read_text())["learned"] == {str(hollow["video"]): 114}
+
+
+def test_a_match_with_only_ball_marks_counts_as_learned_up_to_the_last_one(hollow):
+    second_match(hollow, 0)
+    v = max(hollow["caches"])
+    for i in range(25):
+        hollow["project"].mark_ball(v, i * .36, i, 180)
+    run(hollow)
+    assert json.loads((hollow["out"] / "meta.json").read_text())["learned"][str(v)] == 109
+
+
+def test_too_few_ball_marks_to_learn_from_leave_the_finder_alone(hollow):
+    for i in range(30):
+        hollow["project"].mark_ball(hollow["video"], 9 + i * .09, i, 180)
+    run(hollow)
+    assert not hollow["learned"]["finder"]
+
+
+def test_ball_marks_that_were_all_learnable_still_leave_some_for_a_test(hollow):
+    for i in range(25):
+        hollow["project"].mark_ball(hollow["video"], i * .3, i, 180)
+    run(hollow)
+    learned, test = ({x for x, _ in hollow["learned"][k]} for k in ("finder", "finder_test"))
+    assert (len(learned), len(test)) == (20, 5) and not learned & test
+
+
+def test_one_ball_mark_in_the_kept_out_part_is_not_the_only_test(hollow):
+    for i in range(27):                                 # only the last one is after image 114
+        hollow["project"].mark_ball(hollow["video"], i * .36, i, 180)
+    run(hollow)
+    learned, test = ({x for x, _ in hollow["learned"][k]} for k in ("finder", "finder_test"))
+    assert 26 in test and len(test) >= 5 and len(learned | test) == 27 and not learned & test
+
+
+def test_old_and_new_are_compared_on_the_same_moments(hollow, monkeypatch):
+    d = hollow
+    with np.load(d["caches"][d["video"]]) as z:         # the old analysis was stopped at 10.4 s, before the last labels
+        np.savez(d["out"].with_name("short.npz"), version="1", features=z["features"][:130], ball=z["ball"][:130])
+    d["caches"][d["video"]] = d["out"].with_name("short.npz")
+
+    def keep_labelling(*_, **k):
+        for i in range(4):
+            d["project"].save_label(None, d["video"], new_event("shot", 9.5 + i * .2, team="A"))
+    monkeypatch.setattr(adapt, "fit_encoder", keep_labelling)
+    monkeypatch.setattr(adapt, "scores", lambda net, videos, start, meta: {"pass": dict(
+        matched=0, predicted=len(videos[d["video"]]["x"]), truth=len(videos[d["video"]]["events"]))})
+    r = run(d)
+    assert r["old"] == r["new"] == {"pass": dict(matched=0, predicted=130, truth=20)}
+
+
+def test_the_limit_on_kept_pictures_holds_for_all_matches_together(hollow, monkeypatch):
+    second_match(hollow, 3)
+    monkeypatch.setattr(adapt, "MAX_IMAGES", 100)
+    run(hollow)
+    few, many = sorted(len(s["crops"]) for s in hollow["learned"]["encoder"])
+    assert few < 50 < many and few + many == 100        # what a small match does not need goes to the others
+
+
+def test_kept_pictures_come_from_the_whole_match(small, monkeypatch):
+    monkeypatch.setattr(adapt, "crops", lambda image, ball: 0)
+    kept = sorted(adapt._views(small["project"].videos()[0]["path"], np.zeros((150, 4)), np.ones(150, bool), 75))
+    assert len(kept) == 75 and kept[-1] > 110
+    assert (np.diff(kept) > 1).sum() < 4                # in long pieces, because the encoder learns from spans
+
+
+def test_a_match_whose_video_is_gone_does_not_stop_the_others(hollow):
+    second_match(hollow, 0).unlink()
+    assert not run(hollow)["note"]                      # nothing of the user's is in it
+    second_match(hollow, 5).unlink()
+    r = run(hollow, hollow["out"].with_name("newer"))
+    assert "m2.mp4" in r["note"] and r["new"]["pass"]["truth"] > 0
+
+
+def test_a_missing_video_is_named_when_too_few_labels_are_left(hollow):
+    second_match(hollow, 5)
+    os.remove(hollow["project"].videos()[0]["path"])
+    with pytest.raises(ValueError, match="20.*5.*m.mp4"):
+        run(hollow)

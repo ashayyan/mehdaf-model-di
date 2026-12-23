@@ -192,9 +192,9 @@ class Analyse(Work):
     def work(self):
         result = analyse(self.path, self.models, self.device, on_progress=self.progress.emit,
                          cancelled=lambda: self.stopping, cache=self.cache)
-        # A stopped run that got less far than an earlier one would throw away moments found then.
+        # A run that ended early and got less far than an earlier one would throw away moments found then.
         waiting = [e["time_s"] for e in self.project.events(self.video, "candidate")]
-        keep = not self.stopping or result.done_s >= max([self.reached_s, *waiting])
+        keep = not (self.stopping or result.error) or result.done_s >= max([self.reached_s, *waiting])
         if keep:
             self.project.add_events(self.video, result.events)
         colours = {}

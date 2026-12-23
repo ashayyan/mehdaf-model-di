@@ -1,6 +1,7 @@
 """Write a network as ONNX (opset 17)."""
 import warnings
 
+import onnx  # noqa: F401  torch needs it to export: without it, fail here and not after hours of training
 import torch
 
 

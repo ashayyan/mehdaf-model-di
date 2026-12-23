@@ -154,22 +154,38 @@ def lessons(events, watched, n):
     return use, event_targets(known, n)
 
 
-def split(videos):
+def split(videos, learned=None):
     """Keep some labels out: a whole match if there are enough, else the last part of each match by time.
 
-    videos is {id: {"use", "events", ...}}. Returns {id: image from which on it is kept out}.
+    videos is {id: {"use", "events", ...}}. learned is that of meta.json, see remember(): what an earlier training
+    learned is never kept out, and only matches that are new to it count for keeping out a whole one, so that enough
+    new ones are left to learn from. Returns {id: image from which on it is kept out}.
     """
-    count = {v: sum(e["status"] == "confirmed" for e in d["events"]) for v, d in videos.items()}
-    whole = [v for v, c in count.items() if c >= NEEDED / 2 and sum(count.values()) - c >= NEEDED]
+    learned = {v: (learned or {}).get(str(v), 0) for v in videos}
+    new = {v: sum(e["status"] == "confirmed" for e in d["events"]) for v, d in videos.items() if not learned[v]}
+    whole = [v for v, c in new.items() if c >= NEEDED / 2 and sum(new.values()) - c >= NEEDED]
     if whole:
-        out = min(whole, key=count.get)
+        out = min(whole, key=new.get)
         return {v: 0 if v == out else len(d["use"]) for v, d in videos.items()}
     ends = {}
     for v, d in videos.items():
         times = sorted(e["time_s"] for e in d["events"] if e["status"] == "confirmed")
         first = times[-max(round(len(times) * HELD_OUT), 1)] if times else np.inf
-        ends[v] = min(round(max(first - NEAR_S, 0) * FPS), len(d["use"])) if times else len(d["use"])
+        ends[v] = min(max(round(max(first - NEAR_S, 0) * FPS), learned[v]), len(d["use"])) if times else len(d["use"])
     return ends
+
+
+def remember(meta, videos, start, marks=None):
+    """Note in meta["learned"] up to which image each match was learned: {video id as string: images}.
+
+    marks is {video id: ball marks} if the ball finder learned them too.
+    """
+    learned = meta["learned"] = dict(meta.get("learned", {}))
+    for v, d in lesson_part(videos, start).items():
+        seen = np.flatnonzero(d["use"]).tolist() + [round(t * FPS) for t, *_ in (marks or {}).get(v, ())]
+        last = max((f for f in seen if f < start[v]), default=-1)
+        if last >= 0:
+            learned[str(v)] = max(learned.get(str(v), 0), last + 1)
 
 
 def scores(net, videos, start, meta):
@@ -192,41 +208,52 @@ def scores(net, videos, start, meta):
     return total
 
 
+def outcome(old, new, note=""):
+    """What a training returns. Without any checked moment that was kept out, the scores would say nothing."""
+    if not any(row["truth"] for row in old.values()):
+        old, new = {}, {}
+        note += (" The old and the new version cannot be compared, because every checked moment was already used for "
+                 "training. Check some more moments for that.")
+    return {"old": old, "new": new, "note": note.strip()}
+
+
 def quick(project, caches, models_dir, out_dir, on_progress=None, cancelled=None, steps=400):
     """Teach the temporal network the user's labels, using the image vectors stored by the analysis.
 
     caches is {video id: the file analyse() wrote}. Writes a complete models folder to out_dir and leaves models_dir
-    alone. Returns {"old", "new"}: scores of both on labels that were kept out of the training.
+    alone. Returns {"old", "new"}: scores of both on labels that were kept out of the training, and "note": what the
+    user should know about it, or "". Both scores are empty when there is nothing to compare them on.
     """
     models, out = Path(models_dir), Path(out_dir)
     meta = json.loads((models / "meta.json").read_text(encoding="utf-8"))
     videos = load_videos(project, caches, meta["version"])
-    start = split(videos)
+    start = split(videos, meta.get("learned"))
     net = load_temporal(models, meta)
     old = scores(net, videos, start, meta)
     fit_labels(net, videos, start, steps, on_progress and (lambda s, n, _: on_progress(s, n)), cancelled)
     if cancelled and cancelled():
         return {"old": {}, "new": {}}
     new = scores(net, videos, start, meta)
+    remember(meta, videos, start)
     write_models(models, out, meta, temporal=net)
-    return {"old": old, "new": new}
+    return outcome(old, new)
 
 
 def load_videos(project, caches, version):
     """{video id: {"x", "use", "targets", "events"}} for the analysed videos. ValueError if the labels are too few."""
     videos = {}
     for v, file in caches.items():
-        events = project.events(v)
         with np.load(file) as z:
             if str(z["version"]) != str(version):
                 continue                      # analysed by another version: the vectors do not fit
             ball, x = z["ball"], sequence(z["features"], z["ball"])
+        events = [e for e in project.events(v) if round(e["time_s"] * FPS) < len(x)]     # the rest has no vectors
         use, targets = lessons(events, project.reviewed(v), len(x))
         videos[v] = dict(x=x, ball=ball, use=use, targets=targets, events=events)
     labels = sum(e["status"] == "confirmed" for d in videos.values() for e in d["events"])
     if labels < NEEDED:
-        raise ValueError(f"it needs at least {NEEDED} checked moments in matches analysed with this version, "
-                         f"and there are {labels}")
+        raise ValueError(f"it needs at least {NEEDED} checked moments in what this version has analysed, and there are "
+                         f"{labels}. Moments answered with \"No action\" do not count")
     return videos
 
 

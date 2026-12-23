@@ -1,5 +1,6 @@
 """Full training: teach every network the user's own footage. Slow without a graphics card."""
 import json
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -8,19 +9,19 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .engine import analyse
+from .engine import analyse, sequence
 from .heatmaps import focal, targets
 from .locate import crops
 from .nets import Encoder, Locator
 from .schema import FPS, FRAME_H, FRAME_W
-from .train import (CLIP, _clip, _places, device, fit_labels, lesson_part, load_half, load_temporal, load_videos, loss,
-                    scores, split, write_models)
+from .train import (CLIP, _clip, _pad, _places, device, fit_labels, lesson_part, load_half, load_temporal, load_videos,
+                    loss, outcome, remember, scores, split, write_models)
 from .video import VideoReader
 
-MARKS_NEEDED = 20              # ball marks before the ball finder is trained
+MARKS_NEEDED = 20              # ball marks before the ball finder is trained; half of them must be free to learn from
 RIGHT_PX = 10                  # a ball found this close to the mark is right
 SPAN = 24                      # images in a row that the encoder learns from at once
-MAX_IMAGES = 12000             # crops kept in memory, about 1.4 GB
+MAX_IMAGES = 12000             # crops kept in memory for all matches together, about 1.4 GB
 
 
 def _chw(images, dev):
@@ -90,10 +91,13 @@ def fit_encoder(encoder, temporal, sequences, steps, batch=4, lr=1e-4, seed=0, o
     dev, rng = device(), np.random.default_rng(seed)
     opt = _trainable(encoder, dev)
     temporal.to(dev).eval()
-    index = [dict(x=s["x"], use=s["use"], targets=dict(s["targets"], number=np.arange(1, len(s["x"]) + 1)))
-             for s in sequences]
-    for i, s in enumerate(index):
+    index = [dict(x=s["x"], use=s["use"], targets=dict(s["targets"])) for s in sequences]
+    for i, (s, given) in enumerate(zip(index, sequences)):
+        number = np.arange(1, len(s["x"]) + 1)         # 0 where there are no crops
+        s["targets"]["number"] = number * np.isin(number - 1, list(given["crops"]))
         s["targets"]["video"] = np.full(len(s["x"]), i)
+    if not any((s["use"] & (s["targets"]["number"] > 0)).any() for s in index):
+        return encoder             # no clip to learn from could ever be found
     places = _places(index)
     weight = torch.ones(9, device=dev)
     weight[0] = 0.3
@@ -104,7 +108,7 @@ def fit_encoder(encoder, temporal, sequences, steps, batch=4, lr=1e-4, seed=0, o
         clips, spans = [], []
         while len(clips) < batch:
             c = _clip(index, places, rng)
-            busy = np.flatnonzero(c["use"])
+            busy = np.flatnonzero(c["use"] & (c["number"] > 0))
             if len(busy):
                 clips.append(c)
                 spans.append(int(np.clip(rng.choice(busy) - rng.integers(SPAN), 0, CLIP - SPAN)))
@@ -112,11 +116,9 @@ def fit_encoder(encoder, temporal, sequences, steps, batch=4, lr=1e-4, seed=0, o
         near, far, rows, cols = [], [], [], []
         for k, (c, at) in enumerate(zip(clips, spans)):
             for f in range(at, at + SPAN):
-                views = sequences[c["video"][f]]["crops"].get(int(c["number"][f]) - 1) if c["number"][f] else None
-                if views:
+                if c["number"][f]:
+                    views = sequences[c["video"][f]]["crops"][int(c["number"][f]) - 1]
                     near.append(views[0]), far.append(views[1]), rows.append(k), cols.append(f)
-        if not rows:
-            continue
         x = x.clone()
         x[torch.tensor(rows), torch.tensor(cols), :encoder.dim] = encoder(_chw(near, dev), _chw(far, dev))
         want = {k: torch.from_numpy(np.stack([c[k] for c in clips])).to(dev) for k in clips[0]
@@ -134,12 +136,14 @@ def fit_encoder(encoder, temporal, sequences, steps, batch=4, lr=1e-4, seed=0, o
     return encoder
 
 
-def _views(path, ball, use):
-    """Crops of the images around what the user answered, nearest first if there are too many."""
+def _views(path, ball, use, limit):
+    """Crops of the images around what the user answered. Above limit: spans of them from all over the match."""
     near = np.convolve(use, np.ones(2 * SPAN + 1), "same") > 0
     wanted = np.flatnonzero(near)
-    if len(wanted) > MAX_IMAGES:
-        wanted = np.sort(wanted[np.argsort(~use[wanted], kind="stable")[:MAX_IMAGES]])
+    if len(wanted) > limit:
+        turn = np.random.default_rng(0).random(len(use) // SPAN + 1)
+        turn[np.flatnonzero(use) // SPAN] -= 1         # spans with an answer in them come first
+        wanted = np.sort(wanted[np.argsort(turn[wanted // SPAN], kind="stable")[:limit]])
     out, breaks = {}, np.flatnonzero(np.diff(wanted) > 5 * FPS)
     with VideoReader(path) as video:
         for part in np.split(wanted, breaks + 1):
@@ -154,13 +158,23 @@ def _views(path, ball, use):
 def full(project, caches, models_dir, out_dir, on_progress=None, cancelled=None, steps=(400, 600, 400)):
     """Like train.quick, but the ball finder learns the user's ball marks and the encoder the user's pictures.
 
-    The matches with labels are analysed again at the end. The new version gives new image vectors, so other matches
-    have to be analysed again before they can be used for training.
+    The matches that the user worked on are analysed again at the end. The new version gives new image vectors, so other
+    matches have to be analysed again before they can be used for training.
     """
     models, out = Path(models_dir), Path(out_dir)
     meta = json.loads((models / "meta.json").read_text(encoding="utf-8"))
-    videos = load_videos(project, caches, meta["version"])
-    start, paths = split(videos), {v["id"]: v["path"] for v in project.videos()}
+    paths = {v["id"]: v["path"] for v in project.videos()}
+    marks = {v: project.ball_marks(v) for v in caches}
+    worked_on = [v for v in caches if marks[v] or project.reviewed(v)
+                 or any(e["status"] != "candidate" for e in project.events(v))]
+    gone = [Path(paths[v]).name for v in worked_on if not os.path.isfile(paths[v])]
+    note = f"Left out, because the video was not found: {', '.join(gone)}." if gone else ""
+    try:
+        videos = load_videos(project, {v: caches[v] for v in worked_on if os.path.isfile(paths[v])}, meta["version"])
+    except ValueError as e:
+        raise ValueError(f"{e}. {note}" if gone else str(e)) from None
+    out.parent.mkdir(parents=True, exist_ok=True)      # now, and not after hours of training
+    start = split(videos, meta.get("learned"))
     nothing = {"old": {}, "new": {}}
 
     def stopped():
@@ -172,14 +186,15 @@ def full(project, caches, models_dir, out_dir, on_progress=None, cancelled=None,
     temporal = load_temporal(models, meta)
     old = scores(temporal, videos, start, meta)
     nets = {}
-    marked = [(v, t, (x, y)) for v in videos for t, x, y in project.ball_marks(v)]
-    if len(marked) >= MARKS_NEEDED and not stopped():
-        pictures = []
+    free = [round(t * FPS) < start[v] for v in videos for t, *_ in marks[v]]
+    if len(free) >= MARKS_NEEDED and sum(free) >= MARKS_NEEDED / 2 and not stopped():
+        train, test = [], []       # marks in the part that is kept out only test the finder
         for v in videos:
             with VideoReader(paths[v]) as video:
-                pictures += [(video.at(t, (FRAME_W, FRAME_H)), xy) for w, t, xy in marked if w == v]
-        order = np.random.default_rng(0).permutation(len(pictures))
-        test, train = [pictures[i] for i in order[::5]], [pictures[i] for k, i in enumerate(order) if k % 5]
+                for t, *xy in marks[v]:
+                    (train if round(t * FPS) < start[v] else test).append((video.at(t, (FRAME_W, FRAME_H)), xy))
+        if len(test) < 4:          # too few to judge by
+            train, test = [p for i, p in enumerate(train) if i % 5], test + train[::5]
         locator = Locator()
         locator.load_state_dict(load_half(models / "locator.pt"))
         before = _balls_right(locator, test)
@@ -188,33 +203,35 @@ def full(project, caches, models_dir, out_dir, on_progress=None, cancelled=None,
             nets["locator"] = locator
     encoder = Encoder(meta["feature_dim"])
     encoder.load_state_dict(load_half(models / "encoder.pt"))
-    lesson = lesson_part(videos, start)
-    for k, (v, d) in enumerate(lesson.items()):
+    lesson, room = lesson_part(videos, start), MAX_IMAGES
+    for k, (v, d) in enumerate(sorted(lesson.items(), key=lambda i: i[1]["use"].sum())):
         if stopped():
             return nothing
-        d["crops"] = _views(paths[v], d["ball"], d["use"])
+        d["crops"] = _views(paths[v], d["ball"], d["use"], room // (len(lesson) - k))    # small ones leave more room
+        room -= len(d["crops"])
         part(20, 35)(k + 1, len(lesson))
     fit_encoder(encoder, temporal, list(lesson.values()), steps[1], on_step=part(35, 60), cancelled=cancelled)
     if stopped():
         return nothing
     nets["encoder"] = encoder
+    remember(meta, videos, start, marks if "locator" in nets else None)
     meta["version"] = f"{str(meta['version']).split('+')[0]}+{time.strftime('%Y%m%d%H%M%S')}"
     with tempfile.TemporaryDirectory(dir=out.parent) as work:
         middle = Path(work) / "models"
         write_models(models, middle, meta, **nets)
-        fresh = {}
-        for k, v in enumerate(videos):
+        for k, (v, d) in enumerate(videos.items()):
             if stopped():
                 return nothing
-            fresh[v] = Path(work) / f"{v}.npz"
+            fresh = Path(work) / f"{v}.npz"
             span = part(60 + 30 * k / len(videos), 60 + 30 * (k + 1) / len(videos))
-            analyse(paths[v], middle, on_progress=span, cancelled=cancelled, cache=fresh[v])
-        if stopped():
-            return nothing
-        videos = load_videos(project, fresh, meta["version"])
+            analyse(paths[v], middle, on_progress=span, cancelled=cancelled, cache=fresh)
+            if stopped():
+                return nothing
+            with np.load(fresh) as z:      # same labels and same length as before, for a fair comparison
+                d["x"] = _pad(sequence(z["features"], z["ball"]), 0, len(d["use"]))
         fit_labels(temporal, videos, start, steps[2], part(90, 100), cancelled)
         if stopped():
             return nothing
         new = scores(temporal, videos, start, meta)
         write_models(middle, out, meta, temporal=temporal)
-    return {"old": old, "new": new}
+    return outcome(old, new, note)
