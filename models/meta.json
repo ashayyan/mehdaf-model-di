@@ -1,5 +1,5 @@
 {
- "version": "3",
+ "version": "4",
  "feature_dim": 256,
  "thresholds": {
   "pass": 0.34,
