@@ -140,6 +140,17 @@ def test_only_behind_the_far_line_people_sit_and_look_as_if_they_were_on_the_pit
     assert role[[0, 1, 25]].min() > 0.9 and team[[0, 1, 25]].min() > 0.9, (role.round(2), team.round(2))
 
 
+def test_who_sits_behind_the_far_line_does_not_move():
+    """Boxes that reach far down into the pitch: of one who sits, of a player who runs there, and of one who waits there."""
+    images, who = match(ONE)
+    put(images, 25, (12, 28.5), 0.57), put(images, 1, (-10, 28.5), 0.8)
+    put(images, 2, (-30, -28.5), 0.57)                                  # this one is near the camera: nobody sits there
+    for t, image in enumerate(images):
+        put([image], 0, (-20 + 40 * t / ONE, 28.5), 0.57)
+    role, team = shares(images, who, people(images, [Above()] * ONE))
+    assert role[[0, 1, 2, 25]].min() > 0.9 and team[[0, 1, 2, 25]].min() > 0.9, (role.round(2), team.round(2))
+
+
 def test_nobody_is_put_in_a_team_when_both_wear_the_same():
     kits = dict(KITS)
     try:

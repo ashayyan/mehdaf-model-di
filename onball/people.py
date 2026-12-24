@@ -16,6 +16,8 @@ LINE = -1.0                    # metres outside the lines from which on a man in
 BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; behind the far line this much
                                # earlier if the finder is unsure, because boxes of people who sit reach down into the pitch;
                                # but never from the last number on
+STILL_S, STILL, SEATED = 4.0, 0.8, 0.75    # behind the far line sits who in so many seconds before and after moves less along
+                               # it (metres, standard deviation), and gets less than this part of the usual confidence
 FAINT, POST = 0.75, 0.82       # parts of the usual confidence of the finder: bends of lines, and goalposts, get less
 WARM = 20.0, 15.0              # paint is white, or blue in the shade; nothing that is more red or yellow (Lab a, b) is paint
 DEEP, OFTEN = 22.0, 0.7        # a keeper is this near to the goal line, and nearly always the deepest
@@ -55,6 +57,10 @@ def people(images, pitch=None, rate=FPS):
     goal, bend = _spots(steady, size)
     out = beyond.max(1)
     beside = (out > BESIDE) | (steady[:, 1] - half[1] > np.maximum(BESIDE - DOUBT * (1 - sure), BENCH))
+    long = _Around(ids, image, STILL_S * rate)
+    along = places[:, :1].astype(np.float64)
+    moved = np.sqrt(np.maximum(long.mean(along ** 2) - long.mean(along) ** 2, 0))[:, 0]
+    beside |= (steady[:, 1] - half[1] > BENCH) & (moved < STILL) & (sure < SEATED)
     paint = ~(around.mean(looks[:, 1:3]) > WARM).any(1)
     post = goal & (sure < POST)
     thing = paint & (post | bend & (sure < FAINT))
