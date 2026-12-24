@@ -29,3 +29,16 @@ def test_threshold_separates_real_from_false():
 
 def test_action_never_seen_keeps_a_cautious_default():
     assert best_thresholds([(np.zeros((50, 9)), np.zeros(50), [])])["save"] == 0.5
+
+
+def test_of_nearly_equal_thresholds_the_one_that_counts_right_wins():
+    prob, offset = np.zeros((600, 9)), np.zeros(600)
+    frames = np.arange(20, 380, 20)
+    prob[frames[:4], 1] = .8                    # 4 real
+    prob[frames[4:7], 1] = .5                   # 3 real
+    prob[frames[7:10], 1] = .5                  # 3 false: 10 found for 10 real, F1 0.70
+    prob[frames[10:13], 1] = .2                 # 3 real
+    prob[frames[13:], 1] = .2                   # 5 false: 18 found for 10 real, F1 0.71
+    real = [*frames[:7], *frames[10:13]]
+    t = best_thresholds([(prob, offset, [dict(type="pass", time_s=f / 12.5) for f in real])])
+    assert .2 < t["pass"] <= .5

@@ -5,6 +5,8 @@ from onball.schema import ACTIONS
 from onball.spot import pick
 from onball.score import match_events, score
 
+CLOSE = 0.9        # thresholds with this share of the best F1 are as good as the best one
+
 
 def temperature(logits, answers):
     """The divisor that makes the logits' probabilities fit the answers best. Answers of -1 are skipped."""
@@ -34,21 +36,23 @@ def without_unclear(pred, truth, tol_s):
 
 
 def best_thresholds(runs, tol_s=1.0):
-    """runs = [(action probabilities (T, 9), offsets, truth events)]. The best F1 for each action over all runs."""
+    """runs = [(action probabilities (T, 9), offsets, truth events)]. For each action a good F1 over all runs.
+
+    The F1 of a rare action hardly changes over a wide range, and its very best place there is chance. So of all that
+    come close to the best, the one that finds about as many moments as there are is taken: the counts matter too.
+    """
     grid = np.arange(0.1, 0.92, 0.04)
-    f1 = {a: [] for a in ACTIONS}
-    for t in grid:
-        total = {a: [0, 0] for a in ACTIONS}
+    rows = {a: np.zeros((len(grid), 3)) for a in ACTIONS}
+    for i, t in enumerate(grid):
         for prob, offset, truth in runs:
             pred = [dict(type=a, time_s=s) for _, s, a, _ in pick(prob, offset, dict.fromkeys(ACTIONS, t))]
             for a, r in score(*without_unclear(pred, truth, tol_s), tol_s).items():
-                total[a][0] += r["matched"]
-                total[a][1] += r["truth"] + r["predicted"]
-        for a, (hit, all_) in total.items():
-            f1[a].append(2 * hit / all_ if all_ else 0.0)
+                rows[a][i] += r["matched"], r["predicted"], r["truth"]
     out = {}
-    for a, v in f1.items():
-        v = np.array(v)
-        near_best = np.flatnonzero(v >= v.max() - 0.01)
-        out[a] = round(float(grid[near_best[len(near_best) // 2]]), 2) if v.max() > 0 else 0.5
+    for a, (hit, found, real) in ((a, r.T) for a, r in rows.items()):
+        f1 = 2 * hit / np.maximum(found + real, 1)
+        close = np.flatnonzero(f1 >= CLOSE * f1.max())
+        off = abs(np.log(np.maximum(found[close], 0.5) / max(real.max(), 1)))
+        same = close[off == off.min()]
+        out[a] = round(float(grid[same[len(same) // 2]]), 2) if f1.max() > 0 else 0.5
     return out
