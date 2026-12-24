@@ -218,23 +218,6 @@ def test_teams_hold_in_low_sun_and_deep_shade():
         shaded ^= crossing
         team = np.repeat(np.arange(120) % 2, 12)
         every = np.where(team[:, None] == 0, sunny(*YELLOW, shaded, rng), sunny(*WHITE, shaded, rng))
-        images = np.tile(np.arange(12), 120) + 12 * np.repeat(np.arange(120) // 20, 12)
-        said = TeamModel().fit(every, tracks=np.arange(1440) // 12, images=images).all_chances(every)
+        said = TeamModel().fit(every, tracks=np.arange(1440) // 12).all_chances(every)
         right = (said.argmax(1) == team).mean()
         assert max(right, 1 - right) > 0.97 and (said.max(1) > 0.6).mean() > 0.9, (seed, right)
-
-
-def test_both_teams_are_in_every_picture():
-    """The camera shows the sunny side, then the shaded one, and nobody is seen crossing. Of the ways to make two crowds of
-    four kinds of clothes only one has as many of each in every picture."""
-    rng = np.random.default_rng(1)
-    team, images = np.tile(np.repeat((0, 1), 10), 100), np.repeat(np.arange(100), 20)
-    lights = np.where(images % 2 == 1, 0.35, 1)[:, None] * np.ones(3)
-    one, two = (np.c_[lit(kit, lights, rng), lit(kit, lights, rng)] for kit in ((150, 60, 50), (140, 75, 55)))
-    every = np.c_[np.where(team[:, None] == 0, one, two),              # and the ground does not show the light
-                  lab(GRASS) + rng.normal(0, 2, (2000, 3)), rng.normal(10, 2, 2000)]
-    said = TeamModel().fit(every, images=images).all_chances(every).argmax(1)
-    right = (said == team).mean()
-    assert max(right, 1 - right) > 0.95
-    blind = TeamModel().fit(every).all_chances(every).argmax(1)
-    assert 0.4 < (blind == team).mean() < 0.6                          # so this is what tells them

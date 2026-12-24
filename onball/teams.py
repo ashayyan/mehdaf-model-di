@@ -32,16 +32,14 @@ EVEN_OUT = np.array([[6.42, -7.84, 1.81, -3.34, 3.76, -0.56],
                      [0, 0, 0, 0, 0, 2.75]])
 USUAL = np.array([-2.4, -1.6, -2.4, 10, 0, 0]), np.array([0.35, 0.35, 0.35, 2, 25, 15])      # ground, smallness, place
 LOOK_FINEST, LOOK_WIDEST = 0.7, 3.0            # smallest and largest spread, in units of EVEN_OUT
-LOOK_APART = 3.2                               # as APART: six real halves (or 3 minutes of them) and seven clips had 3.9 to 9.4;
-                                               # one team with keepers and referee mostly 0 to 2.9, but at times up to 5
+LOOK_APART = 3.2                               # as APART: six real halves had 3.9 to 9.4, and 3 minutes of them 3.3
+                                               # and more; one team with keepers and referee mostly 0 to 2.9, but at times up to 5
 BELIEF, LOOKS = 0.2, 200                       # how much of the usual spread stays, and how many looks the common one is worth
 STIFF = 0.05                                   # holds back how much colours shift with the light
 MOST, ENOUGH = 6000, 8                         # looks that are used, and of one player if there are many of them
 VIEWS = 4.0                                    # many looks at one player tell no more than so many independent ones
 FLOOR = 5.0                                    # one look that fits nobody makes nobody much less likely
 EARLY = 8, 30                                  # turns before the light, and before the spread of each team, is fitted
-EVEN = 2.0                                     # what it costs a pair of crowds that never both teams are in a picture: there are
-                                               # ten players of each, but "white in the sun" and "all in the shade" come in turns
 
 
 def _around(image, box):
@@ -128,11 +126,10 @@ class TeamModel:
         n = seen_in.shape[1]
         return np.c_[shirt, shorts] @ EVEN_OUT.T, (seen_in - USUAL[0][:n]) / USUAL[1][:n]
 
-    def fit(self, colours, places=None, tracks=None, images=None):
+    def fit(self, colours, places=None, tracks=None):
         """Find the two teams among the shirts. Leaves them unknown if there are not two clear ones.
 
         tracks: a number for each player. All looks at one player belong to one team, in the sun and in the shade.
-        images: the number of the image of each look. Both teams should be in nearly every one.
         """
         self.centres, best = None, -np.inf
         if not len(colours):
@@ -142,7 +139,6 @@ class TeamModel:
         x, light, wide = x[ok], light[ok], x.shape[1] > 3
         if len(x) < 20:
             return self
-        every = None if images is None else (x, light, np.unique(np.asarray(images)[ok], return_inverse=True)[1])
         same = None if tracks is None or not wide else np.asarray(tracks)[ok]
         if len(x) > (MOST if same is not None else 3000):
             some = rng.choice(len(x), 3000, replace=False) if same is None else _some(same, rng, MOST)
@@ -171,11 +167,8 @@ class TeamModel:
                 share /= share.sum()
             if share[:2].min() < SMALLEST:
                 continue
-            roots = np.array([root_of(s) for s in spread])
-            if every is not None:
-                good -= EVEN * _uneven(_fits(every[0] - every[1] @ shift, centres, roots, even) + np.log(share), every[2])
             if good > best:
-                best, found = good, (centres, np.array(spread), roots, share, shift)
+                best, found = good, (centres, np.array(spread), np.array([root_of(s) for s in spread]), share, shift)
         if best > -np.inf:
             centres, spread, roots, share, shift = found
             if np.linalg.norm((centres[0] - centres[1]) @ root_of(spread.mean(0))) >= (LOOK_APART if wide else APART):
@@ -264,13 +257,6 @@ def _round(squares, count, own):
         size, way = np.linalg.eigh(spread)
         out.append(way * np.clip((1 - BELIEF) * size + BELIEF, LOOK_FINEST ** 2, LOOK_WIDEST ** 2) @ way.T)
     return out if own else out * 2
-
-
-def _uneven(fits, image):
-    """How far the two crowds are from being seen in equal numbers in each image: 0 to 1."""
-    who = fits.argmax(1)
-    a, b = (np.bincount(image[who == k], minlength=image.max() + 1) for k in (0, 1))
-    return np.abs(a - b)[a + b > 1].sum() / max((a + b)[a + b > 1].sum(), 1)
 
 
 def _shift(x, light, parts):

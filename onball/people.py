@@ -20,7 +20,8 @@ BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch
 STILL_S, STILL, SEATED = 4.0, 0.8, 0.75    # behind the far line sits who in so many seconds before and after moves less along
                                # it (metres, standard deviation), and gets less than this part of the usual confidence
 CLEAR = 0.75                   # part of the usual confidence of the finder that a box needs to teach the clothes
-SHADOW, GRASSY = 0.7, 0.6      # less sure than this, and of the hue of the ground (logarithms): a shadow, or a thing
+SHADOW, GRASSY = 0.7, 0.2      # less sure than this, and of the hue of the ground (logarithms): a shadow. Dark kits are
+                               # 0.2 to 0.5 from it, and must stay
 FAINT, POST = 0.75, 0.82       # parts of the usual confidence of the finder: bends of lines, and goalposts, get less
 NO_KEEPER = 0.6                # and with less than this it is a post even in the colours of a keeper
 WARM = 20.0, 15.0              # paint is white, or blue in the shade; nothing that is more red or yellow (Lab a, b) is paint
@@ -202,7 +203,7 @@ class _Clothes:
     def __init__(self, looks, places, ids, image, lesson, piece):
         piece = image // max(round(piece), 1)
         self.model = TeamModel().fit(looks[lesson], None if places is None else places[lesson],
-                                     (ids.astype(np.int64) * (int(piece.max()) + 1) + piece)[lesson], image[lesson])
+                                     (ids.astype(np.int64) * (int(piece.max()) + 1) + piece)[lesson])
         self.fits = np.full((len(looks), 6), -np.inf, np.float32)      # logarithm of how well each one's clothes fit
         if self.model.centres is None:
             self.still = np.full((len(looks), 6), np.nan, np.float32)

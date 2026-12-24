@@ -227,14 +227,17 @@ def test_shadows_do_not_teach_the_clothes():
 
 
 def test_a_faint_box_in_the_colour_of_the_grass_is_nobody():
-    """A shadow on the grass is no player, whether the pitch is known or not. Who is as faint but wears a kit is one."""
+    """A shadow on the grass is no player, whether the pitch is known or not. Who is as faint but wears a kit is one, a dark
+    kit too."""
     images, who = match(ONE)
     for number, _, looks in images:
-        looks[number == 25, :6] = 32, -28, 24, 32, -28, 24            # the grass in half of the light
-    put(images, 25, (12, 10), 0.5), put(images, 0, (-20, 10), 0.5)
+        looks[:, 6:9] = 38, -9, 10
+        looks[number == 25, :6] = 27, -7, 8, 27, -7, 8                # the grass in half of the light
+        looks[(number >= 10) & (number < 20), :6] = 20, -3, 0, 20, -3, 0
+    put(images, 25, (12, 10), 0.5), put(images, 0, (-20, 10), 0.5), put(images, 10, (20, 10), 0.5)
     for pitch in (None, [Above()] * ONE):
         said = people(images, pitch)
-        for i, role in ((25, "nobody"), (0, "player")):
+        for i, role in ((25, "nobody"), (0, "player"), (10, "player")):
             right = [(r[number == i] == role).all() for (number, *_), (r, *_) in zip(images, said)]
             assert np.mean(right) > 0.9, (i, pitch is None)
 
