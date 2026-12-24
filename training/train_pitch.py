@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 import torch
 
-from onball.nets import Locator, PitchFinder, PitchHead
+from onball.nets import Locator, PitchFinder, PitchHead, finder
 from onball.onnx_export import export
 from onball.pitch import FLIP, POINTS, STRIDE, PitchPath, marks, points
 from onball.runtime import load
@@ -53,6 +53,12 @@ def places(s, i):
 def inside(at):
     ok = (at > -0.5).all(1) & (at < [FRAME_W - 0.5, FRAME_H - 0.5]).all(1)
     return np.where(ok[:, None], at, np.nan)
+
+
+def shown_with_points(data, sim, name):
+    """The pictures of a prepared match, each as its jpeg and the pixels of the marked points."""
+    s, folder = scene(data, data / "real", sim / "set", name), data / "real/prepared" if name >= 800 else sim / "prep"
+    return [(raw, places(s, i)) for i, raw in shown(folder, name)]
 
 
 def another(rng):
@@ -148,17 +154,21 @@ class Grounds:
         self.files, self.net = [np.load(f) for f in sorted(Path(folder).glob("*[0-9].npz"))], net
         self.files = [{k: z[k] for k in ("blob", "ends", "at")} for z in self.files]
 
+    def one(self, rng):
+        """A picture (BGR) and its points; half of them mirrored."""
+        z = self.files[rng.integers(len(self.files))]
+        k = rng.integers(len(z["ends"]))
+        img, at = cv2.imdecode(z["blob"][z["ends"][k - 1] if k else 0:z["ends"][k]], 1), z["at"][k]
+        if rng.random() < 0.5:
+            img, at = img[:, ::-1], at[FLIP] * [-1, 1] + [FRAME_W - 1, 0]
+        return img, at
+
     @torch.no_grad()
     def batch(self, many, rng):
         images, places = [], []
         for _ in range(many):
-            z = self.files[rng.integers(len(self.files))]
-            k = rng.integers(len(z["ends"]))
-            img = cv2.imdecode(z["blob"][z["ends"][k - 1] if k else 0:z["ends"][k]], 1)[..., ::-1]
-            at = z["at"][k]
-            if rng.random() < 0.5:
-                img, at = img[:, ::-1], at[FLIP] * [-1, 1] + [FRAME_W - 1, 0]
-            images.append(img.transpose(2, 0, 1))
+            img, at = self.one(rng)
+            images.append(img[..., ::-1].transpose(2, 0, 1))
             places.append(at)
         layers = self.net.body(self.net.norm(torch.from_numpy(np.stack(images)).float() / 255))
         return list(layers[2:]), torch.from_numpy(np.float32(places))
@@ -212,10 +222,10 @@ def train(folder, out, minutes, batch, lr, matches=None, start=None, grounds=Non
     torch.save(head.state_dict(), out)
 
 
-def join(finder, head):
+def join(eyes, head):
     """The finder with its new answer, from two files of weights."""
     net = PitchFinder().eval()
-    net.load_state_dict(torch.load(finder, weights_only=True) |
+    net.load_state_dict(torch.load(eyes, weights_only=True) |
                         {f"pitch.{k}": v for k, v in torch.load(head, weights_only=True).items()})
     return net
 
@@ -274,6 +284,9 @@ def main():
     three = sub.add_parser("join")
     for name in ("finder", "head", "out"):
         three.add_argument(name, type=Path)
+    five = sub.add_parser("export")
+    five.add_argument("weights", type=Path, help="of training.train_both")
+    five.add_argument("out", type=Path)
     four = sub.add_parser("measure")
     four.add_argument("net", type=Path)
     four.add_argument("--data", type=Path, required=True)
@@ -291,6 +304,8 @@ def main():
         return train(a.folder, a.out, a.minutes, a.batch, a.lr, a.matches, a.start, grounds)
     if a.what == "join":
         return export(join(a.finder, a.head), a.out)
+    if a.what == "export":
+        return export(finder(torch.load(a.weights, weights_only=True)).eval(), a.out)
     if a.what == "measure":
         net = load(a.net, "cpu", 1)
         for name in a.halves:
@@ -304,9 +319,7 @@ def main():
     for job, names in (("check", CHECK), ("train", REAL + SIM)):
         jobs = []
         for name in names:
-            s = scene(a.data, a.data / "real", a.sim / "set", name)
-            folder = a.data / "real/prepared" if name >= 800 else a.sim / "prep"
-            pictures = [(name, raw, places(s, i), None) for i, raw in shown(folder, name)]
+            pictures = [(name, *p, None) for p in shown_with_points(a.data, a.sim, name)]
             if job == "check":
                 jobs += pictures[::4]
                 continue
