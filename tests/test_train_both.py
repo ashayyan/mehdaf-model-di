@@ -24,6 +24,21 @@ def test_painted_and_real_pictures_teach_the_pitch(tmp_path):
     assert 8 < sum(np.isfinite(at).any() for _, at in seen) < 32
 
 
+def test_pictures_with_a_known_camera_teach_the_pitch(tmp_path):
+    seen, at = np.full((2, 360, 640, 3), 90, np.uint8), np.full((2, POINTS, 2), np.nan)
+    at[1, 7] = 300, 200
+    t.train_pitch.keep(tmp_path / "ground.npz", [cv2.imencode(".jpg", x)[1] for x in seen], at)
+    jobs = t.train_pitch.kept(tmp_path)
+    assert len(jobs) == 2 and np.isnan(jobs[0][1]).all() and tuple(jobs[1][1][7]) == (300, 200)
+    assert cv2.imdecode(jobs[1][0], 1).shape == (360, 640, 3)
+    (tmp_path / "painted").mkdir()
+    store(tmp_path / "painted", 0, 2)
+    nowhere = np.full((POINTS, 2), np.nan)
+    marked = [(jobs[1][0], np.where(np.arange(POINTS)[:, None] < 40, (320, 180), nowhere))]
+    many = [np.isfinite(at).any() for _, (_, at) in zip(range(60), t.Pitches(tmp_path / "painted", [(jobs[0][0], nowhere)], 0, marked))]
+    assert 30 < sum(many) < 57                                     # painted and known ones show the pitch, the rest does not
+
+
 def test_the_eyes_learn_from_the_pitch_too():
     torch.manual_seed(0)
     net = PitchFinder()

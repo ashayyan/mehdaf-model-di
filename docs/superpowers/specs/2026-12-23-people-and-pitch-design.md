@@ -84,6 +84,37 @@ puts many marks several metres beside their places there, and no camera fits the
 the true places of the points it finds a camera in all six lost images that were tried, 2 to 3 m off. Next: painted and real
 pictures that lean. These halves are no longer unseen for the pitch and the people after this.
 
+## Version 4: pitches that lean, and Saudi matches
+
+What changed in the finder's training:
+
+- Two in five painted pitches lean, by up to 30 degrees; one in five real training pictures is tilted.
+- 532 still pictures of six Saudi clips. D-FINE-X (Apache-2.0) proposed the people and the ball, and the labels were
+  corrected by eye. It only makes labels and is not shipped. Two clips from other stadiums were kept out.
+
+What changed in the engine: before it follows the camera, it looks at 48 pictures of the video and learns one place of the
+camera and one size of the pitch. After that only the direction and the zoom can change. This needs one camera in one place.
+
+| | Version 3 | Version 4 |
+|---|---|---|
+| 0952 / 0953: images without a camera | 43% / 11% | 5% / 0% |
+| 0952 / 0953: players off, median | 0.93 / 1.76 m | 0.82 / 0.35 m |
+| 0950-0953: keepers known as keepers | 89, 93, 49, 96% | 93, 92, 93, 98% |
+| 0950-0953: people outside put in a team | 14, 20, 49, 16% | 7, 6, 11, 5% |
+| 0950-0953: referee known as referee | 85, 86, 73, 50% | 93, 90, 62, 47% |
+| 0950-0953: actions, F1 within 0.5 s / 1 s | 0.499 / 0.553 | 0.497 / 0.555 |
+| Al-Wehda / Al-Arabi: people that get a box | 70 / 78% | 79 / 77% |
+| Al-Wehda / Al-Arabi: ball, first choice right | 23 / 69% | 40 / 71% |
+
+The two clips' pitch, with the ground learned: within 1 m in all pictures, against 55 and 90% for a finder that had
+learned leaning pitches but no Saudi pictures.
+
+Worse than before: the referee in 0952 and 0953. Not solved: people smaller than 12 pixels (about 40% found) and people who
+overlap (about half).
+
+Tried, not taken: a second look at the far side at double size. It finds 80 to 83% of the people under 16 pixels instead
+of 58 to 68%, but adds false boxes and costs four looks instead of one. It would need its own training.
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.

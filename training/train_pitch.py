@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 import torch
 
+from onball.engine import look_around
 from onball.nets import Locator, PitchFinder, PitchHead, finder
 from onball.onnx_export import export
 from onball.pitch import FLIP, POINTS, STRIDE, PitchPath, marks, points
@@ -61,10 +62,25 @@ def shown_with_points(data, sim, name):
     return [(raw, places(s, i)) for i, raw in shown(folder, name)]
 
 
+def keep(file, pictures, at):
+    """Store pictures (jpeg bytes) of a ground whose camera is known, with the pixels of the marked points (n, POINTS, 2)."""
+    np.savez(file, seen=np.concatenate([np.ravel(x) for x in pictures]), ends=np.cumsum([np.size(x) for x in pictures]), at=np.float32(at))
+
+
+def kept(folder):
+    """The pictures of all files that keep() wrote into a folder, like shown_with_points()."""
+    out = []
+    for f in sorted(Path(folder).glob("*.npz")):
+        z = np.load(f)
+        out += zip(np.split(z["seen"], z["ends"][:-1]), z["at"].astype(float))
+    return out
+
+
 def another(rng):
     """Another zoom, side and camera angle: the 3x3 matrix that moves the picture, and whether it mirrors it.
 
-    One in three keeps its size and angle. One in fifteen is a close-up, with little or nothing to see of the pitch.
+    One in three keeps its size and angle. One in five leans, as views do that are cut out of a wide one. One in fifteen is
+    a close-up, with little or nothing to see of the pitch.
     """
     size = np.array([FRAME_W, FRAME_H])
     corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]]) * size
@@ -74,7 +90,7 @@ def another(rng):
     corner = rng.uniform(np.minimum(0, size - part), np.maximum(0, size - part))
     source = corner + corners / zoom
     if zoom != 1 and rng.random() < 0.6:
-        lean = np.radians(rng.normal(0, 3))
+        lean = np.radians(rng.normal(0, 3) if rng.random() < 0.5 else rng.uniform(-28, 28))
         turn = np.array([[np.cos(lean), np.sin(lean)], [-np.sin(lean), np.cos(lean)]])
         middle = source.mean(0)
         source = (source - middle) @ turn + middle + rng.uniform(-0.12, 0.12, (4, 2)) * part
@@ -244,17 +260,17 @@ def compare(camera, s, i):
 
 
 def measure(net, video, s, runs=8, length=48):
-    """Follow a few runs of images of a video, as the engine would.
+    """Learn the ground of a video, then follow a few runs of its images, as the engine would.
 
     Returns metres off for players and lines, and the numbers of images with an answer and of all.
     """
-    cap, off, said, path = cv2.VideoCapture(str(video)), [], 0, PitchPath()
+    cap, off, said, path = cv2.VideoCapture(str(video)), [], 0, PitchPath(look_around(video, net))
     for start in (np.arange(runs) + 0.5) / runs * len(s.window):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(start))
         cameras = []
         for a in range(0, length, 8):
             images = [cap.read()[1][..., ::-1].copy() for _ in range(8)]
-            heats = net(np.stack(images).transpose(0, 3, 1, 2).astype(np.float32) / 255)[3]
+            heats = net({"image": np.stack(images).transpose(0, 3, 1, 2).astype(np.float32) / 255})[3]
             cameras += path.add(heats, images, [a + k == 0 for k in range(8)])
         cameras += path.finish()
         off += [compare(c, s, i) for i, c in enumerate(cameras, int(start)) if c]

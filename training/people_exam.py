@@ -162,7 +162,8 @@ class Camera:
 def whole(video, locator, store):
     """The engine's own way through a whole half: (ids, boxes, looks) and the camera or None of each image."""
     if not store.exists():
-        scan = engine._Scan(load(locator, "cpu", threads=1), lambda x: [np.zeros((len(x["crop"]), 1))], 1)
+        net = load(locator, "cpu", threads=1)
+        scan = engine._Scan(net, lambda x: [np.zeros((len(x["crop"]), 1))], 1, engine.look_around(video, net))
         with VideoReader(video) as v:
             frames = v.frames()
             while images := [image for _, image in islice(frames, engine.BATCH)]:

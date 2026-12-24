@@ -82,6 +82,9 @@ def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypa
         """Knows the camera from the second look on, and three images late."""
         seen = said = 0
 
+        def __init__(self, ground):
+            assert ground == "ground of v.mp4"
+
         def add(self, heats, images, cuts):
             assert not any(cuts)
             self.seen += len(images)
@@ -100,6 +103,7 @@ def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypa
     monkeypatch.setattr(people_exam, "load", lambda *a, **k: net)
     monkeypatch.setattr(people_exam, "VideoReader", Video)
     monkeypatch.setattr(people_exam.engine, "PitchPath", Pitch)
+    monkeypatch.setattr(people_exam.engine, "look_around", lambda video, locator: "ground of " + video)
     first = whole("v.mp4", "l.onnx", tmp_path / "s.npz")
     monkeypatch.setattr(people_exam, "load", None)                 # the second time it is only read
     for seen, found in (first, whole("v.mp4", "l.onnx", tmp_path / "s.npz")):

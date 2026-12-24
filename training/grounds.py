@@ -31,7 +31,8 @@ def camera(rng):
     q = np.zeros(13)
     q[:3] = x / UNIT, y / UNIT, np.log(high / UNIT)
     q[ASIDE], q[DOWN] = np.arctan2(*aim), np.arctan2(high, np.hypot(*aim))
-    q[LEAN], q[ZOOM] = rng.normal(0, 0.02), rng.uniform(np.log(1.1), np.log(4.5))
+    q[LEAN] = rng.normal(0, 0.04) if rng.random() < 0.6 else rng.uniform(-0.52, 0.52)     # cut out of a wide view it leans
+    q[ZOOM] = rng.uniform(np.log(1.1), np.log(4.5))
     q[7:9], q[9], q[10] = rng.normal(0, 0.04, 2), rng.normal(0, 0.025), rng.normal(0, 0.005)
     q[11:] = long, wide
     return q

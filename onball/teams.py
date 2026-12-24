@@ -20,17 +20,21 @@ SURE = 0.6
 WIDE = 10
 SHIRT, SHORTS = (0.22, 0.5), (0.5, 0.68)       # from the top of the box down, in box heights
 SMALL = 300                                    # pixels; divided by the height of the box
-# How shirt and shorts of one team differ from player to player and from image to image, learned from five real halves and
-# simulated matches. Times this, all differences are about one, and those of light, which change all colours, count least.
-EVEN_OUT = np.array([[0.1045, 0, 0, 0, 0, 0],
-                     [0.0254, 0.1548, 0, 0, 0, 0],
-                     [-0.0127, 0.0789, 0.1662, 0, 0, 0],
-                     [-0.0215, -0.0086, -0.0125, 0.1597, 0, 0],
-                     [-0.0137, -0.0609, 0.0078, 0.0422, 0.1750, 0],
-                     [-0.0020, -0.0259, -0.0587, -0.0138, 0.1196, 0.1973]])
-USUAL = np.array([50, -29, 27, 10, 0, 0]), np.array([8.5, 8.5, 12, 2, 25, 15])   # ground, smallness, place: middle, spread
-LOOK_FINEST, LOOK_APART = 0.8, 2.6             # as FINEST and APART, in units of EVEN_OUT: four real halves, whole or in pieces
-                                               # of 3 minutes, had 3.0 to 4.5; one team with keepers and referee mostly 0 to 2.3, seldom 3
+DUSK = 0.02            # added to linear red, green and blue before the logarithm: below it a camera shows only noise
+# How shirt and shorts of one team, as logarithms of linear red, green and blue, differ from player to player and from image to
+# image: learned from real halves. Times this all differences are about one, and those of light, which moves all six by the
+# same step, count least.
+EVEN_OUT = np.array([[6.42, -7.84, 1.81, -3.34, 3.76, -0.56],
+                     [0, 4.63, -5.27, -0.16, -2.40, 2.92],
+                     [0, 0, 3.98, 0.63, -0.20, -1.21],
+                     [0, 0, 0, 5.15, -5.92, 0.96],
+                     [0, 0, 0, 0, 3.82, -3.34],
+                     [0, 0, 0, 0, 0, 2.75]])
+USUAL = np.array([-2.4, -1.6, -2.4, 10, 0, 0]), np.array([0.35, 0.35, 0.35, 2, 25, 15])      # ground, smallness, place
+LOOK_FINEST, LOOK_WIDEST = 0.7, 3.0            # smallest and largest spread, in units of EVEN_OUT
+LOOK_APART = 3.2                               # as APART: six real halves had 3.9 to 9.4, and 3 minutes of them 3.3
+                                               # and more; one team with keepers and referee mostly 0 to 2.9, but at times up to 5
+BELIEF, LOOKS = 0.2, 200                       # how much of the usual spread stays, and how many looks the common one is worth
 STIFF = 0.05                                   # holds back how much colours shift with the light
 MOST, ENOUGH = 6000, 8                         # looks that are used, and of one player if there are many of them
 VIEWS = 4.0                                    # many looks at one player tell no more than so many independent ones
@@ -108,7 +112,7 @@ class TeamModel:
     """
 
     def __init__(self):
-        self.centres = None    # (2, 3 or 6) in weighted Lab, A first; None as long as there are not two teams
+        self.centres = None    # (2, 3 or 6) in the units of _space(), A first; None as long as there are not two teams
 
     @staticmethod
     def _space(colours, places=None):
@@ -117,15 +121,10 @@ class TeamModel:
         colours = colours.reshape(-1, WIDE if colours.shape[-1:] == (WIDE,) else 3)
         if colours.shape[1] == 3:
             return colours * (LIGHT, 1, 1), np.zeros((len(colours), 0))
-        light = colours[:, 6:] if places is None else np.c_[colours[:, 6:], np.reshape(places, (-1, 2))]
-        n = light.shape[1]
-        return colours[:, :6] @ EVEN_OUT.T, (light - USUAL[0][:n]) / USUAL[1][:n]
-
-    def _parts(self, x, centres, spread, share, even):
-        """Density of A, of B and of the others at each colour."""
-        d = ((x[:, None] - centres) ** 2 / spread).sum(2)
-        crowd = np.exp(-d / 2) / np.sqrt((2 * np.pi) ** x.shape[1] * spread.prod(-1))
-        return np.concatenate([crowd, np.full((len(x), 1), even)], 1) * share
+        shirt, shorts, ground = (logs(colours[:, k:k + 3]) for k in (0, 3, 6))
+        seen_in = np.c_[ground, colours[:, 9:], np.zeros((len(colours), 0)) if places is None else np.reshape(places, (-1, 2))]
+        n = seen_in.shape[1]
+        return np.c_[shirt, shorts] @ EVEN_OUT.T, (seen_in - USUAL[0][:n]) / USUAL[1][:n]
 
     def fit(self, colours, places=None, tracks=None):
         """Find the two teams among the shirts. Leaves them unknown if there are not two clear ones.
@@ -146,43 +145,39 @@ class TeamModel:
             x, light, same = x[some], light[some], None if same is None else same[some]
         if same is not None:
             same = np.unique(same, return_inverse=True)[1]
-        finest, apart = (LOOK_FINEST, LOOK_APART) if wide else (FINEST, APART)
-        even = 1 / np.prod((np.ptp(np.percentile(x, (1, 99), 0), 0) if wide else np.ptp(x, 0)) + 1)
+        limits = _round if wide else _straight
+        even = -np.log((np.ptp(np.percentile(x, (1, 99), 0), 0) if wide else np.ptp(x, 0)) + 1).sum()
         for _ in range(12):                    # from several starts, because a start may end in a poor place
             first = x[rng.integers(len(x))]
             away = ((x - first) ** 2).sum(1) + 1e-9
             centres = np.array([first, x[rng.choice(len(x), p=away / away.sum())]])
-            spread, share = x.var(0) / 4 + finest ** 2, np.array([(1 - OTHERS) / 2, (1 - OTHERS) / 2, OTHERS])
+            spread, share = [np.diag(x.var(0) / 4 + (1 if wide else FINEST ** 2))] * 2, np.array([(1 - OTHERS) / 2] * 2 + [OTHERS])
             shift, still = np.zeros((light.shape[1], x.shape[1])), x           # still: the colours in the same light
             for turn in range(60):
-                parts = self._parts(still, centres, spread, share, even)
-                if same is not None and turn >= EARLY[0]:
-                    parts, fits = _by_track(parts / share, same, share)
-                else:
-                    total = parts.sum(1)
-                    parts, fits = parts / total[:, None], np.log(total).mean()
+                fits = _fits(still, centres, [root_of(s) for s in spread], even)
+                parts, good = _by_track(fits, same if turn >= EARLY[0] else None, share)
                 count = parts.sum(0) + 1e-9
                 if wide and turn >= EARLY[0]:
                     shift = _shift(x, light, parts[:, :2])
                     still = x - light @ shift
                 centres = parts[:, :2].T @ still / count[:2, None]
-                squares = np.array([parts[:, k] @ (still - centres[k]) ** 2 for k in (0, 1)])
-                spread = np.maximum(squares.sum(0) / count[:2].sum(), finest ** 2)
-                if turn >= EARLY[1]:           # first one spread for both, so that no team swallows the other
-                    spread = np.maximum(np.clip(squares / count[:2, None], spread / UNEVEN, spread * UNEVEN), finest ** 2)
+                squares = [(p[:, None] * (still - c)).T @ (still - c) for p, c in zip(parts.T, centres)]
+                spread = limits(squares, count, turn >= EARLY[1])
                 share = np.maximum(count / count.sum(), 0.02)
                 share /= share.sum()
-            if share[:2].min() >= SMALLEST and fits > best:
-                best, found = fits, (centres, spread, share, even, shift)
+            if share[:2].min() < SMALLEST:
+                continue
+            if good > best:
+                best, found = good, (centres, np.array(spread), np.array([root_of(s) for s in spread]), share, shift)
         if best > -np.inf:
-            centres, spread, share, even, shift = found
-            if ((centres[0] - centres[1]) ** 2 / spread.mean(0)).sum() >= apart ** 2:
+            centres, spread, roots, share, shift = found
+            if np.linalg.norm((centres[0] - centres[1]) @ root_of(spread.mean(0))) >= (LOOK_APART if wide else APART):
                 # Letters go by colour, not by who is seen more, so that every run on a match gives the same ones.
-                one, two = (centres @ np.linalg.inv(EVEN_OUT).T)[:, :3] * (LIGHT, 1, 1) if wide else centres
+                one, two = _lab((centres @ np.linalg.inv(EVEN_OUT).T)[:, :3]) * (LIGHT, 1, 1) if wide else centres
                 most = np.abs(one - two).argmax()
                 order = [0, 1] if one[most] > two[most] else [1, 0]
                 self.centres, self.shift = centres[order], shift
-                self.rest = spread[order], share[[*order, 2]], even
+                self.rest = roots[order], share[[*order, 2]], even
         return self
 
     def still(self, colours, places=None):
@@ -199,7 +194,8 @@ class TeamModel:
         ok = np.isfinite(x).all(1)
         x = x[ok]
         shades = [(self.centres + DARK) * dim - DARK for dim in DIMMER] if x.shape[1] == 3 else [self.centres]
-        parts = np.max([self._parts(x, centres, *self.rest) for centres in shades], 0)
+        roots, share, even = self.rest
+        parts = np.exp(np.max([_fits(x, centres, roots, even) for centres in shades], 0)) * share
         out[ok] = parts[:, :2] / parts.sum(1, keepdims=True)
         return out
 
@@ -212,6 +208,55 @@ class TeamModel:
         chances = self.chances(colour)
         best = int(chances.argmax())
         return ("AB"[best] if chances[best] >= SURE else None), float(chances[best])
+
+
+def logs(lab):
+    """Logarithm of linear red, green and blue: weaker light takes the same off all of them, whatever the shirt."""
+    rgb = np.clip(cv2.cvtColor(np.nan_to_num(lab).astype(np.float32)[None], cv2.COLOR_LAB2RGB)[0], 0, 1) if len(lab) else lab
+    linear = np.where(rgb > 0.04045, ((rgb + 0.055) / 1.055) ** 2.4, rgb / 12.92)
+    return np.where(np.isfinite(lab).all(1)[:, None], np.log(linear + DUSK), np.nan)
+
+
+def _lab(colours):
+    """The way back from logs()."""
+    linear = np.clip(np.exp(colours) - DUSK, 0, 1)
+    rgb = np.where(linear > 0.0031308, 1.055 * linear ** (1 / 2.4) - 0.055, linear * 12.92)
+    return cv2.cvtColor(rgb.astype(np.float32)[None], cv2.COLOR_RGB2LAB)[0]
+
+
+def root_of(spread):
+    """What to multiply differences by, so that their length is told in units of the spread (k, k)."""
+    return np.linalg.cholesky(np.linalg.inv(spread))
+
+
+def how_well(x, centre, root):
+    """Logarithm of the density of a crowd at each colour."""
+    away = (x - centre) @ root
+    return np.log(np.diag(root)).sum() - ((away ** 2).sum(1) + x.shape[1] * np.log(2 * np.pi)) / 2
+
+
+def _fits(x, centres, roots, even):
+    """Logarithm of the density of A, of B and of the others at each colour."""
+    return np.stack([*(how_well(x, c, r) for c, r in zip(centres, roots)), np.full(len(x), even)], 1)
+
+
+def _straight(squares, count, own):
+    """The spreads of shirts alone: each colour channel for itself. First one for both, so that no team swallows the other."""
+    squares = np.array([np.diag(s) for s in squares])
+    spread = np.maximum(squares.sum(0) / count[:2].sum(), FINEST ** 2)
+    if own:
+        spread = np.maximum(np.clip(squares / count[:2, None], spread / UNEVEN, spread * UNEVEN), FINEST ** 2)
+    return [np.diag(s) for s in np.broadcast_to(spread, squares.shape)]
+
+
+def _round(squares, count, own):
+    """The spreads of looks: colours of shirt and shorts change together, much more in some ways than in others."""
+    both = sum(squares) / count[:2].sum()
+    out = []
+    for spread in ([(s + LOOKS * both) / (c + LOOKS) for s, c in zip(squares, count)] if own else [both]):
+        size, way = np.linalg.eigh(spread)
+        out.append(way * np.clip((1 - BELIEF) * size + BELIEF, LOOK_FINEST ** 2, LOOK_WIDEST ** 2) @ way.T)
+    return out if own else out * 2
 
 
 def _shift(x, light, parts):
@@ -238,14 +283,17 @@ def _some(tracks, rng, most):
     return np.sort(order[chosen[at[order]]])
 
 
-def _by_track(densities, same, share):
-    """Chance of A, B and others for each look when all looks at one player count together, and how well all fits."""
-    fits = np.log(densities + 1e-300)
-    fits = np.logaddexp(fits, fits[:, 2:] - FLOOR)
-    count = np.bincount(same)
-    weight = np.minimum(count, VIEWS) / count
-    fits = np.stack([np.bincount(same, f) for f in fits.T], 1) * weight[:, None] + np.log(share)
+def _by_track(fits, same, share):
+    """Chance of A, B and others for each look, and how well all fits. With `same` all looks at one player count together."""
+    if same is None:
+        fits, weight, number = fits + np.log(share), 1, len(fits)
+    else:
+        fits, number = np.logaddexp(fits, fits[:, 2:] - FLOOR), len(fits)
+        count = np.bincount(same)
+        weight = np.minimum(count, VIEWS) / count
+        fits = np.stack([np.bincount(same, f) for f in fits.T], 1) * weight[:, None] + np.log(share)
     top = fits.max(1)
     parts = np.exp(fits - top[:, None])
     total = parts.sum(1)
-    return (parts / total[:, None])[same], ((np.log(total) + top) / weight).sum() / len(same)
+    parts = parts / total[:, None]
+    return parts if same is None else parts[same], ((np.log(total) + top) / weight).sum() / number

@@ -18,61 +18,74 @@ made up.*
 six times out of seven, but hardly any shots yet. Use it to find moments for you to check. Your answers make it better, see
 [Training](#training).
 
-Measured on two real matches that it had never seen (100 minutes, 1,933 actions; a hit is the right action within one
-second):
+Measured on two real matches that it did not learn from (100 minutes, 1,933 actions; a hit is the right action within one
+second). Earlier versions were measured on them too:
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 72% | 71% | 1282 |
-| Carry | 47% | 48% | 326 |
-| Tackle | 24% | 21% | 92 |
-| Interception | 22% | 9% | 128 |
-| Clearance | 12% | 9% | 33 |
-| Shot | 3% | 3% | 29 |
+| Pass | 72% | 70% | 1282 |
+| Carry | 48% | 55% | 326 |
+| Tackle | 23% | 22% | 92 |
+| Interception | 23% | 8% | 128 |
+| Clearance | 9% | 6% | 33 |
+| Shot | 7% | 7% | 29 |
 | Block | 0% | 0% | 33 |
 | Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 93% | 86% | 65% |
-| Short, medium or long | 63% | 70% | 50% |
-| Did it work | 94% | 84% | 84% |
+| Which team | 91% | 87% | 66% |
+| Short, medium or long | 64% | 68% | 51% |
+| Did it work | 93% | 83% | 86% |
 | Corner, throw-in, free kick or open play | 96% | 95% | 95% |
 
 The last two are no better than always giving the most common answer. Asked for the right action within half a second,
-the model scores 0.50 (F1). The version before it scored 0.47, and the first one, which had only seen simulated matches, 0.32.
+the model scores 0.50 (F1), like the version before it. The first one, which had only seen simulated matches, scored 0.32.
 
 **Who is who, and where.** The same two matches, one picture in ten of all 100 minutes:
 
 | | First match | Second match |
 |---|---|---|
-| Players that get a box (300 pictures of each) | 92% | 95% |
+| Players that get a box (300 pictures of each) | 92% | 96% |
 | Players put in the right team | 98% | 98% |
-| Keepers known as keepers | 91% | 73% |
-| Referee known as the referee | 86% | 60% |
-| People beside the pitch wrongly put in a team | 17% | 32% |
-| Pictures in which the pitch is not found | 1% | 27% |
-| A player's place on the map is typically off by | 0.4 m | 0.9 to 1.8 m |
+| Keepers known as keepers | 93% | 96% |
+| Referee known as the referee | 91% | 53% |
+| People beside the pitch wrongly put in a team | 7% | 8% |
+| Pictures in which the pitch is not found | 0% | 2% |
+| A player's place on the map is typically off by | 0.2 to 0.3 m | 0.4 to 0.8 m |
 
-In the second match the picture leans by about 25 degrees when the camera looks at a goal. The app has not learned such
-views yet and often finds no pitch there. Then those moments have no place on the map, and it cannot tell keepers, referee
-and people beside the pitch well either. The main camera of a television broadcast rarely leans like that. The ball could
-not be measured here, because its place is not published for these matches.
+In the second match the picture leans by about 25 degrees when the camera looks at a goal. The version before this one
+often found no pitch there (27% of the pictures). The referee of that match is still the weak point: about every second
+time the referee is put in a team. The ball could not be measured here, because its place is not published for these matches.
+
+**Saudi matches (SAFF+).** Two clips from stadiums that it had never seen. People and ball were marked by a stronger, slower
+network and corrected by eye, in still pictures:
+
+| | Al-Wehda | Al-Arabi |
+|---|---|---|
+| People on the pitch that get a box | 85% | 88% |
+| Boxes around nobody, for each picture | 0.9 | 1.6 |
+| The first guess for the ball is right | 40% (of 35 pictures) | 71% (of 77) |
+| Pitch lines within 1 m of their true place | all pictures | all pictures |
+
+Players far away, players who overlap, and people beside the pitch are missed most. The actions were not measured on Saudi
+matches yet.
 
 Three limits of these measurements:
 
 - The matches come from one data set, filmed in Japan by a fixed camera that sees the whole pitch. A computer cut a
   moving view out of that, like a cameraman would. Television pictures can look different.
-- Other stadiums, cameras and shirts were not measured. Expect less there.
-- It learned from six real matches of the same data set, and two more set its limits. That is little: shots and saves
-  are rare in them.
+- The actions were not measured in other stadiums, with other cameras or shirts. Expect less there. The app takes it that
+  one camera stays in one place; a broadcast that cuts between cameras does not suit it yet.
+- It learned the actions from six real matches of the same data set, and two more set its limits. That is little: shots and
+  saves are rare in them. Only the part that finds people, ball and pitch also learned from six short Saudi clips.
 
 On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.62 within half a second, a little
 less than the first version (0.67).
 
-Speed: on 4 processor cores without a graphics card it worked 4 times faster than the video plays, so 90 minutes take
-about 22. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
-those from the processor before it uses the card.
+Speed: on 4 processor cores without a graphics card it worked 3 times faster than a Saudi clip in full HD plays, so 90
+minutes take about 30. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from
+a card with those from the processor before it uses the card.
 
 ## Start on Windows
 
@@ -171,7 +184,7 @@ keep.
 
 ## What to expect
 
-- One steady main camera that follows play, as on television, suits it best. Replays and close-ups are not recognised as
+- One steady main camera that follows play from one place suits it best. Replays and close-ups are not recognised as
   such and can add actions that did not happen.
 - Players are followed while the camera sees them. After a cut, or when they leave the picture, the same player can get a
   new number. Teams are more reliable than players.
@@ -210,4 +223,5 @@ on videos that you may use.
 
 The networks learned from [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-v2) (Atom Scott and others,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Its videos were cut to a moving view and its labels were
-corrected and converted for this.
+corrected and converted for this. The finder also learned from 532 still pictures of six Saudi matches, from clips that the
+owner of this project provided. Those pictures are not part of this repository.

@@ -158,7 +158,7 @@ def with_pitch(setup, monkeypatch):
     class Path:
         """Answers three images late, as the real one may."""
 
-        def __init__(self):
+        def __init__(self, ground):
             self.said = 0
 
         def add(self, heats, images, new):
@@ -192,11 +192,35 @@ def test_with_a_pitch_every_event_has_its_place(setup, with_pitch, tmp_path):
         assert z["features"].shape == (SECONDS * FPS, 6) and z["features"][:, 3:].min() > 0.9
 
 
+def test_the_ground_is_learned_from_pictures_all_over_the_video(setup, with_pitch, monkeypatch):
+    path, models = setup
+    learned, given = [], []
+    monkeypatch.setattr(engine, "learn", lambda looks: learned.extend(looks) or "ground")
+    monkeypatch.setattr(engine, "APART", SECONDS / 9)
+    scan = engine._Scan
+    monkeypatch.setattr(engine, "_Scan", lambda *a: given.append(a[3]) or scan(*a))
+    said = analyse(path, models, device="cpu")
+    assert given == ["ground"] and len(learned) == 9 and said.error is None and said.done_s == pytest.approx(SECONDS)
+    assert all(heat.shape == (POINTS, 45, 80) and image.shape == (360, 640, 3) for heat, image in learned)
+    lamps = [image[2:8, 2:8].mean((0, 1)).round(-1).tolist() for _, image in learned]
+    assert len({tuple(x) for x in lamps}) > 1                      # not the same moment nine times
+    assert engine.look_around(path, engine.load(models / "locator.onnx", "cpu"), lambda: True) is None
+
+
+def test_a_finder_without_a_pitch_does_not_look_around(setup, monkeypatch):
+    path, models = setup
+    monkeypatch.setattr(engine, "learn", None)
+    assert analyse(path, models, device="cpu").events
+
+
 def test_the_parts_tell_each_other_what_they_know(monkeypatch):
     """The ball path gets the cameras, the pitch the cuts, and only a finder that sees the pitch gets the new boxes."""
     whole, cuts, cameras, given = [], [], [object() for _ in range(24)], []
 
     class Pitch:
+        def __init__(self, ground):
+            assert ground == "ground"
+
         def add(self, heats, images, new):
             cuts.extend(new)
             return cameras[len(cuts) - len(new):len(cuts)]
@@ -218,7 +242,7 @@ def test_the_parts_tell_each_other_what_they_know(monkeypatch):
     one[100:140, 200:300], two[200:300, 50:90] = WHITE, BLUE
     for heats in ([], [np.zeros((2, POINTS, 45, 80))]):
         seen = whole
-        scan = engine._Scan(lambda x: maps + heats, lambda x: [rng.random((len(x["crop"]), 6))], 6)
+        scan = engine._Scan(lambda x: maps + heats, lambda x: [rng.random((len(x["crop"]), 6))], 6, "ground")
         for images in ([one] * 8, [one] * 3 + [two] * 5, [two] * 8):
             scan.add(images)
         scan.finish()
