@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from training.finder_exam import cells, maps, pairs, tall, things
+from training.finder_exam import answers, cells, look, maps, pairs, tall, things
 from training.finder_material import teach, whole
 
 GRASS, SHIRT, SHADE = (60, 140, 70), (230, 230, 230), (30, 70, 35)
@@ -112,6 +112,18 @@ def test_answers_of_the_network_survive_being_kept():
     outputs[0][0, 0, 5, 7] = 0.5
     for a, b in zip(outputs, maps(*cells(*outputs))):
         np.testing.assert_allclose(a, b)
+
+
+def test_the_exam_reads_a_finder_that_marks_the_pitch_too(tmp_path, monkeypatch):
+    three = answer((100, 100, 120, 160, .9))
+    for more in ([], [np.ones((1, 51, 45, 80), np.float32)]):
+        net = lambda x: [np.repeat(o, len(x["image"]), 0) for o in [*three, *more]]
+        monkeypatch.setattr("onball.runtime.load", lambda *a, **k: net)
+        monkeypatch.setattr("training.scene.pictures", lambda video, which: (np.zeros((360, 640, 3), np.uint8) for _ in which))
+        look("locator.onnx", "video", np.arange(20, 30), tmp_path / "0850.npz")
+        said = answers(tmp_path / "0850.npz")
+        for a, b in zip(said(29), three):
+            np.testing.assert_allclose(a, b)
 
 
 def test_boxes_and_players_are_paired_by_their_feet():

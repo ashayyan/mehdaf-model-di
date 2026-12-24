@@ -55,7 +55,7 @@ def look(locator, video, which, store):
 
     def run():
         got = cells(*(o[:len(batch)] for o in net({"image": _tensor([p[..., ::-1] for _, p in batch] +
-                                                                   [batch[0][1]] * (BATCH - len(batch)))})))
+                                                                   [batch[0][1]] * (BATCH - len(batch)))})[:3]))
         for rows in got:
             rows[:, 0] = np.array([i for i, _ in batch])[rows[:, 0].astype(int)]
         out.append(got)
