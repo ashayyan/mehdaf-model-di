@@ -163,6 +163,17 @@ def test_nobody_is_put_in_a_team_when_both_wear_the_same():
     assert (roles == "keeper").sum() == 2
 
 
+def test_a_referee_in_nearly_the_clothes_of_a_team_is_known_because_there_is_only_one():
+    """He is in black, team b in dark blue. Its players differ a bit, so that some of them come near to black."""
+    images, who = match(2 * ONE)
+    own = np.random.default_rng(3).normal(0, 4, (27, 1))
+    for number, _, looks in images:
+        dark = np.isin(number, [*range(10, 20), 25])
+        looks[dark, :6] += np.subtract((24, 3, -14, 22, 2, -12), KITS["b"]) + own[number[dark]] * (1, 0, 0, 1, 0, 0)
+    role, team = shares(images, who, people(images, [Above()] * len(images)))
+    assert role[22] > 0.9 and role[:20].min() > 0.9 and team[:20].min() > 0.9, (role.round(2), team.round(2))
+
+
 def test_something_bright_at_a_goalpost_is_not_the_keeper():
     """Behind the net lies an orange bag, and it is the deepest of all; the finder is not sure of it."""
     images, who = match(ONE)

@@ -221,3 +221,17 @@ def test_teams_hold_in_low_sun_and_deep_shade():
         said = TeamModel().fit(every, tracks=np.arange(1440) // 12).all_chances(every)
         right = (said.argmax(1) == team).mean()
         assert max(right, 1 - right) > 0.97 and (said.max(1) > 0.6).mean() > 0.9, (seed, right)
+
+
+def test_two_dark_kits_in_dull_light_are_told_apart():
+    """Brown against dark grey, as in a match at dusk: near each other, but there are always two teams."""
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        lights = np.array([0.5, 0.55, 0.7]) * np.exp(rng.normal(0, 0.25, (1440, 1)))
+        team, tracks = np.repeat(np.arange(120) % 2, 12), np.arange(1440) // 12
+        one, other = ((104, 80, 68), (95, 74, 64)), ((97, 86, 88), (89, 80, 84))
+        every = np.where(team[:, None] == 0, *(np.c_[lit(shirt, lights, rng, 0.2), lit(shorts, lights, rng, 0.2),
+                                                     lit(GRASS, lights, rng), rng.normal(10, 2, 1440)] for shirt, shorts in (one, other)))
+        said = TeamModel().fit(every, tracks=tracks).all_chances(every)
+        right = (said.argmax(1) == team).mean()
+        assert max(right, 1 - right) > 0.9 and (said.max(1) > 0.6).mean() > 0.8, (seed, right)
