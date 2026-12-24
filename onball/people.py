@@ -1,0 +1,230 @@
+"""Who is who: players of the two teams, their keepers, the referee, people beside the pitch, and boxes with nobody in them.
+
+Clothes tell the teams (onball/teams.py). With a pitch (a camera that gives metres) places tell the rest: a keeper is who
+stays deepest at a goal, the referee is on the pitch in clothes of neither team, and the others are beside the lines. What
+keepers and referee wear is learned on the way, so that they are known wherever they go.
+"""
+import numpy as np
+
+from .schema import FPS, FRAME_H
+from .teams import FLOOR, LOOK_FINEST, SURE, VIEWS, WIDE, TeamModel
+
+SAMPLE_S = 0.4                 # seconds between the images that teach the clothes
+STEADY_S = 1.0                 # who somebody is, is told by so many seconds before and after too
+PITCH_SURE = 0.3               # a camera less sure than this is no camera
+LINE = -1.0                    # metres outside the lines from which on a man in neither shirt is a linesman, not the referee
+BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; behind the far line this much
+                               # earlier if the finder is unsure, because boxes of people who sit reach down into the pitch;
+                               # but never from the last number on
+FAINT, POST = 0.75, 0.82       # parts of the usual confidence of the finder: bends of lines, and goalposts, get less
+WARM = 20.0, 15.0              # paint is white, or blue in the shade; nothing that is more red or yellow (Lab a, b) is paint
+DEEP, OFTEN = 22.0, 0.7        # a keeper is this near to the goal line, and nearly always the deepest
+KEEPS = 15.0                   # metres from the goal line in which a keeper is usually found
+ALIKE, WIDEST = 4.0, 1.5       # colours nearer than this, in units of teams.EVEN_OUT, are the same clothes; largest spread
+STRANGE = 3.0                  # farther than this from both teams it is somebody else: of the players 3% are, of referees 80%
+FEW = 12                       # looks needed to learn what a keeper or the referee wears
+TURN = 30.0                    # metres times minutes that show that the teams have changed ends
+PART = 100000                  # boxes that are worked on at once, to need less memory
+A, B, KEEPER_A, KEEPER_B, REFEREE, OTHER = range(6)
+ROLES = np.array(["player", "player", "keeper", "keeper", "referee", ""], "U8")
+SHARES = np.array([0.4, 0.4, 0.1, 0.1, 0.05, 0.05], np.float32)
+
+
+def people(images, pitch=None, rate=FPS):
+    """Name everybody in every image.
+
+    images: (ids, boxes (K, 5), looks (K, WIDE)) of each image; ids and looks are those of tracks.Tracker.
+    pitch: for each image an object with to_metres(pixels) -> (k, 2), sure and size, or None where the pitch is not known.
+    Returns for each image (roles (K,), teams (K,), chances (K, 2)). Roles are player, keeper, referee, outside, nobody, or ""
+    if not known. Teams are 0 for A, 1 for B, -1 for neither or not known; chances are those of A and B.
+    """
+    count = [len(ids) for ids, *_ in images]
+    if not sum(count):
+        return [(np.zeros(0, "U8"), np.zeros(0, int), np.zeros((0, 2))) for _ in images]
+    image = np.repeat(np.arange(len(images)), count)
+    ids, boxes, looks = (np.concatenate([np.reshape(i[k], shape) for i in images])
+                         for k, shape in ((0, -1), (1, (-1, 5)), (2, (-1, WIDE))))
+    around = _Around(ids, image, STEADY_S * rate)
+    places, size = _places(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))
+    half = np.array(size) / 2
+    known = np.isfinite(places).all(1)
+    steady = around.mean(places)
+    beyond = np.abs(steady) - half                                     # metres outside the lines, NaN if not known
+    sure = around.mean(boxes[:, 4:])[:, 0]
+    sure = np.minimum(sure / np.median(sure), 1)
+    goal, bend = _spots(steady, size)
+    out = beyond.max(1)
+    beside = (out > BESIDE) | (steady[:, 1] - half[1] > np.maximum(BESIDE - DOUBT * (1 - sure), BENCH))
+    paint = ~(around.mean(looks[:, 1:3]) > WARM).any(1)
+    post = goal & (sure < POST)
+    thing = paint & (post | bend & (sure < FAINT))
+    lesson = (image % max(round(SAMPLE_S * rate), 1) == 0) & ~beside & ~thing
+
+    lit = np.clip(np.where(known[:, None], places, 0), -half - 5, half + 5)                # the light changes with the place
+    clothes = _Clothes(looks, lit if known.mean() > 0.5 else None, ids, lesson)
+    teams = clothes.chances()[:, :2]
+    x = places[:, 0] * _ends(places[:, 0], teams, image, rate)
+    depth = half[0] + np.stack([x, -x], 1)                             # A keeps the goal at 0, B the one at the other end
+    stranger = clothes.strange(around) > STRANGE
+    there = known & ~(out > 0) & ~thing & ~post
+    deepest = _deepest(there, depth, image, around)
+    for goal_of in (A, B):
+        seen = lesson & deepest[:, goal_of]
+        clothes.learn(KEEPER_A + goal_of, seen & stranger if (seen & stranger).sum() >= FEW else seen)
+    clothes.learn(REFEREE, lesson & stranger & (depth > DEEP).all(1), STRANGE * 1.1)
+
+    prior = np.tile(SHARES, (len(ids), 1))
+    prior[:, [KEEPER_A, KEEPER_B]] *= np.where(known[:, None], np.exp(-(np.nan_to_num(depth) / KEEPS) ** 2 / 2) * 3 + 1e-3, 1)
+    prior[:, [KEEPER_A, KEEPER_B]] *= ~(post[:, None] & (depth[:, ::-1] < DEEP))         # nor is a faint box at the other goal one
+    who = clothes.chances(around, prior)
+    role = np.where(who.max(1) > SURE / 1.5, ROLES[who.argmax(1)], "")
+    role[beside | (out > LINE) & np.isin(role, ["referee", ""])] = "outside"
+    role[thing & (bend | (role != "keeper"))] = "nobody"
+    chance = who[:, [A, B]] + who[:, [KEEPER_A, KEEPER_B]]
+    deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
+    guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
+    role[guess], chance[guess] = "keeper", deepest[guess] * SURE * (clothes.model.centres is not None)
+    chance[np.isin(role, ["referee", "outside", "nobody"])] = 0
+    team = np.where(chance.max(1) >= SURE, chance.argmax(1), -1)
+    cuts = np.cumsum(count)[:-1]
+    return list(zip(np.split(role, cuts), np.split(team, cuts), np.split(chance, cuts)))
+
+
+class Known:
+    """Stands in for a TeamModel in who.who_acts() when who.near_ball() was given the chances of people() as colours."""
+
+    @staticmethod
+    def chances(seen):
+        return np.array([0.5, 0.5]) if seen is None else np.asarray(seen, float)
+
+
+def _places(boxes, cuts, pitch):
+    """Metres of the feet in each box, NaN if not known, and the size of the pitch."""
+    feet, out = np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]], np.full((len(boxes), 2), np.nan, np.float32)
+    sizes = []
+    for camera, xy, to in zip(pitch, np.split(feet, cuts), np.split(out, cuts)):
+        if camera is not None and camera.sure >= PITCH_SURE and len(xy):
+            to[:] = camera.to_metres(xy)
+            sizes.append(camera.size)
+    out[boxes[:, 3] > FRAME_H - 4] = np.nan                            # the feet are below the picture
+    return out, np.median(sizes, 0) if sizes else (105.0, 68.0)
+
+
+def _spots(places, size):
+    """Whether each place is in a goal mouth, and whether it is on a round line: the finder sees people there who are not."""
+    x, y = np.abs(places).T
+    x = size[0] / 2 - x                                                # from the goal line
+    circle, arc = np.hypot(size[0] / 2 - x, y) - 9.15, np.hypot(x - 11, y) - 9.15
+    return (np.abs(x) < 4) & (y < 7.5), (np.abs(circle) < 2.5) | (np.abs(arc) < 2.5) & (x > 15)
+
+
+def _deepest(there, depth, image, around):
+    """Whether each one is nearly always the nearest to the goal of A, and to that of B, among those who are `there`."""
+    out = np.zeros(depth.shape, bool)
+    for goal_of in (A, B):
+        d = np.where(there, depth[:, goal_of], np.inf)
+        first = np.full(image.max() + 1, np.inf)
+        np.minimum.at(first, image, d)
+        out[:, goal_of] = around.mean(((d == first[image]) & (d < DEEP)).astype(float)[:, None])[:, 0] > OFTEN
+    return out
+
+
+def _ends(x, teams, image, rate):
+    """For each person 1 while team A defends the left goal (x below 0), and -1 while it defends the right one."""
+    n, minute = image.max() + 1, max(round(60 * rate), 1)
+    ahead = np.zeros((n, 2))
+    for t in (0, 1):
+        mine = np.isfinite(x) & (teams[:, t] > SURE)
+        seen = np.bincount(image[mine], minlength=n)
+        ahead[:, t] = np.where(seen > 1, np.bincount(image[mine], x[mine], minlength=n) / np.maximum(seen, 1), np.nan)
+    behind = np.nan_to_num(ahead[:, 1] - ahead[:, 0]) / minute         # A is behind B when it defends the left goal
+    behind = np.bincount(np.arange(n) // minute, behind)
+    best, came = np.array([behind[0], -behind[0]]), []
+    for b in behind[1:]:                                               # the likeliest course, with few changes
+        stay = best >= best[::-1] - TURN
+        came.append(stay)
+        best = np.where(stay, best, best[::-1] - TURN) + (b, -b)
+    at = [int(best.argmax())]
+    for stay in reversed(came):
+        at.append(at[-1] if stay[at[-1]] else 1 - at[-1])
+    return np.array([1, -1])[at[::-1]][image // minute]
+
+
+class _Around:
+    """Means over the images around each one in which the same person was seen."""
+
+    def __init__(self, ids, image, reach):
+        reach = int(reach)
+        key = ids.astype(np.int64) * (int(image.max()) + reach + 1) + image
+        self.order = np.argsort(key, kind="stable")
+        key = key[self.order]
+        self.first, self.last = np.searchsorted(key, key - reach), np.searchsorted(key, key + reach, "right")
+
+    def mean(self, values, most=1.0):
+        """Means of the values (N, k), NaN where none is known. most: times their number, but at most this many."""
+        there = np.isfinite(values).all(1)[self.order]
+        number, out = self._sum(there), np.empty(values.shape, np.float32)     # one column at a time: a match has a million rows
+        with np.errstate(invalid="ignore", divide="ignore"):
+            share = np.minimum(number, most) / number
+            for k in range(values.shape[1]):
+                out[self.order, k] = self._sum(np.where(there, values[self.order, k], 0)) * share
+        return out
+
+    def _sum(self, values):
+        total = np.concatenate([[0], np.cumsum(values, dtype=float)])
+        return total[self.last] - total[self.first]
+
+
+class _Clothes:
+    """What the teams, the keepers and the referee wear, all in the same light."""
+
+    def __init__(self, looks, places, ids, lesson):
+        self.model = TeamModel().fit(looks[lesson], None if places is None else places[lesson], ids[lesson])
+        self.fits = np.full((len(looks), 6), -np.inf, np.float32)      # logarithm of how well each one's clothes fit
+        if self.model.centres is None:
+            self.still = np.full((len(looks), 6), np.nan, np.float32)
+            self.fits[:, OTHER] = 0
+            return
+        self.still = np.concatenate([self.model.still(looks[a:a + PART], None if places is None else places[a:a + PART])
+                                     .astype(np.float32) for a in range(0, len(looks), PART)])
+        spread, _, even = self.model.rest
+        for team in (A, B):
+            self._put(team, self.model.centres[team], spread[team])
+        self.fits[:, OTHER] = np.log(even)
+
+    def _put(self, who, centre, spread):
+        self.fits[:, who] = -(((self.still - centre) ** 2 / spread).sum(1) + np.log(2 * np.pi * spread).sum()) / 2
+
+    def learn(self, who, rows, apart=0):
+        """Take the clothes that most of these rows share for those of `who`, if they are so far from those of the teams."""
+        x = self.still[rows]
+        x = x[np.isfinite(x).all(1)][:3000]
+        if len(x) < FEW:
+            return
+        near = [(np.linalg.norm(x - c, axis=1) < ALIKE).sum() for c in x[::max(len(x) // 200, 1)]]
+        centre = x[::max(len(x) // 200, 1)][int(np.argmax(near))]
+        for _ in range(3):
+            mine = x[np.linalg.norm(x - centre, axis=1) < ALIKE]
+            centre = np.median(mine, 0)
+        if len(mine) >= FEW and self._from_teams(centre[None])[0] >= apart:
+            self._put(who, centre, np.clip(mine.var(0), LOOK_FINEST ** 2, WIDEST ** 2))
+
+    def _from_teams(self, still):
+        """How far clothes are from those of the nearer team, in units of its spread."""
+        return np.sqrt(np.min([((still - c) ** 2 / s).sum(1) for c, s in zip(self.model.centres, self.model.rest[0])], 0))
+
+    def strange(self, around):
+        """The same for what each one wears over some images."""
+        return self._from_teams(around.mean(self.still)) if self.model.centres is not None else np.full(len(self.still), np.nan)
+
+    def chances(self, around=None, prior=SHARES):
+        """Chance (N, 6) that each one is A, B, a keeper, the referee or somebody else; `around` counts more images."""
+        with np.errstate(invalid="ignore"):
+            fits = np.logaddexp(self.fits, self.fits[:, OTHER:] - np.float32(FLOOR))
+        if around is not None:
+            fits = around.mean(fits, VIEWS)
+        with np.errstate(divide="ignore"):
+            fits += np.log(prior * np.isfinite(self.fits).any(0))
+        fits[np.isnan(fits).any(1)] = np.where(np.arange(6) == OTHER, 0, -np.inf)          # clothes not seen
+        fits = np.exp(fits - fits.max(1, keepdims=True))
+        return fits / fits.sum(1, keepdims=True)

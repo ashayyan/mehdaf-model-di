@@ -95,6 +95,17 @@ def test_events_come_back_whole_and_in_time_order(project, video):
     assert second == dict(e, id=second["id"], status="candidate")
 
 
+def test_events_of_an_older_version_get_the_new_fields(project, video):
+    """Projects from before the pitch was found know nothing about places and roles."""
+    project.add_events(video, [new_event("pass", 1, x=5.0)])
+    with project._lock, project._db:
+        project._db.execute("UPDATE event SET body=json_remove(body, '$.x_m', '$.y_m', '$.role')")
+    event, = project.events(video)
+    assert event["x"] == 5 and event["x_m"] is event["y_m"] is event["role"] is None
+    project.save_label(event["id"], video, event)
+    assert project.events(video, "confirmed")[0]["x_m"] is None
+
+
 def test_numpy_values_can_be_stored(project, video):
     project.add_events(video, [new_event("pass", np.float32(2.5), success=np.bool_(True), x=np.float32(3),
                                          probs={"pass": np.float32(0.5)})])

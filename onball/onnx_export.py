@@ -7,7 +7,7 @@ import torch
 
 def export(net, path):
     net = net.eval()
-    axes = {n: {0: "batch"} for n in net.inputs + net.outputs}
+    axes = {n: {0: "looks" if n == "pitch" else "batch"} for n in net.inputs + net.outputs}    # looks: one in EVERY images
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         torch.onnx.export(net, tuple(torch.zeros(s) for s in net.example), str(path), input_names=list(net.inputs),

@@ -60,3 +60,13 @@ def test_pictures_are_cut_around_known_false_alarms(tmp_path):
     seen = [spot for _, spot in zip(range(200), Pictures(tmp_path, True, hard=tmp_path / "hard.npy").picks(np.random.default_rng(0)))]
     share = np.mean([s[1] is not None for s in seen])
     assert 0.25 < share < 0.45 and {tuple(s[1]) for s in seen if s[1] is not None} == {(600, 300)}
+
+
+def test_the_finder_learns_people_as_small_as_a_far_camera_shows_them(tmp_path):
+    raw = cv2.imencode(".jpg", np.full((360, 640, 3), 90, np.uint8))[1]
+    person = np.array([[310, 160, 324, 196]], np.float32)
+    high = []
+    for seed in range(200):
+        on, box = Pictures(tmp_path, True).item(raw, None, person, np.ones(2, np.float32), None, np.random.default_rng(seed))[4:2:-1]
+        high += box[3][on[0] > 0].tolist()
+    assert min(high) < 0.55 * 36 and np.mean(np.array(high) < 0.7 * 36) > 0.15 and max(high) > 2 * 36

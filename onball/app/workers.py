@@ -64,7 +64,8 @@ class _Locator:
         if self.net is None:
             return None
         small = cv2.resize(picture, (FRAME_W, FRAME_H), interpolation=cv2.INTER_AREA)
-        found = decode(*self.net({"image": small.transpose(2, 0, 1)[None].astype(np.float32) / 255}))
+        out = self.net({"image": small.transpose(2, 0, 1)[None].astype(np.float32) / 255})
+        found = decode(*out, whole=len(out) > 3)         # as the engine does
         boxes = found[0]["players"]
         near = holder(ball, boxes)
         return None if near is None else tuple(float(v) for v in boxes[near][:4])
@@ -211,7 +212,7 @@ def team_colours(path, events, models):
     locator, colours = _Locator(models), {}
     with VideoReader(path) as video:
         for team in "AB":
-            mine = [e for e in events if e["team"] == team and e["x"] is not None]
+            mine = [e for e in events if e["team"] == team and e["x"] is not None and e["role"] is None]     # keepers dress otherwise
             shirts = []
             for e in sorted(mine, key=lambda e: -e["probs"].get("team", 0))[:SHIRTS]:
                 picture = video.at(round(e["time_s"] * FPS) / FPS, (FRAME_W, FRAME_H))

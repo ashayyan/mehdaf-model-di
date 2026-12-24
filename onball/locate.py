@@ -8,11 +8,21 @@ CENTRE = FRAME_W / 2, FRAME_H / 2
 BALL_STRIDE, PLAYER_STRIDE = 4, 8     # pixels per cell; cell i covers pixels i*stride to (i+1)*stride
 BALL_MIN, PLAYER_MIN = 0.05, 0.3
 BALLS = 6                             # places per image that may be the ball
-MAX_PLAYERS, SAME_PLAYER = 40, 0.6    # boxes kept per image, overlap (IoU) that means one player seen twice
+MAX_PLAYERS, SAME_PLAYER = 40, 0.45   # boxes kept per image, overlap (IoU) that means one player seen twice
+BESIDE_IT, APART = 0.5, 0.6            # cells next to a peak show another player if so sure and so many people away
+BIG, PARTS = 44, 0.28                 # a box of so many pixels may be half a player: then this overlap means the same
+SAME_BEFORE = 0.6                     # the overlap of version 1, for finders that do not see the pitch
 BRIDGE = int(0.5 * FPS)               # images
 LAG = int(2 * FPS)                     # images after this one that help to decide where the ball is
 STEP, JUMP, MISS = 15.0, 4.0, 1.5     # cost of the path: 1 per STEP pixels off, at most JUMP; MISS per image without ball
 HIDDEN = 4                            # paths without the ball that are followed at once
+# What a place for the ball costs more, once it is known where the pitch lies; compare MISS
+DOUBT, CLEAR = 1.0, (0.5, 1.0)        # on paint, or where something lies still; less for a confidence between these two
+PAINT = 2.0                           # metres around a corner or bend of the lines
+PASSING = 4                           # on paint so many times fewer images are enough to say that something lies still
+STAY, SPOT = int(4 * FPS), 1.5        # lies still: was there in most of so many images, within these metres
+OUTSIDE, BESIDE = 1.5, (1.5, 4.5)     # beyond the lines: nothing at the first number of metres, all of it at the second
+FLYING = 0.4                          # and only this part of it for what does not lie still
 
 
 def _balls(heat):
@@ -33,19 +43,34 @@ def _balls(heat):
     return np.array(out, float).reshape(-1, 3)
 
 
-def _players(heat, box):
+def _players(heat, box, whole):
+    same, big = (SAME_PLAYER, BIG) if whole else (SAME_BEFORE, np.inf)
     peak = (heat >= PLAYER_MIN) & (heat >= cv2.dilate(heat, np.ones((3, 3), np.uint8)))
-    r, c = np.nonzero(peak)
-    order = np.argsort(-heat[r, c], kind="stable")[:MAX_PLAYERS]
+    r, c = np.nonzero(peak | (heat >= BESIDE_IT) if whole else peak)
+    order = np.argsort(-heat[r, c], kind="stable")
     r, c = r[order], c[order]
     dx, dy, w, h = box[:, r, c]
     x, y = (c + dx) * PLAYER_STRIDE, (r + dy) * PLAYER_STRIDE
     found = np.stack([x - w / 2, y - h / 2, x + w / 2, y + h / 2, heat[r, c]], 1).astype(np.float32)
-    keep = []
-    for i, b in enumerate(found):
-        if all(_iou(b, found[j]) < SAME_PLAYER for j in keep):
-            keep.append(i)
-    return found[keep]
+    if whole:                         # people far away stand closer than the cells of a peak: each cell tells its own
+        near = np.abs(x[:, None] - x) < APART * (w[:, None] + w) / 2
+        near &= np.abs(y[:, None] - y) < APART * (h[:, None] + h) / 2
+        own, first = np.zeros(len(r), bool), peak[r, c]
+        for k in range(len(r)):
+            own[k] = first[k] or not (near[k] & own).any()
+        found = found[own]
+    found = found[:MAX_PLAYERS]
+    kept = []                         # the sure box, and what it became together with its other parts
+    for b in found:
+        for first, all_of_it in kept:
+            tall = max(b[3] - b[1], first[3] - first[1]) >= big
+            if _iou(b, first) >= (PARTS if tall else same):
+                if tall:
+                    all_of_it[:4] = [*np.minimum(all_of_it[:2], b[:2]), *np.maximum(all_of_it[2:4], b[2:4])]
+                break
+        else:
+            kept.append((b, b.copy()))
+    return np.array([w for _, w in kept], np.float32).reshape(-1, 5)
 
 
 def _iou(a, b):
@@ -55,9 +80,19 @@ def _iou(a, b):
     return w * h / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w * h)
 
 
-def decode(ball, player, box):
-    """Locator outputs for N images -> N dicts: places for the ball (x, y, conf), best first; player boxes x0,y0,x1,y1,score."""
-    return [{"ball": _balls(b[0]), "players": _players(p[0], s)} for b, p, s in zip(ball, player, box)]
+def _paint(size):
+    """The corners and bends of the lines that look most like a ball, as distances from the middle of the pitch."""
+    long = size[0] / 2
+    return np.array([(long - 19, 4.3), (long - 16.5, 20.16), (long - 16.5, 7.31), (long - 5.5, 9.16), (long, 3.66), (9, 2)])
+
+
+def decode(ball, player, box, *_, whole=True):
+    """Locator outputs for N images -> N dicts: places for the ball (x, y, conf), best first; player boxes x0,y0,x1,y1,score.
+
+    whole=False leaves two boxes on the parts of a big player, as version 1 did: an old models folder has to give the same
+    answers as ever.
+    """
+    return [{"ball": _balls(b[0]), "players": _players(p[0], s, whole)} for b, p, s in zip(ball, player, box)]
 
 
 class BallPath:
@@ -66,6 +101,10 @@ class BallPath:
     A place is final once LAG more images are known. Rows are x, y, confidence, valid. A bridged gap is valid with half
     the confidence of its weaker end. Where the ball is lost confidence and valid are 0 and it stays at the last known
     place, or in the middle of the image if there is none.
+
+    Who knows where the pitch lies passes that along, for each image an object or None: to_metres(pixels) gives places
+    from the middle of the pitch, size its length and width, sure how much to rely on it, 0 to 1. Then places on bends of
+    the lines, beyond the lines, or where something lies still for long, lose against others.
     """
 
     def __init__(self):
@@ -73,12 +112,13 @@ class BallPath:
         self.speeds = np.zeros((1, 2))
         self.steps = []              # per open image: places (N, 3), where each path came from
         self.last, self.gap = np.array([*CENTRE, 0.0]), BRIDGE + 1     # last sight of the ball, images since then
+        self.before, self.turn = np.full((STAY, BALLS, 2), np.inf), 0      # places in the latest images, in metres
 
-    def add(self, found):
+    def add(self, found, pitches=None):
         """Take in results of decode(). Returns the rows that have become final."""
         rows = []
-        for f in found:
-            self._extend(f["ball"])
+        for f, pitch in zip(found, pitches or [None] * len(found)):
+            self._extend(f["ball"], self._doubt(f["ball"], pitch))
             if len(self.steps) > LAG:
                 rows.append(self._row(self._path()))
         return np.array(rows).reshape(-1, 4)
@@ -91,7 +131,28 @@ class BallPath:
             path = path[1:]
         return np.array(rows).reshape(-1, 4)
 
-    def _extend(self, balls):
+    def _doubt(self, balls, pitch):
+        """(K,): what a place costs because of where it lies on the pitch."""
+        now, self.turn = self.turn, (self.turn + 1) % STAY
+        if pitch is None or not len(balls):
+            self.before[now] = np.inf
+            return np.zeros(len(balls))
+        metres = pitch.to_metres(balls[:, :2])
+        beyond = np.linalg.norm(np.maximum(np.abs(np.nan_to_num(metres, nan=999.0)) - np.array(pitch.size) / 2, 0), axis=1)
+        painted = np.linalg.norm(np.abs(metres)[:, None] - _paint(pitch.size), axis=2).min(1) < PAINT
+        stayed = (np.linalg.norm(metres[:, None, None] - self.before, axis=3).min(2) < SPOT).sum(1)
+        self.before[now] = np.inf
+        self.before[now, :len(balls)] = np.nan_to_num(metres[:BALLS], nan=np.inf)      # the sky is no place
+        # A ball that lies still for a free kick is mostly seen clearly; bends and corners of lines seldom look that sure.
+        faint = np.clip((CLEAR[1] - balls[:, 2]) / (CLEAR[1] - CLEAR[0]), 0, 1)
+        # A ball that only rolls across a bend is not there for long, unlike the bend.
+        still = np.where(painted, PASSING * stayed / STAY - 0.4, 2 * stayed / STAY - 0.6)
+        doubt = DOUBT * faint * np.clip(still, 0, 1)
+        # What moves there may be a ball high in the air, which hides a place far behind it.
+        far = np.clip((beyond - BESIDE[0]) / (BESIDE[1] - BESIDE[0]), 0, 1) * np.clip(2 * stayed / STAY, FLYING, 1)
+        return pitch.sure * (doubt + OUTSIDE * far)
+
+    def _extend(self, balls, doubt):
         """One more image. A path goes to one of the balls, or on without a ball from where it was.
 
         Staying in place and going on at the same speed are free; what costs is a change.
@@ -104,7 +165,7 @@ class BallPath:
         to = np.arange(len(balls)), came
         speeds = np.where(change[to][:, None] < JUMP, move[to] / gone[came][:, None], 0)      # a jump is not a speed
         hidden = np.argsort(self.costs, kind="stable")[:HIDDEN]
-        costs = np.concatenate([(self.costs + change)[to] - np.log(balls[:, 2].clip(1e-3)), self.costs[hidden] + MISS])
+        costs = np.concatenate([(self.costs + change)[to] - np.log(balls[:, 2].clip(1e-3)) + doubt, self.costs[hidden] + MISS])
         self.steps.append((balls, np.concatenate([came, hidden])))
         self.places = np.concatenate([balls[:, :2], self.places[hidden]])
         self.speeds = np.concatenate([speeds, self.speeds[hidden]])
@@ -135,10 +196,10 @@ class BallPath:
         return x, y, min(self.last[2], path[until][2]) / 2, 1
 
 
-def smooth_ball(found):
+def smooth_ball(found, pitches=None):
     """The whole ball path (T, 4) at once; see BallPath."""
     path = BallPath()
-    return np.concatenate([path.add(found), path.finish()])
+    return np.concatenate([path.add(found, pitches), path.finish()])
 
 
 def crops(image, xy):

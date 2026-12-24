@@ -12,6 +12,7 @@ from onnx import TensorProto, helper, numpy_helper, save
 
 from onball import engine
 from onball.engine import analyse, holder, sequence
+from onball.pitch import EVERY, POINTS
 from onball.schema import ACTIONS, FPS, RESTARTS
 from onball.who import near_ball
 
@@ -131,6 +132,135 @@ def test_events_at_known_times_with_team_player_and_answers(setup, tmp_path):
         assert z["features"].shape == (SECONDS * FPS, 6) and z["ball"].shape == (SECONDS * FPS, 4)
         assert z["features"][:, 3:].min() > 0.9                # every crop had the white ball in its centre
         assert z["ball"][:, 3].all() and str(z["version"]) == "stub"
+
+
+class Above:
+    """The pitch seen from right above, ten pixels to a metre."""
+    sure, size = 0.9, (100.0, 64.0)
+
+    @staticmethod
+    def to_metres(xy):
+        return (np.asarray(xy, float).reshape(-1, 2) - (320, 180)) * (0.1, -0.1)
+
+
+@pytest.fixture
+def with_pitch(setup, monkeypatch):
+    """The finder also answers for the pitch, which is known from 5 s on. Returns the cuts that were passed on."""
+    real, cuts = engine.load, []
+
+    def load(file, device):
+        net = real(file, device)
+        if file.stem != "locator":
+            return net
+        more = lambda x: [*net(x), np.zeros(((len(x["image"]) + EVERY - 1) // EVERY, POINTS, 45, 80), np.float32)]
+        return type("Net", (), {"device": net.device, "__call__": lambda self, x: more(x)})()
+
+    class Path:
+        """Answers three images late, as the real one may."""
+
+        def __init__(self):
+            self.said = 0
+
+        def add(self, heats, images, new):
+            assert len(heats) == -(-len(images) // EVERY) and images[0].shape == (360, 640, 3)
+            cuts.extend(new)
+            return self._until(max(len(cuts) - 3, 0))
+
+        def finish(self):
+            return self._until(len(cuts))
+
+        def _until(self, end):
+            out = [Above if t > 5 * FPS else None for t in range(self.said, end)]
+            self.said = end
+            return out
+    monkeypatch.setattr(engine, "load", load)
+    monkeypatch.setattr(engine, "PitchPath", Path)
+    return cuts
+
+
+def test_with_a_pitch_every_event_has_its_place(setup, with_pitch, tmp_path):
+    path, models = setup
+    a = analyse(path, models, device="cpu", cache=tmp_path / "c.npz")
+    assert len(with_pitch) == SECONDS * FPS and not any(with_pitch) and a.pitch == (100.0, 64.0)
+    early, second, shot, later, alone = a.events
+    assert early["x_m"] is early["y_m"] is None and early["x"] is not None        # the pitch was not known yet
+    # the ball is at the feet of the red player, whose box ends at y = 184
+    assert (second["x_m"], second["y_m"]) == pytest.approx((-16, -0.4), abs=0.6)
+    assert (shot["x_m"], shot["y_m"]) == pytest.approx((15.6, -4.4), abs=0.9)
+    assert (alone["x_m"], alone["y_m"]) == pytest.approx((0, -11), abs=0.4)       # nobody is near: the ball itself
+    with np.load(tmp_path / "c.npz") as z:
+        assert z["features"].shape == (SECONDS * FPS, 6) and z["features"][:, 3:].min() > 0.9
+
+
+def test_the_parts_tell_each_other_what_they_know(monkeypatch):
+    """The ball path gets the cameras, the pitch the cuts, and only a finder that sees the pitch gets the new boxes."""
+    whole, cuts, cameras, given = [], [], [object() for _ in range(24)], []
+
+    class Pitch:
+        def add(self, heats, images, new):
+            cuts.extend(new)
+            return cameras[len(cuts) - len(new):len(cuts)]
+
+        def finish(self):
+            return []
+
+    class Path(engine.BallPath):
+        def add(self, found, pitches=None):
+            given.extend(pitches)
+            return super().add(found)
+    maps = [np.zeros((8, 1, 90, 160)), np.zeros((8, 1, 45, 80)), np.zeros((8, 4, 45, 80))]
+    real = engine.decode
+    monkeypatch.setattr(engine, "decode", lambda *a, whole: seen.append(whole) or real(*a, whole=whole))
+    monkeypatch.setattr(engine, "PitchPath", Pitch)
+    monkeypatch.setattr(engine, "BallPath", Path)
+    rng = np.random.default_rng(0)
+    one, two = (np.full((360, 640, 3), c, np.uint8) for c in (GRASS, RED))
+    one[100:140, 200:300], two[200:300, 50:90] = WHITE, BLUE
+    for heats in ([], [np.zeros((2, POINTS, 45, 80))]):
+        seen = whole
+        scan = engine._Scan(lambda x: maps + heats, lambda x: [rng.random((len(x["crop"]), 6))], 6)
+        for images in ([one] * 8, [one] * 3 + [two] * 5, [two] * 8):
+            scan.add(images)
+        scan.finish()
+    assert whole == [False] * 3 + [True] * 3
+    assert [i for i, c in enumerate(cuts) if c] == [11]
+    assert given[:24] == [None] * 24 and given[24:] == scan.cameras == cameras
+
+
+def test_only_a_sure_camera_gives_a_place_and_only_near_the_pitch():
+    def place(ball, sure=0.9, valid=1, feet=None):
+        camera = SimpleNamespace(sure=sure, size=Above.size, to_metres=Above.to_metres)
+        scan = SimpleNamespace(cameras=[camera], ball=np.array([[*ball, 0.9, valid]], float), feet=[feet])
+        return engine._place(scan, 0)
+    assert place((420, 80)) == dict(x_m=10, y_m=10) and place((420, 80), feet=100) == dict(x_m=10, y_m=8)
+    assert place((420, 80), sure=0.35) == place((420, 80), valid=0) == {}
+    assert place((320, -160)) == dict(x_m=0, y_m=34) and place((320, -210)) == place((-300, 180)) == {}
+
+
+def test_without_a_pitch_no_place_is_made_up(setup):
+    path, models = setup
+    a = analyse(path, models, device="cpu")
+    assert a.pitch is None and all(e["x_m"] is e["y_m"] is e["role"] is None for e in a.events)
+
+
+def test_a_referee_never_acts_and_keepers_are_named(setup, with_pitch, monkeypatch):
+    path, models = setup
+
+    def people(images, cameras):
+        assert len(images) == len(cameras) == SECONDS * FPS
+        out = []
+        for ids, boxes, looks in images:
+            assert looks.shape == (len(ids), 10)
+            left = boxes[:, 0] < 320                 # the red one at the ball is the referee, the blue one a keeper
+            low = boxes[:, 3] > 150
+            role = np.where(low & left, "referee", np.where(low, "keeper", "player"))
+            out.append((role, np.where(left, 0, 1), np.where(left[:, None], (0.9, 0.05), (0.05, 0.9))))
+        return out
+    monkeypatch.setattr(engine, "people", people)
+    first, second, shot, later, _ = analyse(path, models, device="cpu").events
+    assert first["player"] is second["player"] is first["role"] is None
+    assert shot["team"] == later["team"] == "B" and shot["player"] == "B-1"       # the referee was not even counted
+    assert shot["role"] == later["role"] == "keeper"
 
 
 def test_cancel_keeps_what_was_found(setup, tmp_path):
@@ -274,7 +404,8 @@ def at_ball(who):
     lab = {"a": (50, 60, 40), "b": (50, 60, 40), "x": (90, 0, 0), "y": (90, 0, 0)}
     near = [near_ball((5, 19), [(0, 0, 10, 20)] if c in lab else [], ["abxy".find(c)], [lab.get(c)]) for c in who]
     return SimpleNamespace(seen=len(who), holder=["abxy".find(c) for c in who], near=near,
-                           shirts=np.array([lab[c] for c in who if c in lab], float))
+                           shirts=np.array([lab[c] for c in who if c in lab], float), cameras=[None] * len(who),
+                           keepers=[()] * len(who))
 
 
 def test_a_version_without_learned_rules_still_names_who_acts():

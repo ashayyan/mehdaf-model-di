@@ -247,5 +247,6 @@ class LabelPanel(QWidget):
             probs.pop("setpiece", None)      # its answer None is open play, but not known if this is low
         elif old["setpiece"] and not new["setpiece"]:
             probs["setpiece"] = 0.0          # the user took the guess away
-        return new_event(time_s=old["time_s"], end_s=old["end_s"], x=old["x"], y=old["y"], probs=probs, source="user",
-                         **new)
+        role = old["role"] if new["team"] == old["team"] else None      # somebody else did it
+        return new_event(time_s=old["time_s"], end_s=old["end_s"], x=old["x"], y=old["y"], x_m=old["x_m"], y_m=old["y_m"],
+                         role=role, probs=probs, source="user", **new)

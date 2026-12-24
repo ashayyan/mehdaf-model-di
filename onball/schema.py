@@ -8,6 +8,7 @@ OVER_W, OVER_H = 200, 112        # small view of the whole image
 ACTIONS = ("pass", "shot", "clearance", "interception", "tackle", "carry", "block", "save")
 LENGTHS = ("short", "medium", "long")
 OUTCOMES = ("goal", "saved", "blocked", "off_target")
+ROLES = ("keeper",)               # of who acts; None: an outfield player, or not known
 RESTARTS = ("kickoff", "goal_kick", "free_kick", "corner", "throw_in", "penalty")
 
 HAS_LENGTH = frozenset({"pass", "clearance"})
@@ -17,9 +18,11 @@ HAS_RESTART = frozenset({"pass", "shot"})
 
 MEDIUM_M, LONG_M = 15.0, 30.0    # short < 15 m <= medium < 30 m <= long
 
-_FIELDS = dict(id=None, type=None, time_s=None, end_s=None, team=None, player=None, length=None, success=None,
-               outcome=None, on_target=None, setpiece=None, x=None, y=None, probs=None, source="user")
-_OPTIONS = {"type": ACTIONS, "length": LENGTHS, "outcome": OUTCOMES, "setpiece": RESTARTS,
+# x_m, y_m: place on the pitch in metres from its middle; y grows away from the camera, None if the pitch was not seen
+FIELDS = dict(id=None, type=None, time_s=None, end_s=None, team=None, player=None, length=None, success=None,
+              outcome=None, on_target=None, setpiece=None, x=None, y=None, x_m=None,
+              y_m=None, role=None, probs=None, source="user")
+_OPTIONS = {"type": ACTIONS, "length": LENGTHS, "outcome": OUTCOMES, "setpiece": RESTARTS, "role": ROLES,
             "source": ("model", "user", "sim")}
 
 
@@ -29,9 +32,9 @@ def length_label(metres):
 
 def new_event(type, time_s, **fields):
     """Build an event. None means unknown. Raises ValueError for anything outside the schema."""
-    event = dict(_FIELDS, type=type, time_s=float(time_s), probs={})
+    event = dict(FIELDS, type=type, time_s=float(time_s), probs={})
     for key, value in fields.items():
-        if key not in _FIELDS:
+        if key not in FIELDS:
             raise ValueError(f"unknown event field: {key}")
         event[key] = dict(value) if key == "probs" and value else value if key != "probs" else {}
     for key, allowed in _OPTIONS.items():

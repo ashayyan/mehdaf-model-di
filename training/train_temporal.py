@@ -15,9 +15,9 @@ import cv2
 import numpy as np
 import torch
 
-from onball import engine, locate
+from onball import engine, locate, pitch
 from onball.engine import _answers, analyse, sequence
-from onball.nets import Encoder, Locator, Temporal
+from onball.nets import Encoder, Temporal, finder
 from onball.schema import ACTIONS
 from onball.train import OUTPUTS, fit_temporal, predict, save_half
 from training.clips import load_clip, matches
@@ -28,10 +28,17 @@ from training.tune import best_thresholds, temperature
 
 def work_folder(work, *checkpoints):
     """A folder for vectors that only these networks and this way of following the ball give."""
-    parts = [*checkpoints, engine.__file__, locate.__file__]
+    parts = [*checkpoints, engine.__file__, locate.__file__, pitch.__file__]
     folder = work / hashlib.sha256(b"".join(Path(p).read_bytes() for p in parts)).hexdigest()[:12]
     folder.mkdir(parents=True, exist_ok=True)
     return folder
+
+
+def networks(locator, encoder):
+    """The finder, which may be one that sees the pitch, and the encoder of these files."""
+    net = Encoder()
+    net.load_state_dict(torch.load(encoder, weights_only=True)["net"])
+    return finder(torch.load(locator, weights_only=True)), net.eval()
 
 
 @torch.no_grad()
@@ -75,10 +82,7 @@ def main():
     a.work = work_folder(a.work, a.locator, a.encoder)
     a.models.mkdir(parents=True, exist_ok=True)
 
-    locator, encoder = Locator(), Encoder()
-    locator.load_state_dict(torch.load(a.locator, weights_only=True))
-    encoder.load_state_dict(torch.load(a.encoder, weights_only=True)["net"])
-    encoder.eval()
+    locator, encoder = networks(a.locator, a.encoder)
     temporal = Temporal(encoder.dim)
     save_half(locator, a.models / "locator.pt")       # full training on the user's matches starts from these
     save_half(encoder, a.models / "encoder.pt")
