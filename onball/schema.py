@@ -18,7 +18,7 @@ HAS_RESTART = frozenset({"pass", "shot"})
 
 MEDIUM_M, LONG_M = 15.0, 30.0    # short < 15 m <= medium < 30 m <= long
 
-# x_m, y_m: place on the pitch in metres from its middle; y grows away from the camera, None if the pitch was not seen
+# x_m, y_m: place on the pitch in metres from its middle; y grows away from the camera, None if ball or pitch was not found
 FIELDS = dict(id=None, type=None, time_s=None, end_s=None, team=None, player=None, length=None, success=None,
               outcome=None, on_target=None, setpiece=None, x=None, y=None, x_m=None,
               y_m=None, role=None, probs=None, source="user")

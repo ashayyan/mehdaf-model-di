@@ -42,7 +42,24 @@ second):
 The last two are no better than always giving the most common answer. Asked for the right action within half a second,
 the model scores 0.50 (F1). The version before it scored 0.47, and the first one, which had only seen simulated matches, 0.32.
 
-Three limits of this measurement:
+**Who is who, and where.** The same two matches, one picture in ten of all 100 minutes:
+
+| | First match | Second match |
+|---|---|---|
+| Players that get a box (300 pictures of each) | 92% | 95% |
+| Players put in the right team | 98% | 98% |
+| Keepers known as keepers | 91% | 73% |
+| Referee known as the referee | 86% | 60% |
+| People beside the pitch wrongly put in a team | 17% | 32% |
+| Pictures in which the pitch is not found | 1% | 27% |
+| A player's place on the map is typically off by | 0.4 m | 0.9 to 1.8 m |
+
+In the second match the picture leans by about 25 degrees when the camera looks at a goal. The app has not learned such
+views yet and often finds no pitch there. Then those moments have no place on the map, and it cannot tell keepers, referee
+and people beside the pitch well either. The main camera of a television broadcast rarely leans like that. The ball could
+not be measured here, because its place is not published for these matches.
+
+Three limits of these measurements:
 
 - The matches come from one data set, filmed in Japan by a fixed camera that sees the whole pitch. A computer cut a
   moving view out of that, like a cameraman would. Television pictures can look different.
@@ -102,8 +119,8 @@ fastest one that gives the right numbers.
 
 3. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
 4. The small **map** under the list shows where on the pitch the moments happened, in the colours of the teams and with the
-   far side on top. Click a moment to go to it. Where the pitch was not recognised, the app says that the place is not
-   known.
+   far side on top. Click a moment to go to it. Where the ball or the pitch was not found, the app says
+   that the place is not known.
 5. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
    numbers that are the same player can be joined there.
 6. **Training**, see below.
@@ -120,8 +137,8 @@ onball analyse match.mp4 --out results\match1
 ```
 
 This writes `counts.csv`, `events.csv` and `events.json`. Give every video its own folder. In `events.csv`, `metres along`
-and `metres across` count from the centre spot, to the right and away from the camera; they are empty where the pitch was
-not recognised.
+and `metres across` count from the centre spot, to the right and away from the camera; they are empty where the ball
+or the pitch was not found.
 
 ## Training
 

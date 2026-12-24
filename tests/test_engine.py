@@ -259,7 +259,7 @@ def test_a_referee_never_acts_and_keepers_are_named(setup, with_pitch, monkeypat
     monkeypatch.setattr(engine, "people", people)
     first, second, shot, later, _ = analyse(path, models, device="cpu").events
     assert first["player"] is second["player"] is first["role"] is None
-    assert shot["team"] == later["team"] == "B" and shot["player"] == "B-1"       # the referee was not even counted
+    assert shot["team"] == later["team"] == "B" and shot["player"] == "B-2"       # number 1 is the referee: he never acts
     assert shot["role"] == later["role"] == "keeper"
 
 
@@ -405,7 +405,8 @@ def at_ball(who):
     near = [near_ball((5, 19), [(0, 0, 10, 20)] if c in lab else [], ["abxy".find(c)], [lab.get(c)]) for c in who]
     return SimpleNamespace(seen=len(who), holder=["abxy".find(c) for c in who], near=near,
                            shirts=np.array([lab[c] for c in who if c in lab], float), cameras=[None] * len(who),
-                           keepers=[()] * len(who))
+                           keepers=[()] * len(who),
+                           numbers={i: k + 1 for k, i in enumerate(dict.fromkeys("abxy".find(c) for c in who if c in lab))})
 
 
 def test_a_version_without_learned_rules_still_names_who_acts():
@@ -434,6 +435,20 @@ def test_names_do_not_depend_on_which_actions_are_found():
     assert fewer.items() <= everything.items()
     answers["action"][10] = 0                                # the first player's only action is no longer found
     assert names(0.5).items() <= everything.items()
+
+
+def test_names_do_not_depend_on_how_far_the_analysis_went(monkeypatch):
+    """Who is taken for the referee may change when more of the match is known. The others must keep their numbers."""
+    def numbers(first_role):
+        monkeypatch.setattr(engine, "people", lambda boxes, cameras: [
+            (np.array([first_role, "player"]), np.array([-1, 0]), np.array([[0, 0], [1, 0]]))] * len(boxes))
+        scan = SimpleNamespace(pitch=True, seen=5, cameras=[None] * 5, ball=np.tile([100, 158, 1, 1], (5, 1)), holder=[],
+                               near=[], feet=[], keepers=[], shirts=None, numbers={},
+                               boxes=[(np.array([7, 9]), np.array([[90, 100, 110, 160, 1], [115, 100, 135, 160, 1.0]]),
+                                       np.zeros((2, 3)))] * 5)
+        engine._Scan._meet(scan)
+        return scan.numbers
+    assert numbers("referee")[9] == numbers("player")[9]
 
 
 def test_sequence_puts_the_ball_last():

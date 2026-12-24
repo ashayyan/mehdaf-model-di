@@ -473,6 +473,8 @@ class MainWindow(QMainWindow):
 
     def _find(self, event_id):
         """Show an event that was clicked on the map, in another list if it is not in this one."""
+        if self.panel.moment and self.panel.moment["id"] == event_id:
+            return                                     # it is open already: keep what was answered
         row = next((row for row, e in enumerate(self.listed) if e["id"] == event_id), None)
         if row is not None:
             self._select(row)

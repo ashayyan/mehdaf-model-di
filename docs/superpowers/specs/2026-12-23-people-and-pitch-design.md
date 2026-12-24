@@ -67,6 +67,23 @@ On 0850-0853, whole halves of 25 minutes. The first column is the first joined v
 
 The limits were chosen on these same halves, so new matches will do a little worse.
 
+**The matches kept aside** (0950-0953), looked at once with the finished version:
+
+| | 0950 | 0951 | 0952 | 0953 |
+|---|---|---|---|---|
+| Players put in the right team | 97.5% | 97.8% | 97.9% | 97.3% |
+| Keepers known as keepers | 89.4% | 93.3% | 48.9% | 95.6% |
+| Referee known as referee | 84.7% | 86.4% | 73.0% | 50.2% |
+| People outside put in a team | 14.3% | 20.1% | 49.4% | 16.4% |
+| Posts and lines put in a team | 1.7% | 0.8% | 85.9% | 39.9% |
+| Images without a camera | 1.0% | 0.3% | 43.4% | 11.2% |
+| Players off, median (where there is a camera) | 0.35 m | 0.42 m | 0.93 m | 1.76 m |
+
+In 0952 and 0953 the picture leans by about 25 degrees near the goals. The painted pitches lean by about one, so the finder
+puts many marks several metres beside their places there, and no camera fits them. The camera step is not the reason: with
+the true places of the points it finds a camera in all six lost images that were tried, 2 to 3 m off. Next: painted and real
+pictures that lean. These halves are no longer unseen for the pitch and the people after this.
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.

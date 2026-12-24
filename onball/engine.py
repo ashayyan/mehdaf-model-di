@@ -19,7 +19,7 @@ from .spot import pick
 from .teams import TeamModel
 from .tracks import Tracker, is_cut, small
 from .video import VideoReader
-from .who import RULES, distances, near_ball, who_acts
+from .who import FAR, RULES, distances, near_ball, who_acts
 
 BATCH = 8                      # images through the image networks at once
 WINDOW, CONTEXT = 256, 64      # images per run of the temporal network; the outer ones only give context
@@ -128,6 +128,7 @@ class _Scan:
         self.boxes = []                                # per image: ids, boxes, and colours or, with a pitch, looks
         self.holder, self.near = [], []                # per image: the track at the ball or -1, and who is near it
         self.feet, self.keepers = [], []               # per image: lowest pixel of the one at the ball, tracks of keepers
+        self.numbers = {}                              # track -> number of the player
         self.shirts = [np.zeros((0, 3))]               # None if `near` has the chances of both teams, not shirt colours
 
     def add(self, images):
@@ -177,6 +178,10 @@ class _Scan:
         """Who is at the ball in every image, and who is near it."""
         who = people(self.boxes, self.cameras) if self.pitch else [None] * self.seen
         for (ids, boxes, colours), known, (x, y, _, valid) in zip(self.boxes, who, self.ball):
+            if valid and len(boxes):                   # numbered by who comes to the ball first, whoever it is, so that another
+                away = distances((x, y), boxes)[0]     # action model, or a run that goes further, gives the same names
+                for i in np.argsort(away, kind="stable")[:(away < FAR).sum()]:
+                    self.numbers.setdefault(int(ids[i]), len(self.numbers) + 1)
             if known:
                 roles, _, colours = known
                 self.keepers.append(set(ids[roles == "keeper"].tolist()))
@@ -234,10 +239,7 @@ def _events(answers, scan, meta):
 
     A restart of None with a high probability means open play.
     """
-    numbers, events = {}, []
-    for at_ball, (near, *_) in zip(scan.holder, scan.near):    # numbered by who comes to the ball first, so that another
-        for track in ([at_ball] if at_ball >= 0 else []) + sorted(near.tolist()):      # action model, or a run that goes
-            numbers.setdefault(track, len(numbers) + 1)                                # further, gives the same names
+    numbers, events = scan.numbers, []
     for frame, time_s, action, prob in pick(answers["action"], answers["offset"], meta["thresholds"]):
         found, probs = {}, {"type": prob}
 

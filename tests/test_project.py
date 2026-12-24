@@ -429,3 +429,19 @@ def test_ball_marks_are_kept_and_a_second_click_on_the_same_image_replaces_the_f
     again = Project(file)
     assert len(again.ball_marks(v)) == 2
     again.close()
+
+
+def test_new_analysis_gives_answered_moments_their_place(project, video):
+    project.add_events(video, [candidate(t, team="A") for t in (10, 20, 30, 40)])          # by a version without a pitch
+    a, b, c, d = project.events(video)
+    project.save_label(a["id"], video, dict(a, type="shot", success=None))
+    project.save_label(b["id"], video, dict(b, team="B"))
+    project.reject(c["id"])
+    project.save_label(d["id"], video, dict(d, x_m=1.0, y_m=2.0))
+    project.set_reviewed(video, 5, 15)
+    project.add_events(video, [candidate(t, team="A", x_m=-40.0, y_m=20.0, role="keeper") for t in (10.1, 20.1, 30.1, 40.1)])
+    now = project.events(video)
+    assert [e["status"] for e in now] == ["confirmed", "confirmed", "rejected", "confirmed"]
+    assert [(e["x_m"], e["y_m"], e["role"]) for e in now] == [
+        (-40, 20, "keeper"), (-40, 20, None), (-40, 20, "keeper"), (1, 2, "keeper")]       # another team is another man
+    assert [(e["time_s"], e["type"], e["team"]) for e in now[:2]] == [(10, "shot", "A"), (20, "pass", "B")]

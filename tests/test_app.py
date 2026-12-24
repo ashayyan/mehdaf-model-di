@@ -741,6 +741,14 @@ def test_a_click_on_the_map_selects_the_moment(mapped):
     assert mapped.current["type"] == "save"
 
 
+def test_a_click_on_the_moment_that_is_open_keeps_the_answers(mapped):
+    press(mapped, "P", "3")
+    before = mapped.panel.result()
+    assert mapped.panel.touched and before["length"] == "long"
+    click(mapped.map.field, -40, 20)
+    assert mapped.panel.touched and mapped.panel.result() == before
+
+
 def test_a_click_on_a_checked_moment_opens_its_list(mapped):
     press(mapped, "Return")
     assert mapped.current["type"] == "shot"

@@ -184,3 +184,16 @@ def test_a_keeper_behind_his_defenders_is_known_in_any_clothes():
     said = people(images, [Above()] * len(images))
     role, team = shares(images[-60:], who, said[-60:])
     assert role[21] > 0.9 and team[21] > 0.9 and role[[10, 11]].min() > 0.9
+
+
+def test_a_keeper_who_is_never_seen_leaves_no_keeper_among_his_defenders():
+    images, who = match(2 * ONE)
+    light = np.random.default_rng(1).normal(0, 3, (27, 6))              # nobody's shirt looks just like another's
+    put(images, 10, (41, 5), 0.8)                                      # a defender stays back
+    for t, (ids, boxes, looks) in enumerate(images):
+        looks[:, :6] += light[ids % 1000]
+        there = ids % 1000 != 21                                       # the camera never shows the keeper of team b
+        images[t] = ids[there], boxes[there], looks[there]
+    said = people(images, [Above()] * len(images))
+    wrong = [(r[ids % 1000 < 20] == "keeper").mean() for (ids, *_), (r, _, _) in zip(images, said)]
+    assert np.mean(wrong) < 0.005

@@ -76,7 +76,7 @@ def people(images, pitch=None, rate=FPS):
     deepest = _deepest(there, depth, image, around)
     for goal_of in (A, B):
         seen = lesson & deepest[:, goal_of]
-        clothes.learn(KEEPER_A + goal_of, seen & stranger if (seen & stranger).sum() >= FEW else seen)
+        clothes.learn(KEEPER_A + goal_of, seen & stranger if (seen & stranger).sum() >= FEW else seen, STRANGE)
     clothes.learn(REFEREE, lesson & stranger & (depth > DEEP).all(1), STRANGE * 1.1)
 
     prior = np.tile(SHARES, (len(ids), 1))
