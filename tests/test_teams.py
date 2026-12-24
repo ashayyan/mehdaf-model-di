@@ -189,3 +189,52 @@ def test_players_who_are_followed_for_long_do_not_push_out_the_others():
         assert max(right, 1 - right) > 0.95, (long, short)
     alone = looks(*kits[0], 3200, rng, np.zeros(3200))
     assert TeamModel().fit(alone, tracks=np.zeros(3200)).centres is None
+
+
+def lit(rgb, lights, rng, spread=0.12):
+    """Lab of one cloth (or grass) under each light: (n, 3) factors of linear red, green and blue."""
+    linear = (np.array(rgb) / 255) ** 2.2 * lights * np.exp(rng.normal(0, spread, (len(lights), 3)))
+    return cv2.cvtColor(np.float32(np.clip(linear, 0, 1) ** (1 / 2.2))[None], cv2.COLOR_RGB2LAB)[0]
+
+
+SUN, SHADE = np.array([1, 0.95, 0.85]), np.array([0.10, 0.13, 0.17])           # low sun is warm, the shade gets the blue of the sky
+
+
+def sunny(shirt, shorts, shaded, rng):
+    """What look() gives of one team in low sun and, where `shaded`, in the deep shade of a stand."""
+    lights = np.where(shaded[:, None], SHADE, SUN) * np.exp(rng.normal(0, 0.1, (len(shaded), 1)))
+    return np.c_[lit(shirt, lights, rng), lit(shorts, lights, rng), lit(GRASS, lights, rng), rng.normal(10, 2, len(shaded))]
+
+
+YELLOW, WHITE = ((235, 205, 60), (40, 60, 150)), ((235, 235, 235), (230, 230, 230))
+
+
+def test_teams_hold_in_low_sun_and_deep_shade():
+    """White in the sun, and everything in the shade, are not the teams. Some players cross the edge of the shade."""
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        shaded = np.repeat(rng.random(120) < 0.5, 12)
+        crossing = np.repeat(rng.random(120) < 0.2, 12) & (np.arange(1440) % 12 >= 6)
+        shaded ^= crossing
+        team = np.repeat(np.arange(120) % 2, 12)
+        every = np.where(team[:, None] == 0, sunny(*YELLOW, shaded, rng), sunny(*WHITE, shaded, rng))
+        images = np.tile(np.arange(12), 120) + 12 * np.repeat(np.arange(120) // 20, 12)
+        said = TeamModel().fit(every, tracks=np.arange(1440) // 12, images=images).all_chances(every)
+        right = (said.argmax(1) == team).mean()
+        assert max(right, 1 - right) > 0.97 and (said.max(1) > 0.6).mean() > 0.9, (seed, right)
+
+
+def test_both_teams_are_in_every_picture():
+    """The camera shows the sunny side, then the shaded one, and nobody is seen crossing. Of the ways to make two crowds of
+    four kinds of clothes only one has as many of each in every picture."""
+    rng = np.random.default_rng(1)
+    team, images = np.tile(np.repeat((0, 1), 10), 100), np.repeat(np.arange(100), 20)
+    lights = np.where(images % 2 == 1, 0.35, 1)[:, None] * np.ones(3)
+    one, two = (np.c_[lit(kit, lights, rng), lit(kit, lights, rng)] for kit in ((150, 60, 50), (140, 75, 55)))
+    every = np.c_[np.where(team[:, None] == 0, one, two),              # and the ground does not show the light
+                  lab(GRASS) + rng.normal(0, 2, (2000, 3)), rng.normal(10, 2, 2000)]
+    said = TeamModel().fit(every, images=images).all_chances(every).argmax(1)
+    right = (said == team).mean()
+    assert max(right, 1 - right) > 0.95
+    blind = TeamModel().fit(every).all_chances(every).argmax(1)
+    assert 0.4 < (blind == team).mean() < 0.6                          # so this is what tells them
