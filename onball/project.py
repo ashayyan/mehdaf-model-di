@@ -8,7 +8,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 
-from onball.schema import FPS, new_event
+from onball.schema import FIELDS, FPS, new_event
 
 STATUSES = ("candidate", "confirmed", "rejected")
 SAME_S = 0.5                     # same action within this time: the same event
@@ -131,7 +131,7 @@ class Project:
         with self._lock:
             rows = self._db.execute("SELECT id, status, body FROM event WHERE video_id=? AND status=ifnull(?, status)",
                                     (video_id, status)).fetchall()
-        return sorted((dict(json.loads(body), id=i, status=s) for i, s, body in rows),
+        return sorted((dict({**FIELDS, **json.loads(body)}, id=i, status=s) for i, s, body in rows),
                       key=lambda e: (e["time_s"], e["id"]))
 
     def add_events(self, video_id, events):
@@ -139,6 +139,7 @@ class Project:
 
         A proposal for a moment the user already answered, or in seconds where the user saw everything, is dropped.
         One that matches an old candidate keeps its id. Names that the user gave to players go over to the new events.
+        An answered moment gets the place and the keeper's role if it has none yet, and is otherwise left as it is.
         """
         events = [_checked(e) for e in events]
         with self._lock, self._db:
@@ -165,6 +166,8 @@ class Project:
                 if e["player"]:
                     names.setdefault((e["team"], e["player"]), Counter()).update(
                         named.get(i) for i in same if i in named or i in unnamed)
+                for i in kept.intersection(same):
+                    self._complete(i, e)
                 if not kept.isdisjoint(same) or any(start < time_s < end for start, end in seen):
                     continue
                 match = next((i for i in same if i in old), None)
@@ -184,6 +187,15 @@ class Project:
                     self._db.execute("INSERT INTO event (video_id, status, named, model_type, model_time_s, body) "
                                      "VALUES (?, 'candidate', ?, ?, ?, ?)", (video_id, *row))
             self._db.executemany("DELETE FROM event WHERE id=?", [(i,) for i in old])
+
+    def _complete(self, event_id, found):
+        """Give an answered event what only a newer analysis knows. A role belongs to one man, so the team must be the same."""
+        body = json.loads(self._db.execute("SELECT body FROM event WHERE id=?", (event_id,)).fetchone()[0])
+        if body.get("x_m") is None:
+            body.update(x_m=found["x_m"], y_m=found["y_m"])
+        if body.get("role") is None and body.get("team") == found["team"]:
+            body["role"] = found["role"]
+        self._db.execute("UPDATE event SET body=? WHERE id=?", (_body(body), event_id))
 
     def save_label(self, event_id, video_id, event):
         """Store the user's answer as confirmed and return its id. None as event_id adds a new event.

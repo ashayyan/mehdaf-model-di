@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 from .schema import FPS
-from .teams import LIGHT, shirt_colour
+from .teams import LIGHT, WIDE, look
 
 KEEP = int(2 * FPS)            # images a lost player is remembered
 REACH, SPREAD, FAR = 1.0, 0.12, 2.5    # search distance in body heights: at once, extra per lost image, at most
@@ -18,10 +18,11 @@ class _Track:
 
 
 class Tracker:
-    """`colours` holds the steady shirt colour (Lab, NaN if unknown) of each box given to the last update."""
+    """Of each box given to the last update, `colours` holds the steady shirt colour (Lab, NaN if unknown), and `looks`
+    what teams.look() saw in this image alone."""
 
     def __init__(self):
-        self.tracks, self.next_id, self.colours = [], 0, np.zeros((0, 3))
+        self.tracks, self.next_id, self.colours, self.looks = [], 0, np.zeros((0, 3)), np.zeros((0, WIDE))
 
     def reset(self):
         """Forget everybody: after a camera cut positions mean nothing. Numbers are never used again."""
@@ -31,8 +32,8 @@ class Tracker:
         """boxes (K, 4 or more) x0,y0,x1,y1 -> K ids."""
         boxes = np.asarray(boxes, float)[:, :4] if len(boxes) else np.zeros((0, 4))
         centres, heights = (boxes[:, :2] + boxes[:, 2:]) / 2, np.maximum(boxes[:, 3] - boxes[:, 1], 1)
-        seen = [shirt_colour(image, b) for b in boxes]
-        colours = np.array([np.full(3, np.nan) if c is None else c for c in seen], float).reshape(-1, 3)
+        self.looks = np.array([look(image, b) for b in boxes], float).reshape(-1, WIDE)
+        colours = self.looks[:, :3]
         for t in self.tracks:
             t.centre, t.lost = t.centre + t.move, t.lost + 1
         given = self._match(centres, heights, colours)

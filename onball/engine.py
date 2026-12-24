@@ -10,6 +10,8 @@ from zipfile import BadZipFile
 import numpy as np
 
 from .locate import BallPath, crops, decode
+from .people import Known, people
+from .pitch import PitchPath
 from .runtime import available, best, load
 from .schema import (CROP, FPS, FRAME_H, FRAME_W, HAS_LENGTH, HAS_RESTART, HAS_SUCCESS, HAS_TARGET, LENGTHS,
                      OVER_H, OVER_W, RESTARTS, new_event)
@@ -17,12 +19,15 @@ from .spot import pick
 from .teams import TeamModel
 from .tracks import Tracker, is_cut, small
 from .video import VideoReader
-from .who import RULES, distances, near_ball, who_acts
+from .who import FAR, RULES, distances, near_ball, who_acts
 
 BATCH = 8                      # images through the image networks at once
 WINDOW, CONTEXT = 256, 64      # images per run of the temporal network; the outer ones only give context
 REACH = 1.0                    # largest distance from ball to feet, in body heights; enough for a header
 SAMPLE_EVERY = 5               # images between looks at all shirts for the team colours
+PLACE_SURE = 0.4               # a camera less sure than this gives no metres
+BESIDE = 4.0                   # metres from the lines at which an event can still be, with some error
+NEVER_ACT = ("referee", "outside", "nobody")
 
 
 @dataclass
@@ -33,6 +38,7 @@ class Analysis:
     device: str | None = None  # what the ball finder ran on
     seconds: float = 0.0       # time it took
     devices: dict = field(default_factory=dict)    # what each network ran on: locator, encoder, temporal
+    pitch: tuple | None = None # length and width in metres, None if it was never seen
 
 
 def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, cache=None):
@@ -69,6 +75,8 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
                           devices={"locator": locator.device, "encoder": encoder.device, "temporal": temporal.device})
     if scan.seen:
         result.events = _events(_answers(temporal, scan.features, scan.ball, meta["temperature"]), scan, meta)
+        sizes = [c.size for c in scan.cameras if c is not None and c.sure >= PLACE_SURE]
+        result.pitch = tuple(np.median(sizes, 0).round(1).tolist()) if sizes else None
     before = _length(Path(cache)) if cache else 0
     # a file that always breaks off at the same place must still get a cache from a new version
     if cache and not (stopped and scan.seen <= before or result.error and scan.seen < before):
@@ -101,51 +109,92 @@ def _tensor(images):
 
 
 class _Scan:
-    """First pass over the images. Keeps a short window of images and a few numbers for each one already read."""
+    """First pass over the images. Keeps a short window of images and a few numbers for each one already read.
+
+    A finder may also see the pitch. Then the ball path uses it, and everybody gets a role: referees, people beside the
+    pitch and boxes with nobody in them are not among those who may act.
+    """
 
     def __init__(self, locator, encoder, dim):
         self.locator, self.encoder, self.tracker = locator, encoder, Tracker()
         self.seen = 0
         self.last = None                               # small copy of the image before this one
-        self.waiting = []                              # (image, boxes, ids, colours) whose ball place is not final
-        self.path = BallPath()
+        self.found = []                                # results of decode() for images whose camera is not final
+        self.waiting = []                              # images whose ball place is not final
+        self.pitch, self.path = None, BallPath()       # the first one stays None if the finder does not see the pitch
         self.features = [np.zeros((0, dim), np.float16)]
         self.ball = [np.zeros((0, 4))]
+        self.cameras = []                              # per image: what turns pixels into metres, or None
+        self.boxes = []                                # per image: ids, boxes, and colours or, with a pitch, looks
         self.holder, self.near = [], []                # per image: the track at the ball or -1, and who is near it
-        self.shirts = [np.zeros((0, 3))]
+        self.feet, self.keepers = [], []               # per image: lowest pixel of the one at the ball, tracks of keepers
+        self.numbers = {}                              # track -> number of the player
+        self.shirts = [np.zeros((0, 3))]               # None if `near` has the chances of both teams, not shirt colours
 
     def add(self, images):
-        found = decode(*self.locator({"image": _tensor(images)}))
+        ball, player, box, *heats = self.locator({"image": _tensor(images)})
+        found, cuts = decode(ball, player, box, whole=bool(heats)), []
         for image, f in zip(images, found):
             view = small(image)
-            if is_cut(self.last, view):
+            cuts.append(is_cut(self.last, view))
+            if cuts[-1]:
                 self.tracker.reset()
             self.last = view
             ids = self.tracker.update(f["players"], image)
-            self.waiting.append((image, f["players"], ids, self.tracker.colours))
+            self.boxes.append((ids, f["players"], self.tracker.looks.astype(np.float32) if heats else self.tracker.colours))
             if self.seen % SAMPLE_EVERY == 0:
                 self.shirts.append(self.tracker.colours)
             self.seen += 1
-        self._settle(self.path.add(found))
+        self.waiting += images
+        self.found += found
+        if heats:
+            self.pitch = self.pitch or PitchPath()
+        self._follow(self.pitch.add(heats[0], images, cuts) if heats else [None] * len(images))
 
     def finish(self):
+        if self.pitch:
+            self._follow(self.pitch.finish())
         self._settle(self.path.finish())
         for name in ("features", "ball", "shirts"):
             setattr(self, name, np.concatenate(getattr(self, name)))
+        self._meet()
+
+    def _follow(self, cameras):
+        """The cameras of the oldest images without one are final: the ball path can go on that far."""
+        done, self.found = self.found[:len(cameras)], self.found[len(cameras):]
+        self.cameras += cameras
+        self._settle(self.path.add(done, cameras))
 
     def _settle(self, path):
         """The places of the ball in the oldest waiting images are final: encode these images and let them go."""
-        count = len(path)
-        cut = [crops(image, xy) for (image, *_), xy in zip(self.waiting, path)]
-        for i in range(0, count, BATCH):
+        cut = [crops(image, xy) for image, xy in zip(self.waiting, path)]
+        for i in range(0, len(path), BATCH):
             crop, over = zip(*cut[i:i + BATCH])
             self.features.append(self.encoder({"crop": _tensor(crop), "overview": _tensor(over)})[0].astype(np.float16))
-        for (_, boxes, ids, colours), (x, y, _, valid) in zip(self.waiting, path):
+        self.ball.append(path)
+        del self.waiting[:len(path)]
+
+    def _meet(self):
+        """Who is at the ball in every image, and who is near it."""
+        who = people(self.boxes, self.cameras) if self.pitch else [None] * self.seen
+        for (ids, boxes, colours), known, (x, y, _, valid) in zip(self.boxes, who, self.ball):
+            if valid and len(boxes):                   # numbered by who comes to the ball first, whoever it is, so that another
+                away = distances((x, y), boxes)[0]     # action model, or a run that goes further, gives the same names
+                for i in np.argsort(away, kind="stable")[:(away < FAR).sum()]:
+                    self.numbers.setdefault(int(ids[i]), len(self.numbers) + 1)
+            if known:
+                roles, _, colours = known
+                self.keepers.append(set(ids[roles == "keeper"].tolist()))
+                act = ~np.isin(roles, NEVER_ACT)
+                ids, boxes, colours = ids[act], boxes[act], colours[act]
+            else:
+                self.keepers.append(set())
             i = holder((x, y), boxes) if valid else None
             self.holder.append(-1 if i is None else int(ids[i]))
+            self.feet.append(None if i is None else float(boxes[i][3]))
             self.near.append(near_ball((x, y) if valid else None, boxes, ids, colours))
-        self.ball.append(path)
-        del self.waiting[:count]
+        if self.pitch:
+            self.shirts = None
 
 
 def holder(ball, boxes):
@@ -190,10 +239,7 @@ def _events(answers, scan, meta):
 
     A restart of None with a high probability means open play.
     """
-    numbers, events = {}, []
-    for at_ball, (near, *_) in zip(scan.holder, scan.near):    # numbered by who comes to the ball first, so that another
-        for track in ([at_ball] if at_ball >= 0 else []) + sorted(near.tolist()):      # action model, or a run that goes
-            numbers.setdefault(track, len(numbers) + 1)                                # further, gives the same names
+    numbers, events = scan.numbers, []
     for frame, time_s, action, prob in pick(answers["action"], answers["offset"], meta["thresholds"]):
         found, probs = {}, {"type": prob}
 
@@ -213,15 +259,37 @@ def _events(answers, scan, meta):
         contact = round(time_s * FPS)
         if scan.ball[contact, 3]:
             found["x"], found["y"] = (round(float(v), 1) for v in scan.ball[contact, :2])
-        events.append(new_event(action, time_s, probs=probs, source="model", **found))
+        events.append(new_event(action, time_s, probs=probs, source="model", **found, **_place(scan, contact)))
     events.sort(key=lambda e: e["time_s"])
     rules = meta.get("who", RULES)
     acts = [dict(type=e["type"], contact=round(e["time_s"] * FPS), success=e["success"]) for e in events]
-    for e, (team, track, sure) in zip(events, who_acts(acts, scan.near, TeamModel().fit(scan.shirts), rules)):
+    for e, (team, track, sure) in zip(events, who_acts(acts, scan.near, team_model(scan.shirts), rules)):
         e["team"], e["probs"]["team"] = team, sure
         if track is not None:
             e["player"] = f"{team}-{numbers[track]}"
+            contact = round(e["time_s"] * FPS)
+            if any(track in k for k in scan.keepers[max(contact - 2, 0):contact + 3]):
+                e["role"] = "keeper"
     return events
+
+
+def team_model(shirts):
+    """What tells the team of what near_ball() kept: shirt colours, or without `shirts` the chances themselves."""
+    return Known() if shirts is None else TeamModel().fit(shirts)
+
+
+def _place(scan, i):
+    """The event fields for the place on the pitch at image i; none if it is not known.
+
+    A ball at somebody is over his feet, however high it is.
+    """
+    camera, (x, y, _, valid) = scan.cameras[i], scan.ball[i]
+    if camera is None or camera.sure < PLACE_SURE or not valid:
+        return {}
+    along, across = camera.to_metres(np.array([[x, y if scan.feet[i] is None else scan.feet[i]]]))[0]
+    if not (abs(along) < camera.size[0] / 2 + BESIDE and abs(across) < camera.size[1] / 2 + BESIDE):     # or NaN
+        return {}
+    return dict(x_m=round(float(along), 1) + 0.0, y_m=round(float(across), 1) + 0.0)          # never -0.0
 
 
 def _length(path):

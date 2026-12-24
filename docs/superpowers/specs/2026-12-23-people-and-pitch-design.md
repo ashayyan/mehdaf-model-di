@@ -1,0 +1,96 @@
+# People, ball and pitch: design
+
+**Asked for by the user (23 December):** better player detection, teams by colour, referees, coaches and substitutes
+outside the pitch, the ball, and detection of the pitch itself, so that every event has a place on a map.
+
+## What was seen on real matches (tuning matches 117093 and 132877)
+
+- Boxes on goalposts and on the tight bends of the penalty arc and centre circle. Big players near the camera get two
+  boxes on top of each other.
+- Two teams by colour works in even light. White shirts in the shade look blue and go to the wrong team. The referee
+  is often put in a team, and so are people beside the pitch and white posts.
+- The ball is right in 83% of single pictures. Mistakes: boots, bends of lines, spare balls behind the goal.
+
+## Parts
+
+1. **Truth** (`training/scene.py`): for each image of a SoccerTrack half the true place of every line, player, team and
+   keeper. The published cameras miss the paint by about ten pixels, so the camera is fitted to the paint.
+2. **Pitch** (`onball/pitch.py`, `training/train_pitch.py`): a head on the finder's frozen features marks fixed points of
+   the pitch. A camera is fitted to these points over time. Result per image: a function image -> metres with a
+   confidence, or nothing. The finder's own outputs must stay exactly as they are.
+   Metres: x along the pitch, y across, from the middle; y grows towards the side far from the camera. Boxes, goal and
+   circles have fixed sizes; the length and width of the pitch are not fixed (default 105 x 68).
+3. **People** (`onball/people.py`, `onball/teams.py`): shirt colour measured against the light on the grass beside the
+   player, then two crowds of colour. For each track over time: `player`, `keeper`, `referee`, `outside` (coaches,
+   substitutes, linesmen beside the pitch) or `nobody` (post, line), and team A, B or unknown. A keeper is whoever stays
+   deepest near a goal over time, not who is near the post once; the keeper gets the team that defends that goal. After
+   half-time shirt colour says who defends which goal. Without a pitch the colours alone must still work as today.
+4. **Finder clean-up** (`onball/locate.py`): one box per person, no boxes on things that never move with the pitch; ball
+   places that lie still on a line bend, on the penalty spot or well outside the pitch lose against moving ones.
+5. **Engine, export, app**: events get their place in metres, a referee or coach never acts, and the app shows a map.
+
+## Added when three pictures from Saudi stadiums showed what was missing
+
+The first pitch head knew the grounds of its training matches and found almost nothing in stadiums it had not seen.
+
+- **Painted pitches** (`training/grounds.py`): pictures of pitches drawn with many cameras, sizes, grasses, lights, kinds of
+  worn lines and things that hide them. Real and painted pictures are learned from together.
+- **Everything together** (`training/train_both.py`): ball, people and pitch are trained at once. The frozen features were
+  too poor for unseen grounds. This gives up "the finder's own outputs must stay exactly as they are"; they are
+  measured again in its place.
+- **Worn paint** (`onball/pitch.py`): many marks that agree on one camera can stand for lines that are hardly there.
+- **People side by side** (`onball/locate.py`): two cells next to each other are two people if both are sure (0.5) and their
+  boxes lie 0.6 of a person apart. A lower limit was tried and gave two to four false boxes for each player gained.
+- **Who sits behind the far line** (`onball/people.py`): his box reaches down into the pitch, and he often wears the
+  clothes of a team. He is told by hardly moving along the line in eight seconds, while the finder is not sure of him.
+
+## Results
+
+On 0850-0853, whole halves of 25 minutes. The first column is the first joined version, before the points above.
+
+| | First version | Now |
+|---|---|---|
+| Players put in the right team | 95.6, 97.2, 98.6, 97.9% | 95.9, 96.8, 98.9, 98.4% |
+| Keepers known as keepers | 70.6, 71.0, 97.1, 90.5% | 73.8, 73.7, 96.2, 91.4% |
+| Referee known as referee | 94.1, 79.8, 85.4, 80.9% | 94.8, 80.2, 83.4, 82.3% |
+| People outside put in a team | 35.0, 21.5, 12.3, 12.2% | 20.1, 21.0, 6.2, 8.5% |
+| Posts and lines put in a team | 3.5, 4.5, 9.3, 9.7% | 2.9, 1.0, 2.0, 5.8% |
+
+- Finder: 93 to 94% of the players on the pitch get a box; 1.4 to 2.4 boxes per image are extra. When it is sure of the
+  ball it is right in 94, 86, 97 and 96%.
+- Pitch: an answer in 1535 of 1536 images; places of players are 0.28 to 0.42 m off (median), one in ten more than 0.8 to
+  1.7 m.
+- Three pictures from stadiums it never saw: 13 of 18, 20 of 23 and 12 of 18 visible points right (4, 3 and 0 at first). In
+  two of them the camera is found, 0.2 and 1.5 m off. In the third, with a crowd in front of the goal, it is not, and
+  some players in the crowd are missed too. Three pictures show a direction, not how good it is in general.
+- Speed: 29 s for two minutes of video on 4 processor cores, 13% slower than before.
+
+The limits were chosen on these same halves, so new matches will do a little worse.
+
+**The matches kept aside** (0950-0953), looked at once with the finished version:
+
+| | 0950 | 0951 | 0952 | 0953 |
+|---|---|---|---|---|
+| Players put in the right team | 97.5% | 97.8% | 97.9% | 97.3% |
+| Keepers known as keepers | 89.4% | 93.3% | 48.9% | 95.6% |
+| Referee known as referee | 84.7% | 86.4% | 73.0% | 50.2% |
+| People outside put in a team | 14.3% | 20.1% | 49.4% | 16.4% |
+| Posts and lines put in a team | 1.7% | 0.8% | 85.9% | 39.9% |
+| Images without a camera | 1.0% | 0.3% | 43.4% | 11.2% |
+| Players off, median (where there is a camera) | 0.35 m | 0.42 m | 0.93 m | 1.76 m |
+
+In 0952 and 0953 the picture leans by about 25 degrees near the goals. The painted pitches lean by about one, so the finder
+puts many marks several metres beside their places there, and no camera fits them. The camera step is not the reason: with
+the true places of the points it finds a camera in all six lost images that were tried, 2 to 3 m off. Next: painted and real
+pictures that lean. These halves are no longer unseen for the pitch and the people after this.
+
+## Not in this work
+
+Shirt numbers. Player names. Automatic offside.
+
+## How it is judged
+
+On 0850-0853, which nothing is trained on, before and after:
+pitch: median error in metres and share of images with an answer; people: share of true players found, false boxes per
+image, right team among all true players, right role; ball: share within 10 pixels and share of false places.
+The matches 0950-0953 are used once, at the end. The engine may become at most 15% slower.

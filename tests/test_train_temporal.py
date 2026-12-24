@@ -3,7 +3,11 @@ import pytest
 
 pytest.importorskip("torch")
 pytest.importorskip("timm")
-from training.train_temporal import as_seen, work_folder  # noqa: E402
+import torch  # noqa: E402
+
+from onball import pitch  # noqa: E402
+from onball.nets import Encoder, Locator, PitchFinder  # noqa: E402
+from training.train_temporal import as_seen, networks, work_folder  # noqa: E402
 
 
 @pytest.mark.parametrize("read", [7, 10, 12])
@@ -22,3 +26,19 @@ def test_stored_vectors_belong_to_the_networks_that_made_them(tmp_path):
     assert first.is_dir() and work_folder(tmp_path, tmp_path / "a.pt", tmp_path / "b.pt") == first
     (tmp_path / "b.pt").write_bytes(b"new")
     assert work_folder(tmp_path, tmp_path / "a.pt", tmp_path / "b.pt") != first
+
+
+def test_stored_vectors_belong_to_the_way_the_pitch_is_followed(tmp_path, monkeypatch):
+    """The ball path uses it."""
+    (tmp_path / "a.pt").write_bytes(b"one"), (tmp_path / "pitch.py").write_text("other code")
+    first = work_folder(tmp_path, tmp_path / "a.pt")
+    monkeypatch.setattr(pitch, "__file__", str(tmp_path / "pitch.py"))
+    assert work_folder(tmp_path, tmp_path / "a.pt") != first
+
+
+@pytest.mark.parametrize("kind", [Locator, PitchFinder])
+def test_training_starts_from_a_finder_with_or_without_the_pitch(tmp_path, kind):
+    torch.save(kind().state_dict(), tmp_path / "loc.pt")
+    torch.save({"net": Encoder().state_dict()}, tmp_path / "enc.pt")
+    locator, encoder = networks(tmp_path / "loc.pt", tmp_path / "enc.pt")
+    assert type(locator) is kind and not encoder.training

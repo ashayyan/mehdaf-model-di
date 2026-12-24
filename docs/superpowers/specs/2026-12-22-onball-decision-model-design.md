@@ -141,6 +141,8 @@ sorted by how unsure the model is, counts, train button, export to CSV/JSON. Eve
   | Version 1, thresholds set on real matches | 0.32 | not measured |
   | Version 2, simulated and real matches | 0.47 | 0.63 |
   | Version 2, its guesses moved to wrong times (chance) | 0.14 | 0.16 |
+  | Version 3, sees the pitch and who is who | 0.50 | 0.62 |
+  | Version 3, its guesses moved to wrong times (chance) | 0.15 | 0.16 |
 
 - Not measured: other stadiums and cameras, television pictures, moving cameras that a person steers.
 

@@ -26,10 +26,16 @@ def test_csv_has_every_column(tmp_path):
     first, second = rows(path)
     assert first == {"time": "12:34.3", "seconds": "754.26", "team": "A", "player": "محمد, صلاح", "action": "pass",
                      "length": "long", "successful": "no", "on target": "", "outcome": "", "restart": "corner",
-                     "confidence": "0.877", "source": "model"}
+                     "confidence": "0.877", "source": "model", "role": "", "metres along": "", "metres across": ""}
     assert (second["time"], second["successful"], second["on target"]) == ("0:05.0", "", "yes")
     assert second["outcome"] == "goal"
     assert (second["team"], second["player"], second["confidence"]) == ("", "", "")
+
+
+def test_places_and_keepers_are_written(tmp_path):
+    to_csv([new_event("save", 1, role="keeper", x_m=-48.2, y_m=1.5)], tmp_path / "e.csv")
+    row, = rows(tmp_path / "e.csv")
+    assert (row["role"], row["metres along"], row["metres across"]) == ("keeper", "-48.2", "1.5")
 
 
 def test_answers_that_do_not_apply_to_the_action_are_blank(tmp_path):
@@ -76,9 +82,9 @@ def test_counts_table(tmp_path):
 
 
 @pytest.mark.parametrize("kept, first", [
-    ({"sList": ";", "sDecimal": ","}, "0:02.5;2,5;;10;pass;;;;;;0,5;model"),
-    ({"sList": ",", "sDecimal": "."}, "0:02.5,2.5,,10,pass,,,,,,0.5,model"),
-    ({}, "0:02.5,2.5,,10,pass,,,,,,0.5,model")])
+    ({"sList": ";", "sDecimal": ","}, "0:02.5;2,5;;10;pass;;;;;;0,5;model;;30,1;-4,0"),
+    ({"sList": ",", "sDecimal": "."}, "0:02.5,2.5,,10,pass,,,,,,0.5,model,,30.1,-4.0"),
+    ({}, "0:02.5,2.5,,10,pass,,,,,,0.5,model,,30.1,-4.0")])
 def test_excel_gets_the_signs_of_this_windows(tmp_path, monkeypatch, kept, first):
     class Key:
         __enter__ = lambda self: self
@@ -91,7 +97,7 @@ def test_excel_gets_the_signs_of_this_windows(tmp_path, monkeypatch, kept, first
     monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(
         HKEY_CURRENT_USER=1, OpenKey=lambda root, path: Key(), QueryValueEx=value))
     monkeypatch.setattr(export, "sys", types.SimpleNamespace(platform="win32"), raising=False)
-    event = new_event("pass", 2.5, player="10", probs={"type": 0.5}, source="model")
+    event = new_event("pass", 2.5, player="10", probs={"type": 0.5}, source="model", x_m=30.1, y_m=-4.0)
     to_csv([event], tmp_path / "e.csv")
     assert (tmp_path / "e.csv").read_text("utf-8-sig").splitlines()[1] == first
     stats_to_csv(count_events([event]), tmp_path / "c.csv")

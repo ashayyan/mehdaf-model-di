@@ -9,12 +9,13 @@ and Intel graphics cards, and without any.
 
 ![Checking a moment](docs/images/app-check.png)
 
-*The pictures on this page show simulated football, and the guesses in them are made up for the picture.*
+*The pictures on this page show simulated football. The guesses in the first two are the app's own; those in the third are
+made up.*
 
 ## How good is it?
 
-**On real football it is a help, not yet a counter you can trust alone.** It finds two of three passes and the right team
-five times out of six, but no shots yet. Use it to find moments for you to check. Your answers make it better, see
+**On real football it is a help, not yet a counter you can trust alone.** It finds seven of ten passes and the right team
+six times out of seven, but hardly any shots yet. Use it to find moments for you to check. Your answers make it better, see
 [Training](#training).
 
 Measured on two real matches that it had never seen (100 minutes, 1,933 actions; a hit is the right action within one
@@ -22,26 +23,43 @@ second):
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 67% | 71% | 1282 |
-| Carry | 42% | 45% | 326 |
-| Tackle | 26% | 14% | 92 |
-| Block | 24% | 6% | 33 |
-| Interception | 21% | 11% | 128 |
-| Clearance | 21% | 7% | 33 |
-| Shot | 0% | 0% | 29 |
+| Pass | 72% | 71% | 1282 |
+| Carry | 47% | 48% | 326 |
+| Tackle | 24% | 21% | 92 |
+| Interception | 22% | 9% | 128 |
+| Clearance | 12% | 9% | 33 |
+| Shot | 3% | 3% | 29 |
+| Block | 0% | 0% | 33 |
 | Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 92% | 84% | 65% |
-| Short, medium or long | 60% | 69% | 51% |
-| Did it work | 93% | 83% | 84% |
-| Corner, throw-in, free kick or open play | 97% | 96% | 95% |
+| Which team | 93% | 86% | 65% |
+| Short, medium or long | 63% | 70% | 50% |
+| Did it work | 94% | 84% | 84% |
+| Corner, throw-in, free kick or open play | 96% | 95% | 95% |
 
 The last two are no better than always giving the most common answer. Asked for the right action within half a second,
-the model scores 0.47 (F1). The first version, which had only seen simulated matches, scored 0.32.
+the model scores 0.50 (F1). The version before it scored 0.47, and the first one, which had only seen simulated matches, 0.32.
 
-Three limits of this measurement:
+**Who is who, and where.** The same two matches, one picture in ten of all 100 minutes:
+
+| | First match | Second match |
+|---|---|---|
+| Players that get a box (300 pictures of each) | 92% | 95% |
+| Players put in the right team | 98% | 98% |
+| Keepers known as keepers | 91% | 73% |
+| Referee known as the referee | 86% | 60% |
+| People beside the pitch wrongly put in a team | 17% | 32% |
+| Pictures in which the pitch is not found | 1% | 27% |
+| A player's place on the map is typically off by | 0.4 m | 0.9 to 1.8 m |
+
+In the second match the picture leans by about 25 degrees when the camera looks at a goal. The app has not learned such
+views yet and often finds no pitch there. Then those moments have no place on the map, and it cannot tell keepers, referee
+and people beside the pitch well either. The main camera of a television broadcast rarely leans like that. The ball could
+not be measured here, because its place is not published for these matches.
+
+Three limits of these measurements:
 
 - The matches come from one data set, filmed in Japan by a fixed camera that sees the whole pitch. A computer cut a
   moving view out of that, like a cameraman would. Television pictures can look different.
@@ -49,11 +67,11 @@ Three limits of this measurement:
 - It learned from six real matches of the same data set, and two more set its limits. That is little: shots and saves
   are rare in them.
 
-On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.63 within half a second, a little
+On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.62 within half a second, a little
 less than the first version (0.67).
 
-Speed: on 4 processor cores without a graphics card it worked 5 times faster than the video plays, so 90 minutes take
-about 18. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
+Speed: on 4 processor cores without a graphics card it worked 4 times faster than the video plays, so 90 minutes take
+about 22. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
 those from the processor before it uses the card.
 
 ## Start on Windows
@@ -100,9 +118,12 @@ fastest one that gives the right numbers.
    | Space | play | Insert | add an action that the app missed |
 
 3. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
-4. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
+4. The small **map** under the list shows where on the pitch the moments happened, in the colours of the teams and with the
+   far side on top. Click a moment to go to it. Where the ball or the pitch was not found, the app says
+   that the place is not known.
+5. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
    numbers that are the same player can be joined there.
-5. **Training**, see below.
+6. **Training**, see below.
 
 Pass lengths: short is under 15 m, medium 15 to 30 m, long 30 m or more. A pass worked when a teammate touches the ball
 next. A corner or throw-in is counted as a pass, and also in its own column.
@@ -115,7 +136,9 @@ next. A corner or throw-in is counted as a pass, and also in its own column.
 onball analyse match.mp4 --out results\match1
 ```
 
-This writes `counts.csv`, `events.csv` and `events.json`. Give every video its own folder.
+This writes `counts.csv`, `events.csv` and `events.json`. Give every video its own folder. In `events.csv`, `metres along`
+and `metres across` count from the centre spot, to the right and away from the camera; they are empty where the ball
+or the pitch was not found.
 
 ## Training
 
@@ -162,10 +185,11 @@ keep.
 
 ```
 video, 12.5 pictures a second
-  -> finder    ball and players in the whole picture
+  -> finder    ball, players and marked points of the pitch in the whole picture
+  -> camera    pixels to metres, from these points and the white lines
   -> looker    a sharp part around the ball, and a small overview
   -> timeline  several seconds before and after: what happened, when, how far, did it work
-  -> team by shirt colour, player by following
+  -> team by the clothes; keepers, referees and people beside the pitch by where they stand; player by following
   -> counts
 ```
 

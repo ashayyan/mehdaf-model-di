@@ -1,22 +1,22 @@
 {
- "version": "2",
+ "version": "3",
  "feature_dim": 256,
  "thresholds": {
-  "pass": 0.38,
-  "shot": 0.46,
-  "clearance": 0.3,
-  "interception": 0.34,
-  "tackle": 0.5,
+  "pass": 0.34,
+  "shot": 0.14,
+  "clearance": 0.7,
+  "interception": 0.3,
+  "tackle": 0.66,
   "carry": 0.42,
-  "block": 0.1,
+  "block": 0.82,
   "save": 0.5
  },
  "temperature": {
-  "action": 1.045,
-  "length": 3.642,
-  "success": 3.058,
-  "on_target": 6.0,
-  "restart": 1.598
+  "action": 1.072,
+  "length": 3.734,
+  "success": 3.214,
+  "on_target": 4.024,
+  "restart": 1.638
  },
  "unsure": 0.6,
  "who": {

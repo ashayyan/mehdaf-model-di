@@ -511,7 +511,7 @@ def test_missing_models_are_explained(ready):
 def slow_engine(monkeypatch):
     """Stands in for the engine: finds one pass and works until it is stopped or told to finish."""
     control = types.SimpleNamespace(started=threading.Event(), finish=threading.Event(), done_s=4.0,
-                                    events=[guess("pass", 1.0)], error=None,
+                                    events=[guess("pass", 1.0)], error=None, pitch=None,
                                     devices=dict.fromkeys(("locator", "encoder", "temporal"), "cpu"))
 
     def analyse(path, models, device, on_progress, cancelled, cache):
@@ -522,7 +522,7 @@ def slow_engine(monkeypatch):
         if isinstance(control.error, Exception):
             raise control.error
         result = Analysis(control.events, control.done_s, control.error, control.devices["locator"], 1.0)
-        result.devices = control.devices
+        result.devices, result.pitch = control.devices, control.pitch
         return result
     monkeypatch.setattr(workers, "analyse", analyse)
     monkeypatch.setattr(main_window, "missing_models", lambda folder: [])
@@ -701,6 +701,89 @@ def test_damage_in_the_video_is_a_note(window, clip, slow_engine):
     window.start_analysis()
     wait(lambda: window.work is None)
     assert window.moments.rowCount() == 1 and "damaged near" in window.banner.text()
+
+
+@pytest.fixture
+def mapped(ready):
+    """Four moments, three of them with a place on the pitch."""
+    ready.project.add_events(ready.video, [
+        guess("pass", 2.0, 0.3, team="A", x_m=-40.0, y_m=20.0), guess("shot", 5.0, 0.4, team="B", x_m=45.0, y_m=-3.0),
+        guess("save", 5.4, 0.5, x_m=45.5, y_m=-3.0, role="keeper"), guess("carry", 8.0, 0.9, team="A")])
+    ready.colours = {"A": "#cc2233", "B": "#2244cc"}
+    ready.reload()
+    QApplication.processEvents()
+    return ready
+
+
+def click(field, x_m, y_m):
+    QTest.mouseClick(field, Qt.MouseButton.LeftButton, pos=field.at(x_m, y_m).toPoint())
+
+
+def test_the_map_shows_the_moments_in_the_colours_of_the_teams(mapped):
+    field = mapped.map.field
+    assert field.isVisible() and len(field.events) == 3 and "not known" not in mapped.map.note.text()
+    assert field.at(-40, 20).y() < field.at(-40, -20).y() and field.at(-40, 0).x() < field.at(40, 0).x()
+    shown = field.grab().toImage()
+    ratio = shown.width() / field.width()
+
+    def colour(x_m, y_m):
+        return QColor(shown.pixel((field.at(x_m, y_m) * ratio).toPoint()))
+    assert colour(-40, 20).red() > 150 and colour(45, -3).blue() > 150
+
+
+def test_a_click_on_the_map_selects_the_moment(mapped):
+    assert mapped.current["type"] == "pass"
+    click(mapped.map.field, 44, -3)
+    assert mapped.current["type"] == "shot" and mapped.moments.selectionModel().selectedRows()[0].row() == 1
+    click(mapped.map.field, 44, -3)                        # the same place again: the other one there
+    assert mapped.current["type"] == "save"
+    click(mapped.map.field, 0, 0)
+    assert mapped.current["type"] == "save"
+
+
+def test_a_click_on_the_moment_that_is_open_keeps_the_answers(mapped):
+    press(mapped, "P", "3")
+    before = mapped.panel.result()
+    assert mapped.panel.touched and before["length"] == "long"
+    click(mapped.map.field, -40, 20)
+    assert mapped.panel.touched and mapped.panel.result() == before
+
+
+def test_a_click_on_a_checked_moment_opens_its_list(mapped):
+    press(mapped, "Return")
+    assert mapped.current["type"] == "shot"
+    e, = confirmed(mapped)
+    assert (e["x_m"], e["y_m"]) == (-40, 20)
+    click(mapped.map.field, -40, 20)
+    assert mapped.current["id"] == e["id"] and mapped.which.currentIndex() == 2
+
+
+def test_a_rejected_moment_leaves_the_map(mapped):
+    press(mapped, "X")
+    assert [e["type"] for e in mapped.map.field.events] == ["shot", "save"]
+
+
+def test_a_place_that_is_not_known_is_said_plainly(mapped, clip):
+    mapped._select(3)
+    assert mapped.current["type"] == "carry" and "not known" in mapped.map.note.text() and mapped.map.note.isVisible()
+    mapped.project.add_events(mapped.video, [guess("pass", 2.0, 0.3)])
+    mapped.reload()
+    assert not mapped.map.field.isVisible() and "not known in this match" in mapped.map.note.text()
+
+
+def test_another_team_is_another_man_so_no_keeper(mapped):
+    mapped._select(2)
+    assert mapped.panel.result()["role"] == "keeper"
+    press(mapped, "B")
+    assert mapped.panel.result()["role"] is None and mapped.panel.result()["x_m"] == 45.5
+
+
+def test_the_size_of_the_pitch_is_kept(ready, slow_engine):
+    slow_engine.events, slow_engine.pitch = [guess("pass", 1.0, x_m=1.0, y_m=2.0)], (100.0, 64.0)
+    ready.start_analysis()
+    slow_engine.finish.set()
+    wait(lambda: ready.work is None)
+    assert ready.map.field.size_m == (100, 64)
 
 
 def test_counts_leave_out_rejected_and_use_team_names(ready, tmp_path):

@@ -21,7 +21,6 @@ import torch
 from onball import engine
 from onball.schema import FPS, FRAME_H, FRAME_W
 from onball.score import match_events
-from onball.teams import TeamModel
 from onball.who import GAP, RULE, STEPS, candidates, link, who_acts
 from training.train_temporal import truth
 
@@ -61,7 +60,7 @@ def scan_folder(work, models):
     made_by = hashlib.sha1(json.dumps(meta, sort_keys=True).encode())
     code = Path(engine.__file__).parent
     for f in (*(models / f"{n}.onnx" for n in ("locator", "encoder", "temporal")),
-              *(code / f"{n}.py" for n in ("engine", "locate", "tracks", "teams", "spot", "who"))):
+              *(code / f"{n}.py" for n in ("engine", "locate", "tracks", "teams", "people", "pitch", "spot", "who"))):
         made_by.update(f.read_bytes())
     folder = work / f"who_{made_by.hexdigest()[:12]}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -140,7 +139,7 @@ def check(matches, rules):
     """(share answered, share of those right) for the team, without tackles and for tackles."""
     count = Counter()
     for kept, events in matches:
-        said = [w[0] for w in who_acts(events, kept["near"], TeamModel().fit(kept["shirts"]), rules)]
+        said = [w[0] for w in who_acts(events, kept["near"], engine.team_model(kept["shirts"]), rules)]
         both = [(e["type"] == "tackle", s, e["truth"]) for e, s in zip(events, said) if e["truth"] is not None]
         first = sum(((s == "A") == (t == 0)) - ((s == "A") != (t == 0)) for k, s, t in both if s and not k) >= 0
         for tackle, s, t in both:

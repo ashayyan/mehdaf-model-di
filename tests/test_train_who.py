@@ -55,3 +55,6 @@ def test_the_check_finds_out_which_letter_is_which_team_and_counts_mistakes():
         assert [e["truth"] for e in found] == [red_team, red_team, 1 - red_team, 1 - red_team, None]
         rules = {"who": {k: np.ones((len(STEPS), 2)).tolist() for k in ("kick", "carry", "win")}, "next": {}}
         assert check([({"near": near, "shirts": shirts}, found)], rules) == [(1.0, 0.75), (0.0, 0.0)]
+        chances = [(i, c, np.where(s[:, :1] < 60, (0.9, 0.05), (0.05, 0.9))) for i, c, s in near]
+        # with a pitch the engine keeps the chances of both teams in place of shirts
+        assert check([({"near": chances, "shirts": None}, found)], rules) == [(1.0, 0.75), (0.0, 0.0)]
