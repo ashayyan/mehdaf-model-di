@@ -9,6 +9,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 
+from .ground import LOOKS, learn
 from .locate import BallPath, crops, decode
 from .people import Known, people
 from .pitch import PitchPath
@@ -25,6 +26,7 @@ BATCH = 8                      # images through the image networks at once
 WINDOW, CONTEXT = 256, 64      # images per run of the temporal network; the outer ones only give context
 REACH = 1.0                    # largest distance from ball to feet, in body heights; enough for a header
 SAMPLE_EVERY = 5               # images between looks at all shirts for the team colours
+APART = 2.0                    # seconds between two looks for the ground, at least
 PLACE_SURE = 0.4               # a camera less sure than this gives no metres
 BESIDE = 4.0                   # metres from the lines at which an event can still be, with some error
 NEVER_ACT = ("referee", "outside", "nobody")
@@ -58,7 +60,8 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
                         overview=(BATCH, 3, OVER_H, OVER_W))
         temporal = _load(models / "temporal.onnx", devices["temporal"],
                          sequence=(1, WINDOW, meta["feature_dim"] + 4))
-        scan, pictures, stopped = _Scan(locator, encoder, meta["feature_dim"]), video.frames(), False
+        ground = look_around(path, locator, cancelled)
+        scan, pictures, stopped = _Scan(locator, encoder, meta["feature_dim"], ground), video.frames(), False
         while True:
             stopped = bool(cancelled and cancelled())
             if stopped:
@@ -99,6 +102,22 @@ def _load(path, device, **shapes):
     return load(path, device)
 
 
+def look_around(path, locator, cancelled=None):
+    """The ground of a video, learned from pictures all over it, or None: see onball.ground."""
+    looks = []
+    with VideoReader(path) as video:
+        count = min(LOOKS, int(video.duration_s / APART))
+        for k in range(count):
+            if cancelled and cancelled():
+                return None
+            for _, image in video.strip((k + 0.5) / count * video.duration_s, 1, size=(FRAME_W, FRAME_H)):
+                _, _, _, *heats = locator({"image": _tensor([image])})
+                if not heats:
+                    return None                        # this finder does not see the pitch
+                looks.append((heats[0][0], image))
+    return learn(looks)
+
+
 def _tensor(images):
     """(N, 3, H, W) in 0..1. Written channel by channel: twice as fast as transposing the whole batch."""
     out = np.empty((len(images), 3, *images[0].shape[:2]), np.float32)
@@ -115,7 +134,8 @@ class _Scan:
     pitch and boxes with nobody in them are not among those who may act.
     """
 
-    def __init__(self, locator, encoder, dim):
+    def __init__(self, locator, encoder, dim, ground=None):
+        self.ground = ground                           # as from look_around()
         self.locator, self.encoder, self.tracker = locator, encoder, Tracker()
         self.seen = 0
         self.last = None                               # small copy of the image before this one
@@ -148,7 +168,7 @@ class _Scan:
         self.waiting += images
         self.found += found
         if heats:
-            self.pitch = self.pitch or PitchPath()
+            self.pitch = self.pitch or PitchPath(self.ground)
         self._follow(self.pitch.add(heats[0], images, cuts) if heats else [None] * len(images))
 
     def finish(self):
