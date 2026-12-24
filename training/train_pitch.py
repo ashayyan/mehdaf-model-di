@@ -64,7 +64,8 @@ def shown_with_points(data, sim, name):
 def another(rng):
     """Another zoom, side and camera angle: the 3x3 matrix that moves the picture, and whether it mirrors it.
 
-    One in three keeps its size and angle. One in fifteen is a close-up, with little or nothing to see of the pitch.
+    One in three keeps its size and angle. One in five leans, as views do that are cut out of a wide one. One in fifteen is
+    a close-up, with little or nothing to see of the pitch.
     """
     size = np.array([FRAME_W, FRAME_H])
     corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]]) * size
@@ -74,7 +75,7 @@ def another(rng):
     corner = rng.uniform(np.minimum(0, size - part), np.maximum(0, size - part))
     source = corner + corners / zoom
     if zoom != 1 and rng.random() < 0.6:
-        lean = np.radians(rng.normal(0, 3))
+        lean = np.radians(rng.normal(0, 3) if rng.random() < 0.5 else rng.uniform(-28, 28))
         turn = np.array([[np.cos(lean), np.sin(lean)], [-np.sin(lean), np.cos(lean)]])
         middle = source.mean(0)
         source = (source - middle) @ turn + middle + rng.uniform(-0.12, 0.12, (4, 2)) * part

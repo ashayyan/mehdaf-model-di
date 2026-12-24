@@ -4,9 +4,9 @@ import cv2
 import numpy as np
 import pytest
 
-from onball.pitch import FLIP, points
+from onball.pitch import FLIP, LEAN, points
 from onball.schema import FRAME_H, FRAME_W
-from training.grounds import ground, store
+from training.grounds import camera, ground, store
 
 
 @lru_cache(None)
@@ -84,3 +84,9 @@ def test_painted_grounds_reach_the_training_through_the_finder(tmp_path):
     as_painted = [np.isclose(row, seen(s)[1], atol=1e-3, equal_nan=True).all() for row in at.numpy() for s in range(3)]
     mirrored = [np.isclose(row[FLIP] * [-1, 1] + [FRAME_W - 1, 0], seen(s)[1], atol=1e-3, equal_nan=True).all() for row in at.numpy() for s in range(3)]
     assert sum(as_painted) + sum(mirrored) == 16 and 0 < sum(mirrored) < 16
+
+
+def test_some_cameras_lean_and_most_stand_straight():
+    rng = np.random.default_rng(0)
+    lean = np.degrees(np.abs([camera(rng)[LEAN] for _ in range(1000)]))
+    assert 0.1 < (lean > 15).mean() < 0.3 and 25 < lean.max() < 32 and np.median(lean) < 4

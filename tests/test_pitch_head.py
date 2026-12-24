@@ -117,3 +117,14 @@ def test_a_right_camera_is_no_metre_off():
         to_metres = staticmethod(lambda xy: (xy - [320, 180]) / 5 + [0.5, 0])
     players, on_lines = t.compare(Camera, Scene, 0)
     assert players == pytest.approx([0.5]) and on_lines == pytest.approx([0.5, 0.5])
+
+
+def test_some_real_pictures_are_tilted():
+    rng = np.random.default_rng(0)
+    lean = []
+    for _ in range(1000):
+        m, mirror = t.another(rng)
+        a, b = (m @ [[200, 440], [180, 180], [1, 1]]).T
+        way = (b[:2] / b[2] - a[:2] / a[2]) * ([-1, 1] if mirror else [1, 1])
+        lean.append(abs(np.degrees(np.arctan2(way[1], way[0]))))
+    assert 0.08 < (np.array(lean) > 15).mean() < 0.3 and np.median(lean) < 5
