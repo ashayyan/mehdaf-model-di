@@ -152,7 +152,7 @@ def test_no_answer_is_wrong_where_nobody_can_say_who_stands_there(tmp_path):
 def test_what_nobody_knows_moves_with_the_picture(tmp_path):
     real_picture(tmp_path)
     pictures, shares = Pictures(tmp_path, True), []
-    for seed in range(12):
+    for seed in range(40):
         img, _, p, *_ = pictures.item(*pictures.one(1002, 0), np.random.default_rng(seed), np.array([320.0, 180.0]))
         assert img.shape == (3, 192, 320) and p.shape == (1, 24, 40)
         open_ = p[0] == OPEN
