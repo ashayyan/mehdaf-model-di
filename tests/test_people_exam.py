@@ -41,6 +41,11 @@ def test_every_box_gets_the_person_who_stands_there():
     assert truth(scene, 0, np.zeros((0, 5)))[0].tolist() == []
 
 
+def test_where_no_places_are_published_nothing_is_said_about_the_boxes():
+    kind, team = truth(Flat(np.zeros((0, 2)), [], []), 0, np.array([box(0, 0), box(5, 33)]))
+    assert kind.tolist() == ["", ""] and team.tolist() == [-1, -1]
+
+
 def test_published_places_that_all_lie_off_are_shifted_back():
     metres = np.array([(0, 0), (4, 6), (-8, 3), (12, -9), (20, 0), (-20, 14)], float) + (30, -25)
     boxes = np.array([box(x + 3, y + 1) for x, y in metres] + [box(27, -24)])

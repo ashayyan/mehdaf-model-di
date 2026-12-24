@@ -78,10 +78,10 @@ def _things(feet, size, sure):
 def truth(scene, i, boxes):
     """Who is in each box of image i: (kind, team). Kinds: player, keeper, referee, outside, thing, or "" if not clear."""
     kind, team = np.full(len(boxes), "", "U8"), np.full(len(boxes), -1)
-    if not len(boxes):
+    people, _, teams, keeper, _ = scene.standing(i)
+    if not len(boxes) or not len(people):
         return kind, team
     feet = np.nan_to_num(scene.metres(i, np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]]), nan=1e3)
-    people, _, teams, keeper, _ = scene.standing(i)
     shift = np.zeros(2)                  # at times all published places lie a few metres off, the same way for all
     for reach in (2 * NEAR, 2 * NEAR, NEAR, NEAR):
         away = np.linalg.norm(feet[:, None] - people - shift, axis=2)
