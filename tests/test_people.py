@@ -197,3 +197,56 @@ def test_a_keeper_who_is_never_seen_leaves_no_keeper_among_his_defenders():
     said = people(images, [Above()] * len(images))
     wrong = [(r[ids % 1000 < 20] == "keeper").mean() for (ids, *_), (r, _, _) in zip(images, said)]
     assert np.mean(wrong) < 0.005
+
+
+def test_tracks_that_go_over_to_another_man_do_not_mix_the_teams():
+    """In a crowd numbers are swapped: here all players exchange theirs with the other team every ten seconds."""
+    images, who = match(2 * ONE)
+    swapped = []
+    for t, (ids, boxes, looks) in enumerate(images):
+        change = (ids < 20) & (t // (10 * FPS) % 2 == 1)
+        swapped.append((np.where(change, (ids + 10) % 20, ids), boxes, looks))
+    role, team = shares(images, who, people(swapped, None))
+    assert role[:20].min() > 0.9 and team[:20].min() > 0.9, (role.round(2), team.round(2))
+
+
+def test_shadows_do_not_teach_the_clothes():
+    """No pitch is known, and beside each of a few people the finder sees a shadow, but it is not sure of it."""
+    images, who = match(ONE)
+    rng = np.random.default_rng(2)
+    more = []
+    for ids, boxes, looks in images:
+        some = np.arange(len(ids)) % 27 < 16
+        shadow = np.c_[np.tile([18, -14, 13, 18, -14, 13], (some.sum(), 1)) + rng.normal(0, 3, (some.sum(), 6)), looks[some, 6:]]
+        faint = np.c_[boxes[some, :4] + (12, 0, 12, 0), np.full(some.sum(), 0.4)]
+        more.append((np.r_[ids, ids[some] + 5000], np.r_[boxes, faint], np.r_[looks, shadow]))
+    said = people(more, None)
+    said = [(r[:27], t[:27], c[:27]) for r, t, c in said]
+    role, team = shares(images, who, said)
+    assert role[:20].min() > 0.9 and team[:20].min() > 0.9, (role.round(2), team.round(2))
+
+
+def test_a_faint_box_in_the_colour_of_the_grass_is_nobody():
+    """A shadow on the grass is no player, whether the pitch is known or not. Who is as faint but wears a kit is one, a dark
+    kit too."""
+    images, who = match(ONE)
+    for number, _, looks in images:
+        looks[:, 6:9] = 38, -9, 10
+        looks[number == 25, :6] = 27, -7, 8, 27, -7, 8                # the grass in half of the light
+        looks[(number >= 10) & (number < 20), :6] = 20, -3, 0, 20, -3, 0
+    put(images, 25, (12, 10), 0.5), put(images, 0, (-20, 10), 0.5), put(images, 10, (20, 10), 0.5)
+    for pitch in (None, [Above()] * ONE):
+        said = people(images, pitch)
+        for i, role in ((25, "nobody"), (0, "player"), (10, "player")):
+            right = [(r[number == i] == role).all() for (number, *_), (r, *_) in zip(images, said)]
+            assert np.mean(right) > 0.9, (i, pitch is None)
+
+
+def test_a_faint_post_in_the_colours_of_a_keeper_is_a_post():
+    """Both are at the goal and a pale red; the finder is much surer of the keeper."""
+    images, who = match(ONE)
+    for number, _, looks in images:
+        looks[np.isin(number, [21, 26]), :6] = 50, 18, 5, 50, 18, 5
+    put(images, 21, (48, -1), 0.62), put(images, 26, (52.5, 3.66), 0.42)
+    role, team = shares(images, who, people(images, [Above()] * ONE))
+    assert role[[21, 26]].min() > 0.9 and team[[21, 26]].min() > 0.9, (role.round(2), team.round(2))
