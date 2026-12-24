@@ -16,9 +16,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from onball.locate import decode, things
+from onball.locate import decode
 from onball.schema import FRAME_H, FRAME_W
-from training.finder_exam import Shown, pairs, tall
+from training.finder_exam import Shown, pairs, tall, things
 from training.soccertrack import number
 
 CELL = 8

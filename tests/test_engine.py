@@ -192,6 +192,51 @@ def test_with_a_pitch_every_event_has_its_place(setup, with_pitch, tmp_path):
         assert z["features"].shape == (SECONDS * FPS, 6) and z["features"][:, 3:].min() > 0.9
 
 
+def test_the_parts_tell_each_other_what_they_know(monkeypatch):
+    """The ball path gets the cameras, the pitch the cuts, and only a finder that sees the pitch gets the new boxes."""
+    whole, cuts, cameras, given = [], [], [object() for _ in range(24)], []
+
+    class Pitch:
+        def add(self, heats, images, new):
+            cuts.extend(new)
+            return cameras[len(cuts) - len(new):len(cuts)]
+
+        def finish(self):
+            return []
+
+    class Path(engine.BallPath):
+        def add(self, found, pitches=None):
+            given.extend(pitches)
+            return super().add(found)
+    maps = [np.zeros((8, 1, 90, 160)), np.zeros((8, 1, 45, 80)), np.zeros((8, 4, 45, 80))]
+    real = engine.decode
+    monkeypatch.setattr(engine, "decode", lambda *a, whole: seen.append(whole) or real(*a, whole=whole))
+    monkeypatch.setattr(engine, "PitchPath", Pitch)
+    monkeypatch.setattr(engine, "BallPath", Path)
+    rng = np.random.default_rng(0)
+    one, two = (np.full((360, 640, 3), c, np.uint8) for c in (GRASS, RED))
+    one[100:140, 200:300], two[200:300, 50:90] = WHITE, BLUE
+    for heats in ([], [np.zeros((2, POINTS, 45, 80))]):
+        seen = whole
+        scan = engine._Scan(lambda x: maps + heats, lambda x: [rng.random((len(x["crop"]), 6))], 6)
+        for images in ([one] * 8, [one] * 3 + [two] * 5, [two] * 8):
+            scan.add(images)
+        scan.finish()
+    assert whole == [False] * 3 + [True] * 3
+    assert [i for i, c in enumerate(cuts) if c] == [11]
+    assert given[:24] == [None] * 24 and given[24:] == scan.cameras == cameras
+
+
+def test_only_a_sure_camera_gives_a_place_and_only_near_the_pitch():
+    def place(ball, sure=0.9, valid=1, feet=None):
+        camera = SimpleNamespace(sure=sure, size=Above.size, to_metres=Above.to_metres)
+        scan = SimpleNamespace(cameras=[camera], ball=np.array([[*ball, 0.9, valid]], float), feet=[feet])
+        return engine._place(scan, 0)
+    assert place((420, 80)) == dict(x_m=10, y_m=10) and place((420, 80), feet=100) == dict(x_m=10, y_m=8)
+    assert place((420, 80), sure=0.35) == place((420, 80), valid=0) == {}
+    assert place((320, -160)) == dict(x_m=0, y_m=34) and place((320, -210)) == place((-300, 180)) == {}
+
+
 def test_without_a_pitch_no_place_is_made_up(setup):
     path, models = setup
     a = analyse(path, models, device="cpu")

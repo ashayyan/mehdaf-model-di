@@ -16,7 +16,6 @@ BRIDGE = int(0.5 * FPS)               # images
 LAG = int(2 * FPS)                     # images after this one that help to decide where the ball is
 STEP, JUMP, MISS = 15.0, 4.0, 1.5     # cost of the path: 1 per STEP pixels off, at most JUMP; MISS per image without ball
 HIDDEN = 4                            # paths without the ball that are followed at once
-POST, BEND = (1.0, 0.55), (2.0, 0.5)  # metres around a goalpost or a tight bend of a line, and how sure a person there is
 # What a place for the ball costs more, once it is known where the pitch lies; compare MISS
 DOUBT, CLEAR = 1.0, (0.5, 1.0)        # on paint, or where something lies still; less for a confidence between these two
 PAINT = 2.0                           # metres around a corner or bend of the lines
@@ -79,22 +78,6 @@ def _iou(a, b):
     if w <= 0 or h <= 0:
         return 0.0
     return w * h / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w * h)
-
-
-def things(boxes, pitch):
-    """(K,): True for a box that is rather a goalpost or the bend of a line than a person. pitch may be None."""
-    boxes = np.asarray(boxes, float)
-    if pitch is None or not len(boxes):
-        return np.zeros(len(boxes), bool)
-    long, out = pitch.size[0] / 2, np.zeros(len(boxes), bool)
-    for spots, parts, (near, sure) in (([(long, 3.66), (long, -3.66)], (0.7, 0.8, 0.9, 1, 1.1), POST),
-                                       ([(9.15, 0), (long - 20.15, 0)], (0.3, 0.4, 0.5, 0.6, 0.7), BEND)):
-        # a post has its foot where a person's feet are, a bend is in the middle of the box
-        at = np.stack([np.stack([(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 1] + p * (boxes[:, 3] - boxes[:, 1])], 1)
-                       for p in parts], 1)
-        off = np.abs(pitch.to_metres(at.reshape(-1, 2)).reshape(*at.shape[:2], 1, 2)) - np.abs(spots)
-        out |= (np.linalg.norm(off, axis=3) < near).any((1, 2)) & (boxes[:, 4] < sure)
-    return out
 
 
 def _paint(size):

@@ -16,6 +16,7 @@ from onball.schema import FRAME_H, FRAME_W
 STRETCHES, LONG = 5, 750               # pieces of a half that are looked at, images in each
 BREAK = 0.5                            # with a smaller share of the listed players in sight there is a break in play
 LOW = 0.03, 0.1                        # cells of the ball and of the player map below this are not kept
+POST, BEND = (1.0, 0.55), (2.0, 0.5)  # metres around a goalpost or a tight bend of a line, and how sure a person there is
 
 
 # ---- the answers of the network
@@ -107,6 +108,22 @@ def tall(scene, i, metres):
     return 1.8 * np.sqrt(across ** 2 - along ** 2)
 
 
+def things(boxes, pitch):
+    """(K,): True for a box that is rather a goalpost or the bend of a line than a person. pitch may be None."""
+    boxes = np.asarray(boxes, float)
+    if pitch is None or not len(boxes):
+        return np.zeros(len(boxes), bool)
+    long, out = pitch.size[0] / 2, np.zeros(len(boxes), bool)
+    for spots, parts, (near, sure) in (([(long, 3.66), (long, -3.66)], (0.7, 0.8, 0.9, 1, 1.1), POST),
+                                       ([(9.15, 0), (long - 20.15, 0)], (0.3, 0.4, 0.5, 0.6, 0.7), BEND)):
+        # a post has its foot where a person's feet are, a bend is in the middle of the box
+        at = np.stack([np.stack([(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 1] + p * (boxes[:, 3] - boxes[:, 1])], 1)
+                       for p in parts], 1)
+        off = np.abs(pitch.to_metres(at.reshape(-1, 2)).reshape(*at.shape[:2], 1, 2)) - np.abs(spots)
+        out |= (np.linalg.norm(off, axis=3) < near).any((1, 2)) & (boxes[:, 4] < sure)
+    return out
+
+
 def pairs(boxes, scene, i):
     """Boxes and true players that belong together (rows of each, players in the picture (22,)).
 
@@ -133,7 +150,7 @@ def people(at, scene, which, off):
     have a heat of 0.5 or more. doubled: an extra box that overlaps the box of a player. In a break, when the players drink
     at the line, the list still has them on the pitch: an image in which most of them are missing does not count.
     """
-    from onball.locate import _iou, decode, things
+    from onball.locate import _iou, decode
     rows = {k: [] for k in ("all", "without things")}
     for i, o in zip(which, off):
         every = decode(*at(i))[0]["players"]

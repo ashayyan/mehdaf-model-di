@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from training.finder_exam import cells, maps, pairs, tall
+from training.finder_exam import cells, maps, pairs, tall, things
 from training.finder_material import teach, whole
 
 GRASS, SHIRT, SHADE = (60, 140, 70), (230, 230, 230), (30, 70, 35)
@@ -118,3 +118,21 @@ def test_boxes_and_players_are_paired_by_their_feet():
     boxes = np.array([at(20, 5, .9), at(10, 10, .9), at(-40, -20, .9)])
     a, b, shown = pairs(boxes, Flat((10, 10.5), (20, 5), (90, 0)), 0)
     assert dict(zip(a.tolist(), b.tolist())) == {0: 1, 1: 0} and shown.tolist() == [True, True, False]
+
+
+class Pitch:
+    """Five pixels are one metre, the middle of the picture is the middle of the pitch."""
+    size, sure = (120.0, 68.0), 0.9
+
+    def to_metres(self, xy):
+        return (np.asarray(xy, float).reshape(-1, 2) - (320, 180)) * (0.2, -0.2)
+
+
+def test_a_post_or_the_bend_of_a_line_is_not_taken_for_a_person():
+    rows = np.array([(613, 118, 627, 163, .5),         # stands on the foot of a goalpost
+                     (358, 160, 374, 205, .4),         # its middle is where the centre circle turns
+                     (358, 160, 374, 205, .7),         # a player who stands there is much surer
+                     (300, 160, 316, 205, .4),         # nothing is painted here
+                     (512, 158, 526, 203, .4)])        # the arc at the box
+    assert things(rows, Pitch()).tolist() == [True, True, False, False, True]
+    assert not things(rows, None).any() and things(np.zeros((0, 5)), Pitch()).shape == (0,)
