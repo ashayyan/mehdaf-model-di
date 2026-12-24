@@ -29,6 +29,44 @@ outside the pitch, the ball, and detection of the pitch itself, so that every ev
    places that lie still on a line bend, on the penalty spot or well outside the pitch lose against moving ones.
 5. **Engine, export, app**: events get their place in metres, a referee or coach never acts, and the app shows a map.
 
+## Added when three pictures from Saudi stadiums showed what was missing
+
+The first pitch head knew the grounds of its training matches and found almost nothing in stadiums it had not seen.
+
+- **Painted pitches** (`training/grounds.py`): pictures of pitches drawn with many cameras, sizes, grasses, lights, kinds of
+  worn lines and things that hide them. Real and painted pictures are learned from together.
+- **Everything together** (`training/train_both.py`): ball, people and pitch are trained at once. The frozen features were
+  too poor for unseen grounds. This gives up "the finder's own outputs must stay exactly as they are"; they are
+  measured again in its place.
+- **Worn paint** (`onball/pitch.py`): many marks that agree on one camera can stand for lines that are hardly there.
+- **People side by side** (`onball/locate.py`): two cells next to each other are two people if both are sure (0.5) and their
+  boxes lie 0.6 of a person apart. A lower limit was tried and gave two to four false boxes for each player gained.
+- **Who sits behind the far line** (`onball/people.py`): his box reaches down into the pitch, and he often wears the
+  clothes of a team. He is told by hardly moving along the line in eight seconds, while the finder is not sure of him.
+
+## Results
+
+On 0850-0853, whole halves of 25 minutes. The first column is the first joined version, before the points above.
+
+| | First version | Now |
+|---|---|---|
+| Players put in the right team | 95.6, 97.2, 98.6, 97.9% | 95.9, 96.8, 98.9, 98.4% |
+| Keepers known as keepers | 70.6, 71.0, 97.1, 90.5% | 73.8, 73.7, 96.2, 91.4% |
+| Referee known as referee | 94.1, 79.8, 85.4, 80.9% | 94.8, 80.2, 83.4, 82.3% |
+| People outside put in a team | 35.0, 21.5, 12.3, 12.2% | 20.1, 21.0, 6.2, 8.5% |
+| Posts and lines put in a team | 3.5, 4.5, 9.3, 9.7% | 2.9, 1.0, 2.0, 5.8% |
+
+- Finder: 93 to 94% of the players on the pitch get a box; 1.4 to 2.4 boxes per image are extra. When it is sure of the
+  ball it is right in 94, 86, 97 and 96%.
+- Pitch: an answer in 1535 of 1536 images; places of players are 0.28 to 0.42 m off (median), one in ten more than 0.8 to
+  1.7 m.
+- Three pictures from stadiums it never saw: 13 of 18, 20 of 23 and 12 of 18 visible points right (4, 3 and 0 at first). In
+  two of them the camera is found, 0.2 and 1.5 m off. In the third, with a crowd in front of the goal, it is not, and
+  some players in the crowd are missed too. Three pictures show a direction, not how good it is in general.
+- Speed: 29 s for two minutes of video on 4 processor cores, 13% slower than before.
+
+The limits were chosen on these same halves, so new matches will do a little worse.
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.
