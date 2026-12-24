@@ -22,14 +22,18 @@ from training import train_locator, train_pitch
 from training.train_locator import Pictures, mine
 
 PAINTED = 0.5                                      # share of painted pictures among those that teach the pitch
+KNOWN = 0.5                                        # share of the grounds of --known, if any, among the others
 WEIGHT = 0.5                                       # of the pitch next to ball, players and boxes
 
 
 class Pitches(IterableDataset):
-    """Endless pictures (3, 360, 640) with the pixels of the marked points: painted ones, and real or simulated ones varied."""
+    """Endless pictures (3, 360, 640) with the pixels of the marked points: painted ones, and real or simulated ones varied.
 
-    def __init__(self, grounds, jobs, seed=0):
-        self.grounds, self.jobs, self.seed = grounds, jobs, seed
+    known: more real ones, as from train_pitch.kept(), few but from other grounds.
+    """
+
+    def __init__(self, grounds, jobs, seed=0, known=()):
+        self.grounds, self.jobs, self.seed, self.known = grounds, jobs, seed, known or ()
 
     def __iter__(self):
         info = get_worker_info()
@@ -40,7 +44,8 @@ class Pitches(IterableDataset):
             if not self.jobs or rng.random() < PAINTED:
                 img, at = painted.one(rng)
             else:
-                raw, at = self.jobs[rng.integers(len(self.jobs))]
+                jobs = self.known if self.known and rng.random() < KNOWN else self.jobs
+                raw, at = jobs[rng.integers(len(jobs))]
                 img, at = train_pitch.vary(cv2.imdecode(raw, 1), at, rng)
             yield img[..., ::-1].transpose(2, 0, 1).copy(), np.float32(at)
 
@@ -93,6 +98,7 @@ def main():
     ap.add_argument("out", type=Path)
     for name in ("finder", "head", "grounds", "data", "sim"):
         ap.add_argument(f"--{name}", type=Path, required=True)
+    ap.add_argument("--known", type=Path, help="folder of train_pitch.keep(): pictures of more grounds with a known camera")
     ap.add_argument("--minutes", type=float, default=120)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--pitches", type=int, default=8)
@@ -111,7 +117,7 @@ def main():
     people = Pictures(a.prepared, True, 1, hard)
     rows = mine(net, people, rng, 400)
     np.save(hard, rows)
-    pitches = iter(DataLoader(Pitches(a.grounds, learn, 1), a.pitches, num_workers=1))
+    pitches = iter(DataLoader(Pitches(a.grounds, learn, 1, a.known and train_pitch.kept(a.known)), a.pitches, num_workers=1))
     watch = DataLoader(Pictures(a.prepared, False), 8)
     begin, seen = time.time(), np.zeros(4)
     for step, batch in enumerate(DataLoader(people, a.batch, num_workers=1), 1):

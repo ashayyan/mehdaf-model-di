@@ -62,6 +62,20 @@ def shown_with_points(data, sim, name):
     return [(raw, places(s, i)) for i, raw in shown(folder, name)]
 
 
+def keep(file, pictures, at):
+    """Store pictures (jpeg bytes) of a ground whose camera is known, with the pixels of the marked points (n, POINTS, 2)."""
+    np.savez(file, seen=np.concatenate([np.ravel(x) for x in pictures]), ends=np.cumsum([np.size(x) for x in pictures]), at=np.float32(at))
+
+
+def kept(folder):
+    """The pictures of all files that keep() wrote into a folder, like shown_with_points()."""
+    out = []
+    for f in sorted(Path(folder).glob("*.npz")):
+        z = np.load(f)
+        out += zip(np.split(z["seen"], z["ends"][:-1]), z["at"].astype(float))
+    return out
+
+
 def another(rng):
     """Another zoom, side and camera angle: the 3x3 matrix that moves the picture, and whether it mirrors it.
 
