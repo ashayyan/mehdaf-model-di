@@ -15,7 +15,7 @@ made up.*
 ## How good is it?
 
 **On real football it is a help, not yet a counter you can trust alone.** It finds seven of ten passes and the right team
-six times out of seven, but hardly any shots yet. Use it to find moments for you to check. Your answers make it better, see
+seven times out of eight, but hardly any shots yet. Use it to find moments for you to check. Your answers make it better, see
 [Training](#training).
 
 Measured on two real matches that it did not learn from (100 minutes, 1,933 actions; a hit is the right action within one
@@ -23,21 +23,21 @@ second). Earlier versions were measured on them too:
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 72% | 70% | 1282 |
-| Carry | 48% | 55% | 326 |
-| Tackle | 23% | 22% | 92 |
-| Interception | 23% | 8% | 128 |
-| Clearance | 9% | 6% | 33 |
-| Shot | 7% | 7% | 29 |
+| Pass | 71% | 72% | 1282 |
+| Carry | 47% | 52% | 326 |
+| Interception | 30% | 10% | 128 |
+| Tackle | 15% | 16% | 92 |
+| Clearance | 12% | 6% | 33 |
+| Shot | 10% | 9% | 29 |
 | Block | 0% | 0% | 33 |
 | Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 91% | 87% | 66% |
-| Short, medium or long | 64% | 68% | 51% |
-| Did it work | 93% | 83% | 86% |
-| Corner, throw-in, free kick or open play | 96% | 95% | 95% |
+| Which team | 92% | 88% | 65% |
+| Short, medium or long | 65% | 68% | 51% |
+| Did it work | 93% | 84% | 86% |
+| Corner, throw-in, free kick or open play | 97% | 95% | 95% |
 
 The last two are no better than always giving the most common answer. Asked for the right action within half a second,
 the model scores 0.50 (F1), like the version before it. The first one, which had only seen simulated matches, scored 0.32.
@@ -47,29 +47,38 @@ the model scores 0.50 (F1), like the version before it. The first one, which had
 | | First match | Second match |
 |---|---|---|
 | Players that get a box (300 pictures of each) | 92% | 96% |
-| Players put in the right team | 98% | 98% |
-| Keepers known as keepers | 93% | 96% |
-| Referee known as the referee | 91% | 53% |
-| People beside the pitch wrongly put in a team | 7% | 8% |
-| Pictures in which the pitch is not found | 0% | 2% |
-| A player's place on the map is typically off by | 0.2 to 0.3 m | 0.4 to 0.8 m |
+| Players put in the right team | 98% | 97% |
+| Keepers known as keepers | 94% | 95% |
+| Referee known as the referee | 90% | 57% |
+| People beside the pitch wrongly put in a team | 6% | 13% |
+| Pictures in which the pitch is not found | 1% | 14% |
+| A player's place on the map is typically off by | 0.2 to 0.3 m | 0.4 m |
 
-In the second match the picture leans by about 25 degrees when the camera looks at a goal. The version before this one
-often found no pitch there (27% of the pictures). The referee of that match is still the weak point: about every second
-time the referee is put in a team. The ball could not be measured here, because its place is not published for these matches.
+In the second match the picture leans by about 25 degrees when the camera looks at a goal. That is where the pitch is
+lost. The referee of that match is the other weak point: two times in five the referee is put in a team. The ball could
+not be measured here, because its place is not published for these matches.
 
-**Saudi matches (SAFF+).** Two clips from stadiums that it had never seen. People and ball were marked by a stronger, slower
+**Saudi matches (SAFF+).** Clips from stadiums that it had never seen. People and ball were marked by a stronger, slower
 network and corrected by eye, in still pictures:
 
-| | Al-Wehda | Al-Arabi |
+| Still pictures of six matches | Version 4 | This version |
 |---|---|---|
-| People on the pitch that get a box | 85% | 88% |
-| Boxes around nobody, for each picture | 0.9 | 1.6 |
-| The first guess for the ball is right | 40% (of 35 pictures) | 71% (of 77) |
-| Pitch lines within 1 m of their true place | all pictures | all pictures |
+| People that get a box, those beside the pitch included | 77% | 81% |
+| Boxes around nobody on the pitch, for each picture | 1.2 | 2.2 |
+| The first guess for the ball is right (195 pictures) | 60% | 63% |
 
-Players far away, players who overlap, and people beside the pitch are missed most. The actions were not measured on Saudi
-matches yet.
+| Four of these matches, as played | Version 4 | This version |
+|---|---|---|
+| Players put in the right team (486 were marked; of those found) | 73% | 96% |
+| Referees and linesmen that are found | 88% | 88% |
+| Those found that are called referee | 29% | 83% |
+| Keepers that are found (of only 18) | 44% | 67% |
+| People beside the pitch that are found | 15% | 25% |
+| Pictures in which the pitch is found | 79% | 83% |
+
+The rules for the teams and the referees were adjusted while looking at these clips too, so expect a little less on
+others. Players far away, players who overlap, keepers, and people beside the pitch are missed most. In one of the four
+clips the pitch is found in only 38% of the pictures. The actions were not measured on Saudi matches yet.
 
 Three limits of these measurements:
 
@@ -78,13 +87,13 @@ Three limits of these measurements:
 - The actions were not measured in other stadiums, with other cameras or shirts. Expect less there. The app takes it that
   one camera stays in one place; a broadcast that cuts between cameras does not suit it yet.
 - It learned the actions from six real matches of the same data set, and two more set its limits. That is little: shots and
-  saves are rare in them. Only the part that finds people, ball and pitch also learned from six short Saudi clips.
+  saves are rare in them. Only the part that finds people, ball and pitch also learned from 18 short Saudi clips.
 
-On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.62 within half a second, a little
-less than the first version (0.67).
+On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.60 within half a second, less
+than the version before (0.62) and the first one (0.67).
 
-Speed: on 4 processor cores without a graphics card it worked 3 times faster than a Saudi clip in full HD plays, so 90
-minutes take about 30. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from
+Speed: on 4 processor cores without a graphics card it worked 2.6 times faster than a Saudi clip in full HD plays, so 90
+minutes take about 35. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from
 a card with those from the processor before it uses the card.
 
 ## Start on Windows
@@ -223,5 +232,5 @@ on videos that you may use.
 
 The networks learned from [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-v2) (Atom Scott and others,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Its videos were cut to a moving view and its labels were
-corrected and converted for this. The finder also learned from 532 still pictures of six Saudi matches, from clips that the
+corrected and converted for this. The finder also learned from 1,342 still pictures of 18 Saudi clips that the
 owner of this project provided. Those pictures are not part of this repository.
