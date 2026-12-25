@@ -47,16 +47,16 @@ matches, 0.32.
 
 | | First match | Second match |
 |---|---|---|
-| Players that get a box (300 pictures of each) | 92% | 96% |
-| Players put in the right team | 98% | 97% |
-| Keepers known as keepers | 94% | 95% |
-| Referee known as the referee | 90% | 57% |
-| People beside the pitch wrongly put in a team | 6% | 13% |
-| Pictures in which the pitch is not found | 1% | 14% |
+| Players that get a box (300 pictures of each) | 92% | 97% |
+| Players put in the right team | 98% | 98% |
+| Keepers known as keepers | 94% | 98% |
+| Referee known as the referee | 96% | 67% |
+| People beside the pitch wrongly put in a team | 8% | 4% |
+| Pictures in which the pitch is not found | under 1% | 4% |
 | A player's place on the map is typically off by | 0.2 to 0.3 m | 0.4 m |
 
 In the second match the picture leans by about 25 degrees when the camera looks at a goal. That is where the pitch is
-lost. The referee of that match is the other weak point: two times in five the referee is put in a team. The ball could
+lost. The referee of that match is the other weak point: one time in three the referee is put in a team. The ball could
 not be measured here, because its place is not published for these matches.
 
 **Saudi matches (SAFF+).** One clip from each of six matches that were kept aside: nothing was trained on them or adjusted

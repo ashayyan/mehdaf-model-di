@@ -164,8 +164,18 @@ The exam on the six clips is in the README. Players in the right team, of all ma
 What got worse there: keepers found are called keeper less often (89 to 85%) and are more often in the wrong team, and two
 of the six clips have more boxes around nobody (4.1 to 6.3 and 1.3 to 2.3 for each picture).
 
-On 0950-0953 the actions became better with it, though nothing about them was trained anew: F1 within 0.5 s / 1 s 0.532 /
-0.581, before 0.495 / 0.553.
+On 0950-0953, looked at once with the finished version (nothing about the actions was trained anew):
+
+| | Version 5 | Version 6 |
+|---|---|---|
+| Players in the right team | 97.6, 97.7, 97.3, 97.2% | 98.3, 98.2, 98.3, 97.6% |
+| Keepers known as keepers | 93, 94, 92, 98% | 92, 95, 97, 99% |
+| Referee known as referee | 89, 90, 61, 53% | 95, 97, 76, 60% |
+| People outside put in a team | 6, 5, 20, 6% | 7, 9, 5, 3% |
+| People with two boxes, per picture | 0.07, 0.05, 0.33, 0.27 | 0.07, 0.06, 0.11, 0.11 |
+| Actions, F1 within 0.5 s / 1 s | 0.495 / 0.553 | 0.532 / 0.581 |
+
+Worse: more people outside are put in a team in 0950 and 0951, and in 0950 slightly fewer keepers are known.
 
 ## Not in this work
 
