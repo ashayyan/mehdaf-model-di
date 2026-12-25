@@ -1,5 +1,7 @@
 """Teach the finder where the points of the pitch are. The finder itself does not change.
 
+Only for the small finder; a big one learns the pitch with training.train_both.
+
 python -m training.train_pitch look FINDER.pt FOLDER --data ST2 --sim SIM       pictures -> what the finder sees in them
 python -m training.train_pitch train FOLDER HEAD.pt --minutes 30 --grounds PAINTED --finder FINDER.pt    only the new head learns
 python -m training.train_pitch join FINDER.pt HEAD.pt OUT.onnx                  the finder with its new answer
@@ -17,7 +19,7 @@ import numpy as np
 import torch
 
 from onball.engine import look_around
-from onball.nets import Locator, PitchFinder, PitchHead, finder
+from onball.nets import Locator, PitchHead, finder
 from onball.onnx_export import export
 from onball.pitch import FLIP, POINTS, STRIDE, PitchPath, marks, points
 from onball.runtime import load
@@ -140,8 +142,8 @@ def target(at):
     cell = (at - (STRIDE - 1) / 2) / STRIDE
     gone = torch.isnan(cell).any(-1, keepdim=True)
     cell = torch.nan_to_num(cell)
-    x = torch.exp(-((torch.arange(COLS) - cell[..., :1]) / WIDTH) ** 2 / 2)
-    y = torch.exp(-((torch.arange(ROWS) - cell[..., 1:]) / WIDTH) ** 2 / 2)
+    x = torch.exp(-((torch.arange(COLS, device=at.device) - cell[..., :1]) / WIDTH) ** 2 / 2)
+    y = torch.exp(-((torch.arange(ROWS, device=at.device) - cell[..., 1:]) / WIDTH) ** 2 / 2)
     share = (y / y.sum(-1, keepdim=True))[..., None] * (x / x.sum(-1, keepdim=True))[..., None, :]
     return torch.cat([share.flatten(-2) * ~gone, gone.float()], -1)
 
@@ -197,7 +199,7 @@ def check(head, seen, which):
     miss, found, there = [], 0, 0
     for a in range(0, len(which), 16):
         parts, at = seen.batch(which[a:a + 16])
-        for heat, truth in zip(head(*parts).numpy(), at.numpy()):
+        for heat, truth in zip(head(*parts).cpu().numpy(), at.numpy()):
             k, xy, *_ = marks(heat)
             miss.append(np.nan_to_num(np.linalg.norm(xy - truth[k], axis=1), nan=999))
             found, there = found + np.isfinite(truth[k, 0]).sum(), there + np.isfinite(truth[:, 0]).sum()
@@ -240,10 +242,8 @@ def train(folder, out, minutes, batch, lr, matches=None, start=None, grounds=Non
 
 def join(eyes, head):
     """The finder with its new answer, from two files of weights."""
-    net = PitchFinder().eval()
-    net.load_state_dict(torch.load(eyes, weights_only=True) |
-                        {f"pitch.{k}": v for k, v in torch.load(head, weights_only=True).items()})
-    return net
+    return finder(torch.load(eyes, weights_only=True) |
+                  {f"pitch.{k}": v for k, v in torch.load(head, weights_only=True).items()}).eval()
 
 
 # ---- how good it is

@@ -58,27 +58,32 @@ In the second match the picture leans by about 25 degrees when the camera looks 
 lost. The referee of that match is the other weak point: two times in five the referee is put in a team. The ball could
 not be measured here, because its place is not published for these matches.
 
-**Saudi matches (SAFF+).** Clips from stadiums that it had never seen. People and ball were marked by a stronger, slower
-network and corrected by eye, in still pictures:
+**Saudi matches (SAFF+).** One clip from each of six matches that were kept aside: nothing was trained on them or adjusted
+to them, and this version was tested on them once. People and ball were marked by a stronger, slower network and
+corrected by eye:
 
-| Still pictures of six matches | Version 4 | This version |
+| Still pictures | Version 5 | This version |
 |---|---|---|
-| People that get a box, those beside the pitch included | 77% | 81% |
-| Boxes around nobody on the pitch, for each picture | 1.2 | 2.2 |
-| The first guess for the ball is right (195 pictures) | 60% | 63% |
+| People that get a box, those beside the pitch included | 80% | 87% |
+| Boxes around nobody, for each picture | 2.3 | 2.3 |
+| The first guess for the ball is right | 64% | 80% |
 
-| Four of these matches, as played | Version 4 | This version |
+| The same matches, as played | Version 5 | This version |
 |---|---|---|
-| Players put in the right team (486 were marked; of those found) | 73% | 96% |
-| Referees and linesmen that are found | 88% | 88% |
-| Those found that are called referee | 29% | 83% |
-| Keepers that are found (of only 18) | 44% | 67% |
-| People beside the pitch that are found | 15% | 25% |
-| Pictures in which the pitch is found | 79% | 83% |
+| Players that are found (of 761) | 89% | 91% |
+| Those found that are put in the right team | 98% | 99% |
+| Keepers that are found (of only 34) | 82% | 97% |
+| Those found that are called keeper | 89% | 85% |
+| Those found that are put in the right team | 82% | 73% |
+| Referees and linesmen that are found (of 91) | 95% | 100% |
+| Those found that are called referee | 71% | 74% |
+| People beside the pitch that are found (of 162) | 49% | 74% |
+| Those found that are wrongly called players | 34% | 28% |
+| Pictures in which the pitch is found | 91% | 98% |
 
-The rules for the teams and the referees were adjusted while looking at these clips too, so expect a little less on
-others. Players far away, players who overlap, keepers, and people beside the pitch are missed most. In one of the four
-clips the pitch is found in only 38% of the pictures. The actions were not measured on Saudi matches yet.
+What still goes wrong most: people beside the pitch who are called players, keepers in the wrong team, and players who hide
+each other. From match to match the people found range from 78% to 94%, and in one match there are 6 boxes around nobody in
+each picture. The actions were not measured on Saudi matches yet.
 
 Three limits of these measurements:
 
@@ -87,13 +92,13 @@ Three limits of these measurements:
 - The actions were not measured in other stadiums, with other cameras or shirts. Expect less there. The app takes it that
   one camera stays in one place; a broadcast that cuts between cameras does not suit it yet.
 - It learned the actions from six real matches of the same data set, and two more set its limits. That is little: shots and
-  saves are rare in them. Only the part that finds people, ball and pitch also learned from 18 short Saudi clips.
+  saves are rare in them. Only the part that finds people, ball and pitch also learned from 40 short Saudi clips.
 
 On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.60 within half a second, less
 than the version before (0.62) and the first one (0.67).
 
-Speed: on 4 processor cores without a graphics card it worked 2.6 times faster than a Saudi clip in full HD plays, so 90
-minutes take about 35. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from
+Speed: on 4 processor cores without a graphics card it worked 1.7 times faster than a Saudi clip in full HD plays, so 90
+minutes take about 53. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from
 a card with those from the processor before it uses the card.
 
 ## Start on Windows
@@ -232,5 +237,5 @@ on videos that you may use.
 
 The networks learned from [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-v2) (Atom Scott and others,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Its videos were cut to a moving view and its labels were
-corrected and converted for this. The finder also learned from 1,342 still pictures of 18 Saudi clips that the
+corrected and converted for this. The finder also learned from 2,442 still pictures of 40 Saudi clips that the
 owner of this project provided. Those pictures are not part of this repository.

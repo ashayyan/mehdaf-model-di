@@ -26,6 +26,8 @@ HOLDS = -2.0, 2.0              # whoever keeps to the far line for as long is no
 WAITS = 2                      # Who wears the shirt of a team must do so for so many times longer: he may wait for a throw-in.
 RUNS = 1.5                     # He is a linesman if he moves more than this along it. This finds 3 of 4 linesmen, and of the
                                # players who are near that line 1%. At the near line too many players would be taken for them
+STANDS, BRIEF = 0.9, 0.5       # At the near line he is no player who stays there, moving less than RUNS along it, and is outside in
+                               # this part of the images; but not if he was seen for fewer seconds. Of the players this takes 1 in 1500
 CLEAR = 0.75                   # part of the usual confidence of the finder that a box needs to teach the clothes
 SHADOW, GRASSY = 0.7, 0.2      # less sure than this, and of the hue of the ground (logarithms): a shadow. Dark kits are
                                # 0.2 to 0.5 from it, and must stay
@@ -107,7 +109,8 @@ def people(images, pitch=None, rate=FPS):
     along = beyond[:, 0] < -LINE                                     # beside the pitch, not behind a goal
     holds = _keeps_out(long, exact, half) & (long.seen(known) > 0.6 * STILL_S * rate)
     holds &= (role != "player") | _keeps_out(_Around(ids, image, WAITS * STILL_S * rate), exact, half)
-    leaves = beside | along & holds | (out > LINE) & np.isin(role, ["referee", ""])
+    stands = along & np.isin(role, ["player", ""]) & _stands_out(_Around(ids, image, WAITS * STILL_S * rate), exact, half, rate)
+    leaves = beside | along & (holds | stands) | (out > LINE) & np.isin(role, ["referee", ""])
     sits = beside & (beyond[:, 1] < HOLDS[0]) & (moved < RUNS)          # a box so far in is of one who sits, in black too
     walks = (role == "referee") & (beyond[:, 1] < WALK) & ~sits
     linesman = leaves & along & (walks | holds & (moved > RUNS))
@@ -138,6 +141,14 @@ def _keeps_out(around, places, half):
     y = places[:, 1:]
     middle = around.mean(y)[:, 0]
     return (middle - half[1] > HOLDS[0]) & (np.sqrt(np.maximum(around.mean(y ** 2)[:, 0] - middle ** 2, 0)) < HOLDS[1])
+
+
+def _stands_out(around, places, half, rate):
+    """Whether each one stands outside the near line."""
+    known, x = np.isfinite(places).all(1), places[:, :1]
+    outside = around.seen(known & (places[:, 1] < -half[1]))
+    moved = around.mean(x ** 2)[:, 0] - around.mean(x)[:, 0] ** 2
+    return (places[:, 1] < -half[1]) & (outside >= STANDS * around.seen(known)) & (outside > BRIEF * rate) & (moved < RUNS ** 2)
 
 
 def _hue(looks, around):

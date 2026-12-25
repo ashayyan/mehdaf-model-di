@@ -7,7 +7,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 torch.set_num_threads(2)
-from onball.nets import Encoder, Locator, Temporal  # noqa: E402
+from onball.nets import BIG, SMALL, Encoder, Locator, PitchFinder, Temporal, finder  # noqa: E402
 from onball.onnx_export import export  # noqa: E402
 
 
@@ -15,6 +15,23 @@ def test_locator_shapes_and_ranges():
     ball, player, box = Locator().eval()(torch.rand(2, 3, 360, 640))
     assert (ball.shape, player.shape, box.shape) == ((2, 1, 90, 160), (2, 1, 45, 80), (2, 4, 45, 80))
     assert 0 <= float(ball.min()) and float(ball.max()) <= 1 and float(box[:, 2:].min()) >= 0
+
+
+@pytest.mark.parametrize("kind", [Locator, PitchFinder])
+@pytest.mark.parametrize("body", [SMALL, BIG])
+def test_the_weights_tell_which_finder_they_belong_to(kind, body):
+    net, x = kind(body=body).eval(), torch.rand(5, 3, 360, 640)
+    again = finder(net.state_dict()).eval()
+    assert type(again) is kind
+    with torch.no_grad():
+        old, new = net(x), again(x)
+    assert all(torch.equal(a, b) for a, b in zip(old, new))
+    assert [tuple(t.shape[1:]) for t in new[:3]] == [(1, 90, 160), (1, 45, 80), (4, 45, 80)]
+
+
+def test_the_bigger_finder_has_about_three_times_the_weights():
+    small, big = (sum(p.numel() for p in PitchFinder(body=b).parameters()) for b in (SMALL, BIG))
+    assert 2.5 < big / small < 4
 
 
 def test_encoder_reads_both_views():

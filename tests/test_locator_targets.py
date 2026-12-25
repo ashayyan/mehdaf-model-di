@@ -70,3 +70,17 @@ def test_the_finder_learns_people_as_small_as_a_far_camera_shows_them(tmp_path):
         on, box = Pictures(tmp_path, True).item(raw, None, person, np.ones(2, np.float32), None, np.random.default_rng(seed))[4:2:-1]
         high += box[3][on[0] > 0].tolist()
     assert min(high) < 0.55 * 36 and np.mean(np.array(high) < 0.7 * 36) > 0.15 and max(high) > 2 * 36
+
+
+def test_pictures_can_show_more_people_and_other_shirts(tmp_path):
+    """Two players side by side on plain grass: with `vary` some pictures show copies of them, with their boxes."""
+    img = np.full((360, 640, 3), (60, 130, 70), np.uint8)
+    boxes = np.array([[300, 160, 316, 200], [380, 170, 396, 210]], np.float32)
+    for x0, y0, x1, y1 in boxes.astype(int):
+        cv2.rectangle(img, (x0 + 3, y0), (x1 - 4, y1 - 1), (40, 40, 200), -1)
+    raw, marked = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 98])[1].tobytes(), np.ones(2, np.float32)
+
+    def people(vary):
+        pictures = Pictures(tmp_path, True, vary=vary)
+        return [int((pictures.item(raw, None, boxes, marked, None, np.random.default_rng(s))[4] > 0).sum()) for s in range(60)]
+    assert max(people(False)) <= 2 < max(people(True))

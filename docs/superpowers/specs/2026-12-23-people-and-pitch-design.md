@@ -143,6 +143,27 @@ versions, so they are no longer a fresh exam.
 
 Not solved: keepers, people beside the pitch near the camera, two boxes on one person, and pitches with faint lines.
 
+## Version 6: a bigger finder, trained on a graphics card
+
+28 more Saudi clips came in. 22 of them teach, 6 were set aside before anything was tried and used once, at the end. Four
+older clips (practice) decided everything below.
+
+- The finder's backbone is MobileNetV3 large instead of small: 13 MB instead of 5. The whole app needs a fifth more time.
+  People found on the practice clips: 78% before, 80% with the small backbone and the new clips, 87% with the large one.
+- Trained for 30 minutes on a rented card (`training/train_both.py --big`). The shipped weights are the mean of two
+  moments of one run.
+- Other shirts, shadows, and copies of people who hide each other (`training/vary.py`, `--vary`): no measurable gain on
+  the practice clips (86.2 to 87.3% with and without). The shipped network was trained with them.
+- The small backbone with larger pictures (960 instead of 640 columns) got worse the longer it trained: 80% after a third
+  of the time, 68% at the end. It lost the people near the camera.
+- People who stand just outside the near line for most of the time around, without walking along it, are no players,
+  whatever they wear. On the four practice halves this halves such mistakes and loses 1 of 1,480 players near that line.
+  The risk: a player who is seen only while standing still on that line, as at a throw-in, can be taken for one of them.
+
+The exam on the six clips is in the README. Players in the right team, of all marked ones: 86.7% before, 90.3% now.
+What got worse there: keepers found are called keeper less often (89 to 85%) and are more often in the wrong team, and two
+of the six clips have more boxes around nobody (4.1 to 6.3 and 1.3 to 2.3 for each picture).
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.

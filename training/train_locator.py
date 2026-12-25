@@ -20,12 +20,14 @@ from onball.nets import Locator
 from onball.schema import FRAME_H, FRAME_W
 from training.augment import Look, zoom_flip
 from training.clips import CHECKS, HELD_OUT
+from training.vary import beside, kits, shadow
 
 WINDOW = (320, 192)
 
 
 HARD = 0.35                # share of windows around places that the network took for the ball, or for a person
 OPEN = np.float32(0.998)   # target of a cell for which nobody can say what is right: no answer costs anything there
+KITS, COPIES, SHADOWS = 0.6, 0.6, 0.3   # share of the pictures that get them, if `vary`
 FAR = 0.45                 # pictures are made so much smaller at most: a fixed camera shows people 15 pixels high
 
 
@@ -69,10 +71,13 @@ def known(z):
 
 
 class Pictures(IterableDataset):
-    """hard is a file with places to look at again, rows of (match, picture, x, y). It may change at any time."""
+    """hard is a file with places to look at again, rows of (match, picture, x, y). It may change at any time.
 
-    def __init__(self, folder, train, seed=0, hard=None):
-        self.folder, self.train, self.seed, self.hard = Path(folder), train, seed, hard
+    vary: with other shirts, shadows on the grass and copies of people (training/vary.py).
+    """
+
+    def __init__(self, folder, train, seed=0, hard=None, vary=False):
+        self.folder, self.train, self.seed, self.hard, self.vary = Path(folder), train, seed, hard, vary
 
     def load(self, f):
         """For each picture: the jpeg, the ball or None, boxes, what is known (2,), and care (rows, columns).
@@ -129,7 +134,14 @@ class Pictures(IterableDataset):
         if self.train:
             both, ball, boxes = window(np.dstack([img, care]), ball, boxes, rng, spot)
             img, care = both[..., :3].copy(), both[..., 3]
-            img = Look(rng)(img, rng)
+            if self.vary:
+                if rng.random() < KITS:
+                    kits(img, boxes, rng)
+                if rng.random() < COPIES:
+                    boxes = beside(img, boxes, care, rng, ball=ball)
+                if rng.random() < SHADOWS:
+                    img = shadow(img, rng)
+            img = Look(rng, 1.2 if self.vary else 1.0)(img, rng)
         b, p, box, on = targets(ball, boxes, img.shape[1::-1])
         p[(care[None, 4::8, 4::8] == 0) & (on == 0)] = OPEN
         return (img[..., ::-1].transpose(2, 0, 1).copy(), b, p, box, on,
@@ -159,7 +171,8 @@ def mine(net, pictures, rng, count):
         ks = rng.integers(len(np.load(f)["loc_at"]), size=8)
         shown = [pictures.one(int(f.stem), int(k)) for k in ks]
         images = np.stack([cv2.imdecode(np.frombuffer(raw, np.uint8), 1)[..., ::-1] for raw, *_ in shown])
-        heat, people = (o[:, 0].numpy() for o in net(torch.from_numpy(images.transpose(0, 3, 1, 2).copy()).float() / 255)[:2])
+        images = torch.from_numpy(images.transpose(0, 3, 1, 2).copy()).to(_device(net)).float() / 255
+        heat, people = (o[:, 0].cpu().numpy() for o in net(images)[:2])
         rows += [(int(f.stem), int(k), x, y) for k, (_, ball, *_), h in zip(ks, shown, heat) if ball is not None
                  for x, y in false_alarms(h, ball)]
         rows += [(int(f.stem), int(k), x, y) for k, (_, _, boxes, marked, care), h in zip(ks, shown, people) if marked[1]
@@ -168,11 +181,16 @@ def mine(net, pictures, rng, count):
     return rows
 
 
+def _device(net):
+    return next(net.parameters(), torch.zeros(0)).device
+
+
 def loss_fn(net, batch):
     img, b, p, box, on, _, marked = batch
     ball, players = marked.view(-1, 2, 1, 1, 1).unbind(1)
-    lb, lp, lbox = net.raw(img.float() / 255)
-    l1 = ((lbox - box).abs() * torch.tensor([1, 1, .1, .1]).view(1, 4, 1, 1) * on * players).sum() / on.sum().clamp(min=1)
+    lb, lp, lbox = (x.float() for x in net.raw(img.float() / 255))
+    part = torch.tensor([1, 1, .1, .1], device=box.device).view(1, 4, 1, 1)
+    l1 = ((lbox - box).abs() * part * on * players).sum() / on.sum().clamp(min=1)
     return focal(lb, b, ball), focal(lp, p, players), l1
 
 
@@ -181,7 +199,7 @@ def check(net, loader):
     net.eval()
     ball_ok = ball_n = tp = fp = fn = 0
     for img, _, p, _, _, xy, marked in loader:
-        b, player, _ = net(img.float() / 255)
+        b, player, _ = (x.cpu() for x in net(img.to(_device(net)).float() / 255))
         at = b.flatten(1).argmax(1)
         guess = torch.stack([at % 160 * 4 + 2, at // 160 * 4 + 2], 1).float()
         seen = xy[:, 0] >= 0
