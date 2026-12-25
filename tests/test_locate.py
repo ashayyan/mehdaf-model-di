@@ -108,6 +108,10 @@ def test_a_player_right_behind_another_stays_a_player():
     assert len(people(*AROUND, *standing((404, 180), (406, 200)))) == len(AROUND) + 2     # both as tall as people are there
 
 
+def test_two_people_close_behind_each_other_are_not_halves_though_their_boxes_are_a_bit_small():
+    assert len(people(*AROUND, (391.3, 212.6, 412.7, 262, .9), (400.8, 224.5, 423.2, 276, .8))) == len(AROUND) + 2
+
+
 def test_halves_stay_apart_where_too_few_people_say_how_tall_one_is():
     assert len(people(*AROUND[:4], *HALVES)) == 6
 

@@ -200,6 +200,7 @@ def count(true, said):
         c = out[k] = Counter(n=int((kind == k).sum()))
         for r, l, t in zip(role[kind == k], letter[kind == k], team[kind == k]):
             c["role"] += r == k or (k, r) in (("thing", "nobody"), ("outside", "referee"))      # truth() knows no linesmen
+            c["called referee"] += r == "referee"
             c["right"] += t >= 0 and l == t
             c["wrong"] += t >= 0 and l == 1 - t
             c["other"] += r not in ("player", "keeper", "")
@@ -212,12 +213,13 @@ def table(rows):
     rows = dict(rows, all={k: sum((r[k] for r in rows.values()), Counter()) for k in KINDS})
     share = lambda c, what: f"{100 * c[what] / max(c['n'], 1):5.1f}"
     lines = ["half  | players: n, right team, wrong, taken for somebody else | keepers: n, right role, right team, wrong | "
-             "referee: n, in a team, right role | outside: the same | things: the same"]
+             "referee: n, in a team, right role | outside: the same, called referee | things: n, in a team, right role"]
     for name, r in rows.items():
         p, k = r["player"], r["keeper"]
         lines.append(f"{name:5} | {p['n']:6} {share(p, 'right')} {share(p, 'wrong')} {share(p, 'other')} | "
                      f"{k['n']:5} {share(k, 'role')} {share(k, 'right')} {share(k, 'wrong')} | "
-                     + " | ".join(f"{r[w]['n']:5} {share(r[w], 'in a team')} {share(r[w], 'role')}" for w in KINDS[2:]))
+                     + " | ".join(f"{r[w]['n']:5} {share(r[w], 'in a team')} {share(r[w], 'role')}"
+                                  + f" {share(r[w], 'called referee')}" * (w == "outside") for w in KINDS[2:]))
     return "\n".join(lines)
 
 

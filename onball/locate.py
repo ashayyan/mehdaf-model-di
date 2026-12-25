@@ -13,6 +13,7 @@ BESIDE_IT, APART = 0.5, 0.5            # cells next to a peak show another playe
 BIG, PARTS = 44, 0.28                 # a box of so many pixels may be half a player: then this overlap means the same
 CROWD = 8                              # so many people in an image show how tall one is at each place of it
 PART, WHOLE = 0.95, 1.3                # one box over another is the same person if both are smaller than one, and together no taller
+BOTH = 1.5                             # their heights add up to about one person, those of two people to nearly two
 OVER, GAP = 0.5, 0.15                  # and if they share so much of the narrower width, with no more than this height between them
 SAME_BEFORE = 0.6                     # the overlap of version 1, for finders that do not see the pitch
 BRIDGE = int(0.5 * FPS)               # images
@@ -101,7 +102,7 @@ def _join(boxes):
         height, width, together = y1 - y0, x1 - x0, (y1 - y0[:, None]) / tall
         part = height[:, None] <= PART * tall
         part &= (height <= PART * tall) & (y0[:, None] < y0) & (y1[:, None] < y1) & (together <= WHOLE)
-        part &= y0 - y1[:, None] <= GAP * tall
+        part &= (height[:, None] + height <= BOTH * tall) & (y0 - y1[:, None] <= GAP * tall)
         part &= np.minimum(x1[:, None], x1) - np.maximum(x0[:, None], x0) >= OVER * np.minimum(width[:, None], width)
         if not part.any():
             return boxes

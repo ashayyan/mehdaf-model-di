@@ -23,6 +23,7 @@ STILL_S, STILL, SEATED = 4.0, 0.8, 0.75    # behind the far line sits who in so 
                                # it (metres, standard deviation), and gets less than this part of the usual confidence
 HOLDS = -2.0, 2.0              # whoever keeps to the far line for as long is no player whatever he wears: he is on average this
                                # many metres outside it or more, and moves less than so many across it (standard deviation).
+WAITS = 2                      # Who wears the shirt of a team must do so for so many times longer: he may wait for a throw-in.
 RUNS = 1.5                     # He is a linesman if he moves more than this along it. This finds 3 of 4 linesmen, and of the
                                # players who are near that line 1%. At the near line too many players would be taken for them
 CLEAR = 0.75                   # part of the usual confidence of the finder that a box needs to teach the clothes
@@ -78,7 +79,7 @@ def people(images, pitch=None, rate=FPS):
     clear = long.mean(boxes[:, 4:])[:, 0]
     clear /= np.median(clear)
     exact = places.astype(np.float64)
-    moved, across = np.sqrt(np.maximum(long.mean(exact ** 2) - long.mean(exact) ** 2, 0)).T
+    moved = np.sqrt(np.maximum(long.mean(exact[:, :1] ** 2) - long.mean(exact[:, :1]) ** 2, 0))[:, 0]
     beside |= (steady[:, 1] - half[1] > BENCH) & (moved < STILL) & (sure < SEATED)
     paint = ~(around.mean(looks[:, 1:3]) > WARM).any(1)
     post = goal & (sure < POST)
@@ -104,9 +105,12 @@ def people(images, pitch=None, rate=FPS):
     who = clothes.chances(around, prior)
     role = np.where(who.max(1) > SURE / 1.5, ROLES[who.argmax(1)], "")
     along = beyond[:, 0] < -LINE                                     # beside the pitch, not behind a goal
-    holds = (long.mean(places)[:, 1] - half[1] > HOLDS[0]) & (across < HOLDS[1]) & (long.seen(known) > 0.6 * STILL_S * rate)
+    holds = _keeps_out(long, exact, half) & (long.seen(known) > 0.6 * STILL_S * rate)
+    holds &= (role != "player") | _keeps_out(_Around(ids, image, WAITS * STILL_S * rate), exact, half)
     leaves = beside | along & holds | (out > LINE) & np.isin(role, ["referee", ""])
-    linesman = leaves & along & ((role == "referee") & (beyond[:, 1] < WALK) | holds & (moved > RUNS))
+    sits = beside & (beyond[:, 1] < HOLDS[0]) & (moved < RUNS)          # a box so far in is of one who sits, in black too
+    walks = (role == "referee") & (beyond[:, 1] < WALK) & ~sits
+    linesman = leaves & along & (walks | holds & (moved > RUNS))
     role[leaves] = "outside"
     role[linesman] = "referee"
     role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
@@ -127,6 +131,13 @@ class Known:
     @staticmethod
     def chances(seen):
         return np.array([0.5, 0.5]) if seen is None else np.asarray(seen, float)
+
+
+def _keeps_out(around, places, half):
+    """Whether each one keeps to the far line, or beyond it."""
+    y = places[:, 1:]
+    middle = around.mean(y)[:, 0]
+    return (middle - half[1] > HOLDS[0]) & (np.sqrt(np.maximum(around.mean(y ** 2)[:, 0] - middle ** 2, 0)) < HOLDS[1])
 
 
 def _hue(looks, around):
@@ -264,13 +275,16 @@ class _Clothes:
         at, root = np.searchsorted(seen, image[rows]), root_of(self._usual())
         x, teams = steady[rows] @ root, self.model.centres @ root
         away = np.linalg.norm(x[:, None] - teams, axis=2).min(1)
-        odd, best, found = np.flatnonzero(away > ODD), LONE * len(seen), None
-        for k in odd[::max(len(odd) // SEEDS, 1)]:
-            mine = np.linalg.norm(x - x[k], axis=1) < np.minimum(LIKE * away, ONE)
-            count = np.bincount(at[mine])
-            lone = (count == 1).sum() - TWICE * (count > 1).sum()
-            if lone > best and mine.sum() >= FEW:
-                best, found = lone, rows[mine]
+        best, found = LONE * len(seen), None
+        for odd in (np.flatnonzero(away > STRANGE), np.flatnonzero(away > ODD)):
+            for k in odd[::max(len(odd) // SEEDS, 1)]:
+                mine = np.linalg.norm(x - x[k], axis=1) < np.minimum(LIKE * away, ONE)
+                count = np.bincount(at[mine])
+                lone = (count == 1).sum() - TWICE * (count > 1).sum()
+                if lone > best and mine.sum() >= FEW:
+                    best, found = lone, rows[mine]
+            if found is not None:                                      # a player's shirt is a bit off too: far from both teams first
+                break
         if found is not None:
             self._wears(who, self.still[found], np.median(steady[found], 0))
 

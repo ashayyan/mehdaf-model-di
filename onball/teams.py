@@ -40,6 +40,7 @@ MOST, ENOUGH = 6000, 8                         # looks that are used, and of one
 VIEWS = 4.0                                    # many looks at one player tell no more than so many independent ones
 FLOOR = 5.0                                    # one look that fits nobody makes nobody much less likely
 EVEN, PICTURES = 0.1, 300                      # what uneven teams cost, from 0 to about 15, and images in which they are counted
+ONE_SIDED = 3.0                                # a short clip may show nine of one team and three of the other: this much is free
 EARLY = 8, 30                                  # turns before the light, and before the spread of each team, is fitted
 
 
@@ -171,7 +172,8 @@ class TeamModel:
             if share[:2].min() < SMALLEST:
                 continue
             if together:
-                good -= EVEN * _uneven(together, centres, [root_of(s) for s in spread], share, shift, even)
+                uneven = _uneven(together, centres, [root_of(s) for s in spread], share, shift, even)
+                good -= EVEN * max(uneven - ONE_SIDED, 0)
             if good > best:
                 best, found = good, (centres, np.array(spread), np.array([root_of(s) for s in spread]), share, shift)
         if best > -np.inf:
