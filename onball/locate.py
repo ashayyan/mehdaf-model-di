@@ -11,6 +11,9 @@ BALLS = 6                             # places per image that may be the ball
 MAX_PLAYERS, SAME_PLAYER = 40, 0.45   # boxes kept per image, overlap (IoU) that means one player seen twice
 BESIDE_IT, APART = 0.5, 0.5            # cells next to a peak show another player if so sure and so many people away
 BIG, PARTS = 44, 0.28                 # a box of so many pixels may be half a player: then this overlap means the same
+CROWD = 8                              # so many people in an image show how tall one is at each place of it
+PART, WHOLE = 0.95, 1.3                # one box over another is the same person if both are smaller than one, and together no taller
+OVER, GAP = 0.5, 0.15                  # and if they share so much of the narrower width, with no more than this height between them
 SAME_BEFORE = 0.6                     # the overlap of version 1, for finders that do not see the pitch
 BRIDGE = int(0.5 * FPS)               # images
 LAG = int(2 * FPS)                     # images after this one that help to decide where the ball is
@@ -70,7 +73,43 @@ def _players(heat, box, whole):
                 break
         else:
             kept.append((b, b.copy()))
-    return np.array([w for _, w in kept], np.float32).reshape(-1, 5)
+    kept = np.array([w for _, w in kept], np.float32).reshape(-1, 5)
+    return _join(kept) if whole else kept
+
+
+def _tall(boxes):
+    """How tall a person is whose feet are where those of each box are: a plane through the heights of all boxes."""
+    height = boxes[:, 3] - boxes[:, 1]
+    place = np.stack([np.ones(len(boxes)), boxes[:, 3] / FRAME_H, (boxes[:, 0] + boxes[:, 2]) / 2 / FRAME_W], 1)
+    tall = np.maximum(height, 8)
+    weight = 1 / tall
+    for _ in range(8):                # few boxes are halves or two people: count what is far off for less
+        plane = np.linalg.lstsq(place * weight[:, None], height * weight, rcond=None)[0]
+        tall = np.maximum(place @ plane, 8)
+        off = (height - tall) / tall
+        weight = np.where(off < 0, 0.7, 1.0) / tall / np.sqrt(np.maximum(np.abs(off), 0.05))
+    return tall
+
+
+def _join(boxes):
+    """One box for each person whose upper and lower part were found apart."""
+    if len(boxes) < CROWD:
+        return boxes
+    tall = _tall(boxes)
+    while True:                       # row: the upper box, column: the lower one
+        x0, y0, x1, y1 = boxes[:, :4].T
+        height, width, together = y1 - y0, x1 - x0, (y1 - y0[:, None]) / tall
+        part = height[:, None] <= PART * tall
+        part &= (height <= PART * tall) & (y0[:, None] < y0) & (y1[:, None] < y1) & (together <= WHOLE)
+        part &= y0 - y1[:, None] <= GAP * tall
+        part &= np.minimum(x1[:, None], x1) - np.maximum(x0[:, None], x0) >= OVER * np.minimum(width[:, None], width)
+        if not part.any():
+            return boxes
+        a, b = np.unravel_index(np.argmin(np.where(part, np.abs(together - 1), np.inf)), part.shape)
+        boxes, first = boxes.copy(), min(a, b)
+        boxes[first] = [*np.minimum(boxes[a, :2], boxes[b, :2]), *np.maximum(boxes[a, 2:], boxes[b, 2:])]
+        tall[first] = tall[b]
+        boxes, tall = np.delete(boxes, max(a, b), 0), np.delete(tall, max(a, b))
 
 
 def _iou(a, b):

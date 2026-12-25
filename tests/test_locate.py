@@ -88,6 +88,30 @@ def test_two_people_just_over_half_a_width_apart_are_two():
     assert len(decode(*row)[0]["players"]) == 2
 
 
+def standing(*feet):
+    """Boxes for people(): whole people with their feet at these places, the taller the lower they stand."""
+    return [(x - 0.2 * tall, y - tall, x + 0.2 * tall, y, 0.9) for x, y in feet for tall in [10 + y / 6]]
+
+
+AROUND = standing((50, 90), (120, 100), (200, 95), (300, 120), (400, 150), (500, 180), (90, 220), (560, 300), (250, 330))
+HALVES = (394, 198, 414, 228, .8), (395, 222, 417, 250, .7)
+
+
+def test_the_upper_and_the_lower_half_of_a_player_are_one_player():
+    """The others in the picture say how tall someone is who stands there: 52 pixels."""
+    found = people(*AROUND, *HALVES)
+    assert len(found) == len(AROUND) + 1
+    assert found[np.isclose(found[:, 3], 250)][0] == pytest.approx([394, 198, 417, 250, 0.8])
+
+
+def test_a_player_right_behind_another_stays_a_player():
+    assert len(people(*AROUND, *standing((404, 180), (406, 200)))) == len(AROUND) + 2     # both as tall as people are there
+
+
+def test_halves_stay_apart_where_too_few_people_say_how_tall_one_is():
+    assert len(people(*AROUND[:4], *HALVES)) == 6
+
+
 def test_a_big_player_that_fills_many_cells_is_still_one():
     ball, player, box = heads()
     for r in range(18, 22):
