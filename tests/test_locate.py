@@ -64,12 +64,12 @@ def test_two_players_one_behind_the_other_keep_their_boxes():
     assert len(people((400, 100, 420, 152, .6), (412, 130, 432, 184, .5))) == 2
 
 
-def crowd(*rows):
-    """The decoded boxes of cells (row, column, heat, x and y of the middle in pixels) that show people of 7 x 18."""
+def crowd(*rows, size=(7, 18)):
+    """The outputs for cells (row, column, heat, x and y of the middle in pixels) that show people of this size."""
     ball, player, box = heads()
     for r, c, heat, x, y in rows:
         player[0, 0, r, c] = heat
-        box[0, :, r, c] = x / 8 - c, y / 8 - r, 7, 18
+        box[0, :, r, c] = x / 8 - c, y / 8 - r, *size
     return ball, player, box
 
 
@@ -80,6 +80,40 @@ def test_small_players_side_by_side_are_all_found():
     # the one above is the same person as the one below it, and what is not clearly seen is not a neighbour
     assert np.sort((found[:, 0] + found[:, 2]) / 2) == pytest.approx([338, 347, 356]) and found[0, 4] == pytest.approx(0.86)
     assert len(decode(*row, whole=False)[0]["players"]) == 1                       # version 1 stays as it was
+
+
+def test_two_people_just_over_half_a_width_apart_are_two():
+    """Boxes have the full width of a person: people this close stand beside each other."""
+    row = crowd((17, 42, 0.86, 340, 140), (17, 43, 0.6, 348, 140), size=(14.5, 30))
+    assert len(decode(*row)[0]["players"]) == 2
+
+
+def standing(*feet):
+    """Boxes for people(): whole people with their feet at these places, the taller the lower they stand."""
+    return [(x - 0.2 * tall, y - tall, x + 0.2 * tall, y, 0.9) for x, y in feet for tall in [10 + y / 6]]
+
+
+AROUND = standing((50, 90), (120, 100), (200, 95), (300, 120), (400, 150), (500, 180), (90, 220), (560, 300), (250, 330))
+HALVES = (394, 198, 414, 228, .8), (395, 222, 417, 250, .7)
+
+
+def test_the_upper_and_the_lower_half_of_a_player_are_one_player():
+    """The others in the picture say how tall someone is who stands there: 52 pixels."""
+    found = people(*AROUND, *HALVES)
+    assert len(found) == len(AROUND) + 1
+    assert found[np.isclose(found[:, 3], 250)][0] == pytest.approx([394, 198, 417, 250, 0.8])
+
+
+def test_a_player_right_behind_another_stays_a_player():
+    assert len(people(*AROUND, *standing((404, 180), (406, 200)))) == len(AROUND) + 2     # both as tall as people are there
+
+
+def test_two_people_close_behind_each_other_are_not_halves_though_their_boxes_are_a_bit_small():
+    assert len(people(*AROUND, (391.3, 212.6, 412.7, 262, .9), (400.8, 224.5, 423.2, 276, .8))) == len(AROUND) + 2
+
+
+def test_halves_stay_apart_where_too_few_people_say_how_tall_one_is():
+    assert len(people(*AROUND[:4], *HALVES)) == 6
 
 
 def test_a_big_player_that_fills_many_cells_is_still_one():

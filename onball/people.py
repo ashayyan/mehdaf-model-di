@@ -1,8 +1,9 @@
 """Who is who: players of the two teams, their keepers, the referee, people beside the pitch, and boxes with nobody in them.
 
 Clothes tell the teams (onball/teams.py). With a pitch (a camera that gives metres) places tell the rest: a keeper is who
-stays deepest at a goal, the referee is on the pitch in clothes of neither team, and the others are beside the lines. What
-keepers and referee wear is learned on the way, so that they are known wherever they go.
+stays deepest at a goal, the referee is the only one on the pitch in his clothes, and the others are beside the lines. Those
+who run along the lines are linesmen, and count as referees too. What keepers and referee wear is learned on the way, so
+that they are known wherever they go.
 """
 import numpy as np
 
@@ -13,12 +14,18 @@ SAMPLE_S = 0.4                 # seconds between the images that teach the cloth
 PIECE_S = 4.0                  # so long a track is taken for one man: longer ones often go over to another
 STEADY_S = 1.0                 # who somebody is, is told by so many seconds before and after too
 PITCH_SURE = 0.3               # a camera less sure than this is no camera
-LINE = -1.0                    # metres outside the lines from which on a man in neither shirt is a linesman, not the referee
+LINE = -1.0                    # metres outside the lines from which on a man in neither shirt is not the referee on the pitch
+WALK = 1.0                     # a linesman walks beside the pitch, at most so many metres outside, in the clothes of the referee
 BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; behind the far line this much
                                # earlier if the finder is unsure, because boxes of people who sit reach down into the pitch;
                                # but never from the last number on
 STILL_S, STILL, SEATED = 4.0, 0.8, 0.75    # behind the far line sits who in so many seconds before and after moves less along
                                # it (metres, standard deviation), and gets less than this part of the usual confidence
+HOLDS = -2.0, 2.0              # whoever keeps to the far line for as long is no player whatever he wears: he is on average this
+                               # many metres outside it or more, and moves less than so many across it (standard deviation).
+WAITS = 2                      # Who wears the shirt of a team must do so for so many times longer: he may wait for a throw-in.
+RUNS = 1.5                     # He is a linesman if he moves more than this along it. This finds 3 of 4 linesmen, and of the
+                               # players who are near that line 1%. At the near line too many players would be taken for them
 CLEAR = 0.75                   # part of the usual confidence of the finder that a box needs to teach the clothes
 SHADOW, GRASSY = 0.7, 0.2      # less sure than this, and of the hue of the ground (logarithms): a shadow. Dark kits are
                                # 0.2 to 0.5 from it, and must stay
@@ -29,9 +36,14 @@ DEEP, OFTEN = 22.0, 0.7        # a keeper is this near to the goal line, and nea
 KEEPS = 15.0                   # metres from the goal line in which a keeper is usually found
 ALIKE = 4.0                    # colours nearer than this, in units of teams.EVEN_OUT, are the same clothes
 STRANGE = 3.0                  # farther than this from both teams it is somebody else: of the players 3% are, of referees 80%
+ODD, ONE, LIKE = 1.6, 3.0, 0.7 # whose clothes are this far from both teams may be the referee. In his are those who are nearer to
+                               # them than ONE, and than LIKE times what they are to a team: a black shirt is near to a dark blue one
+LONE = 0.2                     # there is just one referee: how many more images must show one in such clothes than show several,
+TWICE, INSIDE = 2, 2.0         # which count so many times; a part of all images. Nearer to a line than INSIDE metres it may be a linesman
 SELDOM = 3.0                   # logarithm: "nobody we know" is so much less likely than how evenly odd colours are spread
 FEW, WORTH = 12, 50            # looks needed to learn what a keeper or the referee wears; how many the spread of the teams is worth
 TURN = 30.0                    # metres times minutes that show that the teams have changed ends
+SEEDS, IMAGES = 200, 2000      # clothes that are tried for those of the referee, and images in which they are counted
 PART = 100000                  # boxes that are worked on at once, to need less memory
 A, B, KEEPER_A, KEEPER_B, REFEREE, OTHER = range(6)
 ROLES = np.array(["player", "player", "keeper", "keeper", "referee", ""], "U8")
@@ -66,8 +78,8 @@ def people(images, pitch=None, rate=FPS):
     long = _Around(ids, image, STILL_S * rate)
     clear = long.mean(boxes[:, 4:])[:, 0]
     clear /= np.median(clear)
-    along = places[:, :1].astype(np.float64)
-    moved = np.sqrt(np.maximum(long.mean(along ** 2) - long.mean(along) ** 2, 0))[:, 0]
+    exact = places.astype(np.float64)
+    moved = np.sqrt(np.maximum(long.mean(exact[:, :1] ** 2) - long.mean(exact[:, :1]) ** 2, 0))[:, 0]
     beside |= (steady[:, 1] - half[1] > BENCH) & (moved < STILL) & (sure < SEATED)
     paint = ~(around.mean(looks[:, 1:3]) > WARM).any(1)
     post = goal & (sure < POST)
@@ -85,16 +97,24 @@ def people(images, pitch=None, rate=FPS):
     for goal_of in (A, B):
         seen = lesson & deepest[:, goal_of]
         clothes.learn(KEEPER_A + goal_of, seen & stranger if (seen & stranger).sum() >= FEW else seen, STRANGE)
-    clothes.learn(REFEREE, lesson & stranger & (depth > DEEP).all(1), STRANGE * 1.1)
+    clothes.learn_lone(REFEREE, lesson & there & (out < -INSIDE) & (depth > DEEP).all(1), image, around)
 
     prior = np.tile(SHARES, (len(ids), 1))
     prior[:, [KEEPER_A, KEEPER_B]] *= np.where(known[:, None], np.exp(-(np.nan_to_num(depth) / KEEPS) ** 2 / 2) * 3 + 1e-3, 1)
     prior[:, [KEEPER_A, KEEPER_B]] *= ~(post[:, None] & (depth[:, ::-1] < DEEP))         # nor is a faint box at the other goal one
     who = clothes.chances(around, prior)
     role = np.where(who.max(1) > SURE / 1.5, ROLES[who.argmax(1)], "")
-    role[beside | (out > LINE) & np.isin(role, ["referee", ""])] = "outside"
+    along = beyond[:, 0] < -LINE                                     # beside the pitch, not behind a goal
+    holds = _keeps_out(long, exact, half) & (long.seen(known) > 0.6 * STILL_S * rate)
+    holds &= (role != "player") | _keeps_out(_Around(ids, image, WAITS * STILL_S * rate), exact, half)
+    leaves = beside | along & holds | (out > LINE) & np.isin(role, ["referee", ""])
+    sits = beside & (beyond[:, 1] < HOLDS[0]) & (moved < RUNS)          # a box so far in is of one who sits, in black too
+    walks = (role == "referee") & (beyond[:, 1] < WALK) & ~sits
+    linesman = leaves & along & (walks | holds & (moved > RUNS))
+    role[leaves] = "outside"
+    role[linesman] = "referee"
     role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
-    role[(clear < SHADOW) & (_hue(looks, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"])] = "nobody"
+    role[(clear < SHADOW) & (_hue(looks, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"]) & ~linesman] = "nobody"
     chance = who[:, [A, B]] + who[:, [KEEPER_A, KEEPER_B]]
     deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
     guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
@@ -111,6 +131,13 @@ class Known:
     @staticmethod
     def chances(seen):
         return np.array([0.5, 0.5]) if seen is None else np.asarray(seen, float)
+
+
+def _keeps_out(around, places, half):
+    """Whether each one keeps to the far line, or beyond it."""
+    y = places[:, 1:]
+    middle = around.mean(y)[:, 0]
+    return (middle - half[1] > HOLDS[0]) & (np.sqrt(np.maximum(around.mean(y ** 2)[:, 0] - middle ** 2, 0)) < HOLDS[1])
 
 
 def _hue(looks, around):
@@ -192,6 +219,12 @@ class _Around:
                 out[self.order, k] = self._sum(np.where(there, values[self.order, k], 0)) * share
         return out
 
+    def seen(self, there):
+        """In how many of these images `there` holds for the same person."""
+        out = np.empty(len(there))
+        out[self.order] = self._sum(there[self.order])
+        return out
+
     def _sum(self, values):
         total = np.concatenate([[0], np.cumsum(values, dtype=float)])
         return total[self.last] - total[self.first]
@@ -203,7 +236,7 @@ class _Clothes:
     def __init__(self, looks, places, ids, image, lesson, piece):
         piece = image // max(round(piece), 1)
         self.model = TeamModel().fit(looks[lesson], None if places is None else places[lesson],
-                                     (ids.astype(np.int64) * (int(piece.max()) + 1) + piece)[lesson])
+                                     (ids.astype(np.int64) * (int(piece.max()) + 1) + piece)[lesson], image[lesson])
         self.fits = np.full((len(looks), 6), -np.inf, np.float32)      # logarithm of how well each one's clothes fit
         if self.model.centres is None:
             self.still = np.full((len(looks), 6), np.nan, np.float32)
@@ -228,9 +261,41 @@ class _Clothes:
             mine = x[np.linalg.norm(x - centre, axis=1) < ALIKE]
             centre = np.median(mine, 0)
         if len(mine) >= FEW and self._from_teams(centre[None])[0] >= apart:
-            usual = np.mean([np.linalg.inv(r @ r.T) for r in self.model.rest[0]], 0)        # light changes his clothes too
-            spread = (len(mine) * np.cov(mine.T) + WORTH * usual) / (len(mine) + WORTH)
-            self.fits[:, who] = how_well(self.still, centre, root_of(spread))
+            self._wears(who, mine, centre)
+
+    def learn_lone(self, who, rows, image, around):
+        """Take for those of `who` the clothes, unlike those of the teams, that in most images just one of these rows wears."""
+        if self.model.centres is None:
+            return
+        steady = around.mean(self.still)
+        rows = np.flatnonzero(rows & np.isfinite(steady).all(1) & np.isfinite(self.still).all(1))
+        seen = np.unique(image[rows])
+        seen = seen[np.linspace(0, len(seen) - 1, min(len(seen), IMAGES)).astype(int)]
+        rows = rows[np.isin(image[rows], seen)]
+        at, root = np.searchsorted(seen, image[rows]), root_of(self._usual())
+        x, teams = steady[rows] @ root, self.model.centres @ root
+        away = np.linalg.norm(x[:, None] - teams, axis=2).min(1)
+        best, found = LONE * len(seen), None
+        for odd in (np.flatnonzero(away > STRANGE), np.flatnonzero(away > ODD)):
+            for k in odd[::max(len(odd) // SEEDS, 1)]:
+                mine = np.linalg.norm(x - x[k], axis=1) < np.minimum(LIKE * away, ONE)
+                count = np.bincount(at[mine])
+                lone = (count == 1).sum() - TWICE * (count > 1).sum()
+                if lone > best and mine.sum() >= FEW:
+                    best, found = lone, rows[mine]
+            if found is not None:                                      # a player's shirt is a bit off too: far from both teams first
+                break
+        if found is not None:
+            self._wears(who, self.still[found], np.median(steady[found], 0))
+
+    def _usual(self):
+        """The spread of the clothes of a team, the mean of both."""
+        return np.mean([np.linalg.inv(r @ r.T) for r in self.model.rest[0]], 0)
+
+    def _wears(self, who, looks, centre):
+        """These are looks at `who`. Light changes their clothes as it does those of the teams."""
+        spread = (len(looks) * np.cov(looks.T) + WORTH * self._usual()) / (len(looks) + WORTH)
+        self.fits[:, who] = how_well(self.still, centre, root_of(spread))
 
     def _from_teams(self, still):
         """How far clothes are from those of the nearer team, in units of its spread."""

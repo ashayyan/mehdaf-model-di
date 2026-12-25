@@ -115,6 +115,34 @@ overlap (about half).
 Tried, not taken: a second look at the far side at double size. It finds 80 to 83% of the people under 16 pixels instead
 of 58 to 68%, but adds false boxes and costs four looks instead of one. It would need its own training.
 
+## Version 5: more Saudi stadiums, and names that hold there
+
+The finder also learned from 810 still pictures of 12 more Saudi clips, 1,342 of 18 in all. Four new clips and the two
+from before were kept out. Changes in the engine:
+
+- Teams: kits may be closer in colour, and of several ways to split them the one is taken that has about as many players
+  of both teams in every picture.
+- Referee: the one whose clothes nobody else on the pitch wears. Linesmen walk along the line and are called referees.
+- The two halves of a person who got two boxes are joined.
+- How far a camera may be off was worked out for the wrong places on small pitches; the camera was thrown away there.
+
+| | Version 4 | Version 5 |
+|---|---|---|
+| 0950-0953: players in the right team | 98.2, 98.0, 98.0, 97.5% | 97.6, 97.7, 97.3, 97.2% |
+| 0950-0953: keepers known as keepers | 93, 92, 93, 98% | 93, 94, 92, 98% |
+| 0950-0953: referee known as referee | 93, 90, 62, 47% | 89, 90, 61, 53% |
+| 0950-0953: people outside put in a team | 7, 6, 11, 5% | 6, 5, 20, 6% |
+| 0950-0953: people with two boxes, per picture | 0.03, 0.02, 0.12, 0.11 | 0.07, 0.05, 0.33, 0.27 |
+| 0950-0953: actions, F1 within 0.5 s / 1 s | 0.497 / 0.555 | 0.495 / 0.553 |
+| 0952: pictures with a camera, whole half | 83% | 75% |
+| 0952: pictures with the players within 1 m, median | 58% | 68% |
+
+Version 5 is made for new stadiums, and gains there (see the README); on the matches kept aside it is level or a little
+worse. In 0952 it gives a camera less often, but a right one more often. These halves have now been used by several
+versions, so they are no longer a fresh exam.
+
+Not solved: keepers, people beside the pitch near the camera, two boxes on one person, and pitches with faint lines.
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.

@@ -27,7 +27,7 @@ def match(n, a_left=lambda t: True, seed=0):
     """
     rng = np.random.default_rng(seed)
     who = [("a", "player", 0)] * 10 + [("b", "player", 1)] * 10 + [("ka", "keeper", 0), ("kb", "keeper", 1),
-           ("ref", "referee", -1), ("ref", "outside", -1), ("ref", "outside", -1), ("b", "outside", -1), ("post", "nobody", -1)]
+           ("ref", "referee", -1), ("ref", "outside", -1), ("ref", "referee", -1), ("b", "outside", -1), ("post", "nobody", -1)]
     home = np.r_[np.c_[rng.uniform(-35, 15, 10), rng.uniform(-28, 28, 10)], np.c_[rng.uniform(-15, 35, 10),
                  rng.uniform(-28, 28, 10)], [(-49, 1), (48, -1), (0, 3)]]
     fixed = np.array([(10, -37), (-20, 34.3), (-5, -38), (52.5, 3.66)])
@@ -151,6 +151,38 @@ def test_who_sits_behind_the_far_line_does_not_move():
     assert role[[0, 1, 2, 25]].min() > 0.9 and team[[0, 1, 2, 25]].min() > 0.9, (role.round(2), team.round(2))
 
 
+def test_who_sits_in_the_clothes_of_the_referee_is_no_linesman():
+    images, who = match(ONE)
+    for ids, _, looks in images:
+        looks[ids % 1000 == 25, :6] = KITS["ref"]
+    for y in (28.5, 31):
+        put(images, 25, (12, y), 0.57)
+        role, _ = shares(images, who, people(images, [Above()] * ONE))
+        assert role[[24, 25]].min() > 0.9, (y, role.round(2))
+
+
+def test_a_player_who_waits_for_a_throw_in_stays_a_player():
+    """Ten seconds at the far line, but he came from the pitch and goes back."""
+    images, who = match(ONE)
+    for t, image in enumerate(images):
+        put([image], 10, (-20, 34.3 - 4 * max(abs(t / FPS - 10) - 5, 0)), 0.8)
+    role, team = shares(images, who, people(images, [Above()] * ONE))
+    assert role[10] > 0.95 and team[10] > 0.95, (role[10], team[10])
+
+
+def test_who_stays_at_the_far_line_is_no_player_whatever_he_wears():
+    """In the shade a linesman looks like a player in dark clothes. He runs along the line, and others there stand."""
+    images, _ = match(ONE)
+    for along, role in ((0.8, "referee"), (0, "outside")):
+        for i, (ids, boxes, looks) in enumerate(images):
+            k = int(np.flatnonzero(ids % 1000 == 24)[0])
+            x, y = -20 + 5 * np.sin(along * i / FPS), 33.2 + 0.4 * np.sin(i / 9)
+            boxes[k, :4], looks[k, :6] = np.r_[x * 10 - 5, y * 10 - 30, x * 10 + 5, y * 10], KITS["b"]
+        said = people(images, [Above()] * ONE)
+        got = [(r[ids % 1000 == 24][0], t[ids % 1000 == 24][0]) for (ids, *_), (r, t, _) in zip(images, said)]
+        assert np.mean([g == (role, -1) for g in got]) > 0.95, along
+
+
 def test_nobody_is_put_in_a_team_when_both_wear_the_same():
     kits = dict(KITS)
     try:
@@ -161,6 +193,30 @@ def test_nobody_is_put_in_a_team_when_both_wear_the_same():
     for roles, teams, chance in people(images, [Above()] * ONE):
         assert (teams == -1).all() and (chance < 0.6).all()
     assert (roles == "keeper").sum() == 2
+
+
+def test_a_referee_in_nearly_the_clothes_of_a_team_is_known_because_there_is_only_one():
+    """He is in black, team b in dark blue. Its players differ a bit, so that some of them come near to black."""
+    images, who = match(2 * ONE)
+    own = np.random.default_rng(3).normal(0, 4, (27, 1))
+    for number, _, looks in images:
+        dark = np.isin(number, [*range(10, 20), 25])
+        looks[dark, :6] += np.subtract((24, 3, -14, 22, 2, -12), KITS["b"]) + own[number[dark]] * (1, 0, 0, 1, 0, 0)
+    role, team = shares(images, who, people(images, [Above()] * len(images)))
+    assert role[22] > 0.9 and role[:20].min() > 0.9 and team[:20].min() > 0.9, (role.round(2), team.round(2))
+
+
+def test_a_player_whose_shirt_is_a_bit_off_is_not_the_referee():
+    """No two shirts look just alike, and the referee is in view half of the time only."""
+    for seed in range(5):
+        images, who = match(ONE)
+        own = np.random.default_rng(seed).normal(0, 2, (27, 6))
+        for t, (number, boxes, looks) in enumerate(images):
+            looks[:, :6] += own[number]
+            keep = (number != 22) | (t < ONE // 2)
+            images[t] = number[keep], boxes[keep], looks[keep]
+        role, _ = shares(images, who, people(images, [Above()] * ONE))
+        assert role[22] > 0.45 and role[:20].min() > 0.9, (seed, role.round(2))
 
 
 def test_something_bright_at_a_goalpost_is_not_the_keeper():
