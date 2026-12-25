@@ -39,6 +39,7 @@ STIFF = 0.05                                   # holds back how much colours shi
 MOST, ENOUGH = 6000, 8                         # looks that are used, and of one player if there are many of them
 VIEWS = 4.0                                    # many looks at one player tell no more than so many independent ones
 FLOOR = 5.0                                    # one look that fits nobody makes nobody much less likely
+EVEN, PICTURES = 0.1, 300                      # what uneven teams cost, from 0 to about 15, and images in which they are counted
 EARLY = 8, 30                                  # turns before the light, and before the spread of each team, is fitted
 
 
@@ -126,10 +127,11 @@ class TeamModel:
         n = seen_in.shape[1]
         return np.c_[shirt, shorts] @ EVEN_OUT.T, (seen_in - USUAL[0][:n]) / USUAL[1][:n]
 
-    def fit(self, colours, places=None, tracks=None):
+    def fit(self, colours, places=None, tracks=None, images=None):
         """Find the two teams among the shirts. Leaves them unknown if there are not two clear ones.
 
         tracks: a number for each player. All looks at one player belong to one team, in the sun and in the shade.
+        images: the number of the image of each look. Every image shows about as many players of one team as of the other.
         """
         self.centres, best = None, -np.inf
         if not len(colours):
@@ -140,6 +142,7 @@ class TeamModel:
         if len(x) < 20:
             return self
         same = None if tracks is None or not wide else np.asarray(tracks)[ok]
+        together = None if images is None else _together(np.asarray(images)[ok], x, light)
         if len(x) > (MOST if same is not None else 3000):
             some = rng.choice(len(x), 3000, replace=False) if same is None else _some(same, rng, MOST)
             x, light, same = x[some], light[some], None if same is None else same[some]
@@ -167,6 +170,8 @@ class TeamModel:
                 share /= share.sum()
             if share[:2].min() < SMALLEST:
                 continue
+            if together:
+                good -= EVEN * _uneven(together, centres, [root_of(s) for s in spread], share, shift, even)
             if good > best:
                 best, found = good, (centres, np.array(spread), np.array([root_of(s) for s in spread]), share, shift)
         if best > -np.inf:
@@ -281,6 +286,23 @@ def _some(tracks, rng, most):
     chosen = np.zeros(len(names), bool)
     chosen[turn[np.cumsum(kept[turn]) <= most]] = True
     return np.sort(order[chosen[at[order]]])
+
+
+def _together(images, x, light):
+    """All looks of some of the images: the number of the image, colours, light."""
+    names, at = np.unique(images, return_inverse=True)
+    chosen = np.zeros(len(names), bool)
+    chosen[np.linspace(0, len(names) - 1, min(len(names), PICTURES)).astype(int)] = True
+    rows = chosen[at]
+    return at[rows], x[rows], light[rows]
+
+
+def _uneven(together, centres, roots, share, shift, even):
+    """How much more players of one team than of the other the images show: about 1 if everybody is there by chance."""
+    at, x, light = together
+    said = (_fits(x - light @ shift, centres, roots, even) + np.log(share)).argmax(1)
+    a, b = (np.bincount(at[said == k], minlength=at.max() + 1) for k in (0, 1))
+    return ((a - b) ** 2 / np.maximum(a + b, 1)).sum() / max((a + b > 0).sum(), 1)
 
 
 def _by_track(fits, same, share):

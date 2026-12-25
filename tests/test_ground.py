@@ -66,3 +66,17 @@ def test_a_known_ground_does_not_wander(small_pitch):
     f.reset()
     true = pose((25, 0))
     assert off(f.add(*picture(true)[::-1]), true).max() < 0.5 and len(grid(true)) > 50
+
+
+@pytest.mark.parametrize("aim", [(-25, -5), (0, 0), (25, -5)])
+def test_a_tiny_pitch_is_known_as_surely_as_a_usual_one(aim):
+    eye, sure = (4.0, -38.0, 10.5), []
+    for size in (p.SIZE, (90.0, 45.0)):
+        known = np.append(p.USUAL, size)
+        known[:3], known[7:11] = [eye[0] / p.UNIT, eye[1] / p.UNIT, np.log(eye[2] / p.UNIT)], [0, 0, 0.01, 0]
+        true = pose(aim, 1.4, eye, size)
+        img, heat = picture(true)
+        got = p.Follower(known).add(heat, img)
+        assert got and off(got, true).max() < 1
+        sure.append(got.sure)
+    assert sure[1] > sure[0] - 0.1

@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from onball.teams import WIDE, TeamModel, look, shirt_colour
+from onball.teams import EVEN_OUT, WIDE, TeamModel, look, shirt_colour
 
 GRASS = (60, 120, 50)
 
@@ -235,3 +235,20 @@ def test_two_dark_kits_in_dull_light_are_told_apart():
         said = TeamModel().fit(every, tracks=tracks).all_chances(every)
         right = (said.argmax(1) == team).mean()
         assert max(right, 1 - right) > 0.9 and (said.max(1) > 0.6).mean() > 0.8, (seed, right)
+
+
+def test_every_image_shows_as_many_of_one_team_as_of_the_other():
+    """The kits differ as much as the light of the two halves of the match, which the grass does not show."""
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        image, player = np.repeat(np.arange(200), 14), np.tile(np.arange(14), 200)
+        team, tracks = player % 2, image // 10 * 14 + player
+        clothes = rng.normal(0, 0.8, (2800, 6))
+        clothes[:, 0] += 4 * team
+        clothes[:, 1] += 4 * (image >= 100)
+        lights = np.exp(clothes @ np.linalg.inv(EVEN_OUT).T - 1.5)
+        every = np.c_[lit((255,) * 3, lights[:, :3], rng, 0), lit((255,) * 3, lights[:, 3:], rng, 0),
+                      lit(GRASS, np.full((2800, 3), 0.5), rng), rng.normal(10, 2, 2800)]
+        said = TeamModel().fit(every, tracks=tracks, images=image).all_chances(every).argmax(1)
+        right = (said == team).mean()
+        assert max(right, 1 - right) > 0.9, (seed, right)

@@ -407,7 +407,7 @@ class Follower:
         on = (np.abs(at) < (x[10] / 2 + 3, x[11] / 2 + 3)).all(1)
         if on.sum() < 2:
             return None
-        at = at[on] - _moves(at[on]) * (x[10:] - SIZE)
+        at = at[on] - (x[10:] - SIZE)                                             # _look() adds that again
         slope = _slope(x, (at, np.ones_like(at), GRID[on]))
         slope = np.linalg.inv(slope[:, :, 10:]) @ slope[:, :, :10] @ turn[:10]   # pixels off -> metres off
         self.error = float(np.median(np.sqrt(np.einsum("kia,ab,kib->k", slope, self.off, slope))))

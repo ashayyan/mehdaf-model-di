@@ -208,7 +208,7 @@ class _Clothes:
     def __init__(self, looks, places, ids, image, lesson, piece):
         piece = image // max(round(piece), 1)
         self.model = TeamModel().fit(looks[lesson], None if places is None else places[lesson],
-                                     (ids.astype(np.int64) * (int(piece.max()) + 1) + piece)[lesson])
+                                     (ids.astype(np.int64) * (int(piece.max()) + 1) + piece)[lesson], image[lesson])
         self.fits = np.full((len(looks), 6), -np.inf, np.float32)      # logarithm of how well each one's clothes fit
         if self.model.centres is None:
             self.still = np.full((len(looks), 6), np.nan, np.float32)
