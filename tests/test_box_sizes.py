@@ -1,10 +1,11 @@
 import cv2
 import numpy as np
 import pytest
-import torch
 
-from onball.nets import Locator
-from training import box_sizes
+torch = pytest.importorskip("torch")
+
+from onball.nets import Locator  # noqa: E402
+from training import box_sizes  # noqa: E402
 
 
 def softly(x):
