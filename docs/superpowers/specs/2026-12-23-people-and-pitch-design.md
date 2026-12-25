@@ -164,6 +164,9 @@ The exam on the six clips is in the README. Players in the right team, of all ma
 What got worse there: keepers found are called keeper less often (89 to 85%) and are more often in the wrong team, and two
 of the six clips have more boxes around nobody (4.1 to 6.3 and 1.3 to 2.3 for each picture).
 
+On 0950-0953 the actions became better with it, though nothing about them was trained anew: F1 within 0.5 s / 1 s 0.532 /
+0.581, before 0.495 / 0.553.
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.

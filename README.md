@@ -14,8 +14,8 @@ made up.*
 
 ## How good is it?
 
-**On real football it is a help, not yet a counter you can trust alone.** It finds seven of ten passes and the right team
-seven times out of eight, but hardly any shots yet. Use it to find moments for you to check. Your answers make it better, see
+**On real football it is a help, not yet a counter you can trust alone.** It finds three of four passes and the right team
+nine times out of ten, but hardly any shots yet. Use it to find moments for you to check. Your answers make it better, see
 [Training](#training).
 
 Measured on two real matches that it did not learn from (100 minutes, 1,933 actions; a hit is the right action within one
@@ -23,24 +23,25 @@ second). Earlier versions were measured on them too:
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 71% | 72% | 1282 |
-| Carry | 47% | 52% | 326 |
-| Interception | 30% | 10% | 128 |
-| Tackle | 15% | 16% | 92 |
-| Clearance | 12% | 6% | 33 |
-| Shot | 10% | 9% | 29 |
+| Pass | 77% | 74% | 1282 |
+| Carry | 49% | 53% | 326 |
+| Interception | 27% | 10% | 128 |
+| Tackle | 26% | 19% | 92 |
+| Clearance | 9% | 4% | 33 |
+| Shot | 7% | 7% | 29 |
 | Block | 0% | 0% | 33 |
 | Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 92% | 88% | 65% |
-| Short, medium or long | 65% | 68% | 51% |
+| Which team | 95% | 91% | 64% |
+| Short, medium or long | 66% | 69% | 52% |
 | Did it work | 93% | 84% | 86% |
-| Corner, throw-in, free kick or open play | 97% | 95% | 95% |
+| Corner, throw-in, free kick or open play | 97% | 96% | 94% |
 
-The last two are no better than always giving the most common answer. Asked for the right action within half a second,
-the model scores 0.50 (F1), like the version before it. The first one, which had only seen simulated matches, scored 0.32.
+The last two are hardly better than always giving the most common answer. Asked for the right action within half a
+second, the model scores 0.53 (F1); the version before it scored 0.50, and the first one, which had only seen simulated
+matches, 0.32.
 
 **Who is who, and where.** The same two matches, one picture in ten of all 100 minutes:
 
