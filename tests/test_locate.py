@@ -64,12 +64,12 @@ def test_two_players_one_behind_the_other_keep_their_boxes():
     assert len(people((400, 100, 420, 152, .6), (412, 130, 432, 184, .5))) == 2
 
 
-def crowd(*rows):
-    """The decoded boxes of cells (row, column, heat, x and y of the middle in pixels) that show people of 7 x 18."""
+def crowd(*rows, size=(7, 18)):
+    """The outputs for cells (row, column, heat, x and y of the middle in pixels) that show people of this size."""
     ball, player, box = heads()
     for r, c, heat, x, y in rows:
         player[0, 0, r, c] = heat
-        box[0, :, r, c] = x / 8 - c, y / 8 - r, 7, 18
+        box[0, :, r, c] = x / 8 - c, y / 8 - r, *size
     return ball, player, box
 
 
@@ -80,6 +80,12 @@ def test_small_players_side_by_side_are_all_found():
     # the one above is the same person as the one below it, and what is not clearly seen is not a neighbour
     assert np.sort((found[:, 0] + found[:, 2]) / 2) == pytest.approx([338, 347, 356]) and found[0, 4] == pytest.approx(0.86)
     assert len(decode(*row, whole=False)[0]["players"]) == 1                       # version 1 stays as it was
+
+
+def test_two_people_just_over_half_a_width_apart_are_two():
+    """Boxes have the full width of a person: people this close stand beside each other."""
+    row = crowd((17, 42, 0.86, 340, 140), (17, 43, 0.6, 348, 140), size=(14.5, 30))
+    assert len(decode(*row)[0]["players"]) == 2
 
 
 def test_a_big_player_that_fills_many_cells_is_still_one():

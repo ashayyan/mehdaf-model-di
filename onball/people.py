@@ -1,8 +1,9 @@
 """Who is who: players of the two teams, their keepers, the referee, people beside the pitch, and boxes with nobody in them.
 
 Clothes tell the teams (onball/teams.py). With a pitch (a camera that gives metres) places tell the rest: a keeper is who
-stays deepest at a goal, the referee is the only one on the pitch in his clothes, and the others are beside the lines. What
-keepers and referee wear is learned on the way, so that they are known wherever they go.
+stays deepest at a goal, the referee is the only one on the pitch in his clothes, and the others are beside the lines. Those
+who run along the lines are linesmen, and count as referees too. What keepers and referee wear is learned on the way, so
+that they are known wherever they go.
 """
 import numpy as np
 
@@ -13,12 +14,17 @@ SAMPLE_S = 0.4                 # seconds between the images that teach the cloth
 PIECE_S = 4.0                  # so long a track is taken for one man: longer ones often go over to another
 STEADY_S = 1.0                 # who somebody is, is told by so many seconds before and after too
 PITCH_SURE = 0.3               # a camera less sure than this is no camera
-LINE = -1.0                    # metres outside the lines from which on a man in neither shirt is a linesman, not the referee
+LINE = -1.0                    # metres outside the lines from which on a man in neither shirt is not the referee on the pitch
+WALK = 1.0                     # a linesman walks beside the pitch, at most so many metres outside, in the clothes of the referee
 BESIDE, DOUBT, BENCH = 2.5, 18.0, -6.5     # from here on he is beside the pitch whatever he wears; behind the far line this much
                                # earlier if the finder is unsure, because boxes of people who sit reach down into the pitch;
                                # but never from the last number on
 STILL_S, STILL, SEATED = 4.0, 0.8, 0.75    # behind the far line sits who in so many seconds before and after moves less along
                                # it (metres, standard deviation), and gets less than this part of the usual confidence
+HOLDS = -2.0, 2.0              # whoever keeps to the far line for as long is no player whatever he wears: he is on average this
+                               # many metres outside it or more, and moves less than so many across it (standard deviation).
+RUNS = 1.5                     # He is a linesman if he moves more than this along it. This finds 3 of 4 linesmen, and of the
+                               # players who are near that line 1%. At the near line too many players would be taken for them
 CLEAR = 0.75                   # part of the usual confidence of the finder that a box needs to teach the clothes
 SHADOW, GRASSY = 0.7, 0.2      # less sure than this, and of the hue of the ground (logarithms): a shadow. Dark kits are
                                # 0.2 to 0.5 from it, and must stay
@@ -71,8 +77,8 @@ def people(images, pitch=None, rate=FPS):
     long = _Around(ids, image, STILL_S * rate)
     clear = long.mean(boxes[:, 4:])[:, 0]
     clear /= np.median(clear)
-    along = places[:, :1].astype(np.float64)
-    moved = np.sqrt(np.maximum(long.mean(along ** 2) - long.mean(along) ** 2, 0))[:, 0]
+    exact = places.astype(np.float64)
+    moved, across = np.sqrt(np.maximum(long.mean(exact ** 2) - long.mean(exact) ** 2, 0)).T
     beside |= (steady[:, 1] - half[1] > BENCH) & (moved < STILL) & (sure < SEATED)
     paint = ~(around.mean(looks[:, 1:3]) > WARM).any(1)
     post = goal & (sure < POST)
@@ -97,9 +103,14 @@ def people(images, pitch=None, rate=FPS):
     prior[:, [KEEPER_A, KEEPER_B]] *= ~(post[:, None] & (depth[:, ::-1] < DEEP))         # nor is a faint box at the other goal one
     who = clothes.chances(around, prior)
     role = np.where(who.max(1) > SURE / 1.5, ROLES[who.argmax(1)], "")
-    role[beside | (out > LINE) & np.isin(role, ["referee", ""])] = "outside"
+    along = beyond[:, 0] < -LINE                                     # beside the pitch, not behind a goal
+    holds = (long.mean(places)[:, 1] - half[1] > HOLDS[0]) & (across < HOLDS[1]) & (long.seen(known) > 0.6 * STILL_S * rate)
+    leaves = beside | along & holds | (out > LINE) & np.isin(role, ["referee", ""])
+    linesman = leaves & along & ((role == "referee") & (beyond[:, 1] < WALK) | holds & (moved > RUNS))
+    role[leaves] = "outside"
+    role[linesman] = "referee"
     role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
-    role[(clear < SHADOW) & (_hue(looks, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"])] = "nobody"
+    role[(clear < SHADOW) & (_hue(looks, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"]) & ~linesman] = "nobody"
     chance = who[:, [A, B]] + who[:, [KEEPER_A, KEEPER_B]]
     deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
     guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
@@ -195,6 +206,12 @@ class _Around:
             share = np.minimum(number, most) / number
             for k in range(values.shape[1]):
                 out[self.order, k] = self._sum(np.where(there, values[self.order, k], 0)) * share
+        return out
+
+    def seen(self, there):
+        """In how many of these images `there` holds for the same person."""
+        out = np.empty(len(there))
+        out[self.order] = self._sum(there[self.order])
         return out
 
     def _sum(self, values):

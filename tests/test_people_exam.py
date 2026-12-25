@@ -61,6 +61,8 @@ def test_the_count_does_not_depend_on_which_team_is_called_a():
         assert (c["player"]["n"], c["player"]["right"], c["player"]["wrong"], c["player"]["other"]) == (5, 3, 1, 1)
         assert c["keeper"]["role"] == c["keeper"]["right"] == c["referee"]["in a team"] == 1
         assert c["referee"]["role"] == c["outside"]["in a team"] == 0 and c["outside"]["role"] == c["thing"]["role"] == 1
+    linesman = count([(np.array(["outside", "player"]), np.array([-1, 0]))], [(np.array(["referee", "player"]), np.array([-1, 0]), 0)])
+    assert linesman["outside"]["role"] == 1                                     # the lists do not tell who is one
     assert table({"0850": c, "0851": c}).splitlines()[-1].split()[2:5] == ["10", "60.0", "20.0"]
 
 

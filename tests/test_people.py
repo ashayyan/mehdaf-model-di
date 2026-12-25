@@ -27,7 +27,7 @@ def match(n, a_left=lambda t: True, seed=0):
     """
     rng = np.random.default_rng(seed)
     who = [("a", "player", 0)] * 10 + [("b", "player", 1)] * 10 + [("ka", "keeper", 0), ("kb", "keeper", 1),
-           ("ref", "referee", -1), ("ref", "outside", -1), ("ref", "outside", -1), ("b", "outside", -1), ("post", "nobody", -1)]
+           ("ref", "referee", -1), ("ref", "outside", -1), ("ref", "referee", -1), ("b", "outside", -1), ("post", "nobody", -1)]
     home = np.r_[np.c_[rng.uniform(-35, 15, 10), rng.uniform(-28, 28, 10)], np.c_[rng.uniform(-15, 35, 10),
                  rng.uniform(-28, 28, 10)], [(-49, 1), (48, -1), (0, 3)]]
     fixed = np.array([(10, -37), (-20, 34.3), (-5, -38), (52.5, 3.66)])
@@ -149,6 +149,19 @@ def test_who_sits_behind_the_far_line_does_not_move():
         put([image], 0, (-20 + 40 * t / ONE, 28.5), 0.57)
     role, team = shares(images, who, people(images, [Above()] * ONE))
     assert role[[0, 1, 2, 25]].min() > 0.9 and team[[0, 1, 2, 25]].min() > 0.9, (role.round(2), team.round(2))
+
+
+def test_who_stays_at_the_far_line_is_no_player_whatever_he_wears():
+    """In the shade a linesman looks like a player in dark clothes. He runs along the line, and others there stand."""
+    images, _ = match(ONE)
+    for along, role in ((0.8, "referee"), (0, "outside")):
+        for i, (ids, boxes, looks) in enumerate(images):
+            k = int(np.flatnonzero(ids % 1000 == 24)[0])
+            x, y = -20 + 5 * np.sin(along * i / FPS), 33.2 + 0.4 * np.sin(i / 9)
+            boxes[k, :4], looks[k, :6] = np.r_[x * 10 - 5, y * 10 - 30, x * 10 + 5, y * 10], KITS["b"]
+        said = people(images, [Above()] * ONE)
+        got = [(r[ids % 1000 == 24][0], t[ids % 1000 == 24][0]) for (ids, *_), (r, t, _) in zip(images, said)]
+        assert np.mean([g == (role, -1) for g in got]) > 0.95, along
 
 
 def test_nobody_is_put_in_a_team_when_both_wear_the_same():

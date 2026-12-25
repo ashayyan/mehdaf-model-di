@@ -199,7 +199,7 @@ def count(true, said):
     for k in KINDS:
         c = out[k] = Counter(n=int((kind == k).sum()))
         for r, l, t in zip(role[kind == k], letter[kind == k], team[kind == k]):
-            c["role"] += r == k or k == "thing" and r == "nobody"
+            c["role"] += r == k or (k, r) in (("thing", "nobody"), ("outside", "referee"))      # truth() knows no linesmen
             c["right"] += t >= 0 and l == t
             c["wrong"] += t >= 0 and l == 1 - t
             c["other"] += r not in ("player", "keeper", "")
