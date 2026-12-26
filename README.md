@@ -47,17 +47,20 @@ matches, 0.32.
 
 | | First match | Second match |
 |---|---|---|
-| Players that get a box (300 pictures of each) | 92% | 97% |
-| Players put in the right team | 98% | 98% |
-| Keepers known as keepers | 94% | 98% |
-| Referee known as the referee | 96% | 67% |
-| People beside the pitch wrongly put in a team | 8% | 4% |
+| Players that get a box (300 pictures of each) | 93% | 97% |
+| Players put in the right team | 99% | 98% |
+| Keepers known as keepers | 97% | 99% |
+| Referee known as the referee | 96% | 70% |
+| People beside the pitch wrongly put in a team | 7% | 3% |
+| People beside the pitch called referee, linesmen included | 42% | 21% |
 | Pictures in which the pitch is not found | under 1% | 4% |
 | A player's place on the map is typically off by | 0.2 to 0.3 m | 0.4 m |
 
 In the second match the picture leans by about 25 degrees when the camera looks at a goal. That is where the pitch is
-lost. The referee of that match is the other weak point: one time in three the referee is put in a team. The ball could
-not be measured here, because its place is not published for these matches.
+lost. The referee of that match is the other weak point: three times in ten the referee is put in a team. New in this
+version: coaches and substitutes in dark clothes and helpers in bibs who stand near the line are often called referees
+(version 6: 7% in both matches). Some of those counted are real linesmen, whom the published places do not name. No action
+is counted for a team because of this. The ball could not be measured here, because its place is not published for these matches.
 
 **Saudi matches (SAFF+).** One clip from each of eleven matches that were kept aside: night, low sun, hard light, a worn
 brown pitch, a referee in a dark shirt. Nothing was trained on them or adjusted to them, and this version was tested on

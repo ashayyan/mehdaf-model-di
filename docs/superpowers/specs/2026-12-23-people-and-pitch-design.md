@@ -228,6 +228,12 @@ the heat of the ball was turned; how far to turn it was not chosen on them:
 | Actions, F1 within 0.5 s / 1 s | 0.532 / 0.581 | 0.553 / 0.602 |
 | - better on each of the four halves, F1 within 0.5 s | 0.504, 0.533, 0.535, 0.549 | 0.520, 0.564, 0.559, 0.567 |
 | Right team, of the actions found | 91.2% | 90.3% |
+| Players that get a box, first and second match | 92.4, 96.8% | 93.4, 96.9% |
+| Players in the right team | 98.2, 98.0% | 98.6, 98.3% |
+| Keepers called keeper | 93.6, 98.0% | 97.4, 99.2% |
+| Referee called referee | 96.1, 66.9% | 95.6, 69.8% |
+| People outside put in a team | 8.2, 4.1% | 6.8, 2.8% |
+| People outside called referee (linesmen among them) | 6.6, 6.5% | 41.9, 20.6% |
 | Simulated matches, F1 within 0.5 s / 1 s | 0.652 / 0.682 | 0.635 / 0.661 |
 
 ## Not in this work
