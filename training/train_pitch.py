@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 import torch
 
-from onball.engine import look_around
+from onball.engine import look_around, resized
 from onball.nets import Locator, PitchHead, finder
 from onball.onnx_export import export
 from onball.pitch import FLIP, POINTS, STRIDE, PitchPath, marks, points
@@ -270,7 +270,7 @@ def measure(net, video, s, runs=8, length=48):
         cameras = []
         for a in range(0, length, 8):
             images = [cap.read()[1][..., ::-1].copy() for _ in range(8)]
-            heats = net({"image": np.stack(images).transpose(0, 3, 1, 2).astype(np.float32) / 255})[3]
+            heats = net({"image": np.stack([resized(i, net.picture) for i in images]).transpose(0, 3, 1, 2).astype(np.float32) / 255})[3]
             cameras += path.add(heats, images, [a + k == 0 for k in range(8)])
         cameras += path.finish()
         off += [compare(c, s, i) for i, c in enumerate(cameras, int(start)) if c]

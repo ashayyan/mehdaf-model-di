@@ -29,10 +29,10 @@ def cells(ball, player, box, first=0):
             np.float32(np.c_[j + first, y, x, player[j, 0, y, x], box[j, :, y, x]]))
 
 
-def maps(balls, players):
-    """cells() of one image back to the outputs of the network."""
-    ball, player, box = (np.zeros(s, np.float32) for s in ((1, 1, FRAME_H // 4, FRAME_W // 4), (1, 1, FRAME_H // 8, FRAME_W // 8),
-                                                           (1, 4, FRAME_H // 8, FRAME_W // 8)))
+def maps(balls, players, size=(FRAME_W, FRAME_H)):
+    """cells() of one image back to the outputs of a network that reads pictures of this size."""
+    fine, coarse = ((-(-size[1] // n), -(-size[0] // n)) for n in (4, 8))
+    ball, player, box = (np.zeros((1, *s), np.float32) for s in ((1, *fine), (1, *coarse), (4, *coarse)))
     r, c = balls[:, 1:3].astype(int).T
     ball[0, 0, r, c] = balls[:, 3]
     r, c = players[:, 1:3].astype(int).T
@@ -49,13 +49,13 @@ def stretches(n):
 def look(locator, video, which, store):
     """Run the finder over these images of a video and keep its answers."""
     from onball import runtime
-    from onball.engine import BATCH, _tensor
+    from onball.engine import BATCH, _tensor, resized
     from training.scene import pictures
     net, out, batch = runtime.load(locator, "cpu", threads=1), [], []
 
     def run():
-        got = cells(*(o[:len(batch)] for o in net({"image": _tensor([p[..., ::-1] for _, p in batch] +
-                                                                   [batch[0][1]] * (BATCH - len(batch)))})[:3]))
+        images = [resized(p, net.picture)[..., ::-1] for _, p in batch]
+        got = cells(*(o[:len(batch)] for o in net({"image": _tensor(images + images[:1] * (BATCH - len(batch)))})[:3]))
         for rows in got:
             rows[:, 0] = np.array([i for i, _ in batch])[rows[:, 0].astype(int)]
         out.append(got)
@@ -67,17 +67,17 @@ def look(locator, video, which, store):
     if batch:
         run()
     part = store.with_suffix(".part.npz")
-    np.savez(part, ball=np.concatenate([b for b, _ in out]), player=np.concatenate([p for _, p in out]))
+    np.savez(part, ball=np.concatenate([b for b, _ in out]), player=np.concatenate([p for _, p in out]), size=net.picture)
     part.replace(store)
 
 
 def answers(store):
     """image number -> the outputs of the network for it."""
     z = np.load(store)
-    ball, player = z["ball"], z["player"]
+    ball, player, size = z["ball"], z["player"], tuple(z["size"].tolist()) if "size" in z else (FRAME_W, FRAME_H)
 
     def at(i):
-        return maps(*(rows[slice(*np.searchsorted(rows[:, 0], [i, i + 1]))] for rows in (ball, player)))
+        return maps(*(rows[slice(*np.searchsorted(rows[:, 0], [i, i + 1]))] for rows in (ball, player)), size)
     return at
 
 
