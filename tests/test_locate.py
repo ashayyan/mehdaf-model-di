@@ -264,3 +264,15 @@ def test_a_ball_high_in_the_air_is_not_a_ball_outside_the_pitch(sure):
     rise = 180 * np.sin(np.linspace(0, np.pi, 25))
     way = np.c_[np.linspace(100, 460, 100), 182 - np.r_[np.zeros(40), rise, np.zeros(35)]]
     assert (way[:, 1] < 5).any() and share_at(ball_on([Low()] * 100, [(*p, sure) for p in way]), way) == 1
+
+
+def test_everybody_gets_the_role_seen_at_the_middle_of_the_box():
+    ball, player, box, role = (np.zeros((1, c, r, w), np.float32) for c, r, w in ((1, 90, 160), (1, 45, 80), (4, 45, 80), (4, 45, 80)))
+    player[0, 0, 10, 20], player[0, 0, 30, 60] = 0.9, 0.8
+    box[0, :, 10, 20] = box[0, :, 30, 60] = 0.5, 0.5, 12, 30
+    role[0, 0], role[0, 0, 30, 60], role[0, 2, 30, 60] = 1, 0.25, 0.75
+    found = decode(ball, player, box, None, role)[0]
+    assert len(found["players"]) == 2
+    assert np.allclose(found["kinds"], [(1, 0, 0, 0), (0.25, 0, 0.75, 0)])
+    assert "kinds" not in decode(ball, player, box)[0]
+    assert decode(ball, player * 0, box, None, role)[0]["kinds"].shape == (0, 4)

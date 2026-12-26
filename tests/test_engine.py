@@ -484,3 +484,20 @@ def test_sequence_puts_the_ball_last():
 def test_engine_does_not_need_torch():
     code = "import sys, onball.engine; sys.exit('torch' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], cwd=engine.__file__.rsplit("onball", 1)[0]).returncode == 0
+
+
+def test_the_roles_that_the_finder_sees_reach_those_who_name_the_people(setup, with_pitch, monkeypatch):
+    path, models = setup
+    load, given, real = engine.load, [], engine.people
+
+    def with_roles(file, device):
+        net = load(file, device)
+        if file.stem != "locator":
+            return net
+        more = lambda x: [*net(x), np.full((len(x["image"]), 4, 45, 80), 0.25, np.float32)]
+        return type("Net", (), {"device": net.device, "__call__": lambda self, x: more(x)})()
+
+    monkeypatch.setattr(engine, "load", with_roles)
+    monkeypatch.setattr(engine, "people", lambda images, *a: given.extend(images) or real(images, *a))
+    assert analyse(path, models, device="cpu").events
+    assert len(given) == SECONDS * FPS and all(kinds.shape == (len(ids), 4) for ids, _, _, kinds in given)

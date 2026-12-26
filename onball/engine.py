@@ -145,7 +145,7 @@ class _Scan:
         self.features = [np.zeros((0, dim), np.float16)]
         self.ball = [np.zeros((0, 4))]
         self.cameras = []                              # per image: what turns pixels into metres, or None
-        self.boxes = []                                # per image: ids, boxes, and colours or, with a pitch, looks
+        self.boxes = []                                # per image: ids, boxes, colours or, with a pitch, looks, and kinds if seen
         self.holder, self.near = [], []                # per image: the track at the ball or -1, and who is near it
         self.feet, self.keepers = [], []               # per image: lowest pixel of the one at the ball, tracks of keepers
         self.numbers = {}                              # track -> number of the player
@@ -153,7 +153,7 @@ class _Scan:
 
     def add(self, images):
         ball, player, box, *heats = self.locator({"image": _tensor(images)})
-        found, cuts = decode(ball, player, box, whole=bool(heats)), []
+        found, cuts = decode(ball, player, box, *heats, whole=bool(heats)), []
         for image, f in zip(images, found):
             view = small(image)
             cuts.append(is_cut(self.last, view))
@@ -161,7 +161,8 @@ class _Scan:
                 self.tracker.reset()
             self.last = view
             ids = self.tracker.update(f["players"], image)
-            self.boxes.append((ids, f["players"], self.tracker.looks.astype(np.float32) if heats else self.tracker.colours))
+            seen = self.tracker.looks.astype(np.float32) if heats else self.tracker.colours
+            self.boxes.append((ids, f["players"], seen, *([f["kinds"]] if "kinds" in f else [])))
             if self.seen % SAMPLE_EVERY == 0:
                 self.shirts.append(self.tracker.colours)
             self.seen += 1
@@ -197,7 +198,7 @@ class _Scan:
     def _meet(self):
         """Who is at the ball in every image, and who is near it."""
         who = people(self.boxes, self.cameras) if self.pitch else [None] * self.seen
-        for (ids, boxes, colours), known, (x, y, _, valid) in zip(self.boxes, who, self.ball):
+        for (ids, boxes, colours, *_), known, (x, y, _, valid) in zip(self.boxes, who, self.ball):
             if valid and len(boxes):                   # numbered by who comes to the ball first, whoever it is, so that another
                 away = distances((x, y), boxes)[0]     # action model, or a run that goes further, gives the same names
                 for i in np.argsort(away, kind="stable")[:(away < FAR).sum()]:

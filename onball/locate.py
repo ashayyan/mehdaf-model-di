@@ -126,13 +126,24 @@ def _paint(size):
     return np.array([(long - 19, 4.3), (long - 16.5, 20.16), (long - 16.5, 7.31), (long - 5.5, 9.16), (long, 3.66), (9, 2)])
 
 
-def decode(ball, player, box, *_, whole=True):
+def decode(ball, player, box, pitch=None, role=None, *, whole=True):
     """Locator outputs for N images -> N dicts: places for the ball (x, y, conf), best first; player boxes x0,y0,x1,y1,score.
 
+    From a finder that knows roles also "kinds" (K, 4): how likely each of these players is what schema.KINDS names.
     whole=False leaves two boxes on the parts of a big player, as version 1 did: an old models folder has to give the same
     answers as ever.
     """
-    return [{"ball": _balls(b[0]), "players": _players(p[0], s, whole)} for b, p, s in zip(ball, player, box)]
+    out = [{"ball": _balls(b[0]), "players": _players(p[0], s, whole)} for b, p, s in zip(ball, player, box)]
+    for found, r in zip(out, role if role is not None else []):
+        found["kinds"] = _kinds(found["players"], r)
+    return out
+
+
+def _kinds(boxes, role):
+    """What the map of roles says in the cells where the middles of the boxes are."""
+    _, rows, columns = role.shape
+    x, y = ((boxes[:, :2] + boxes[:, 2:4]) / 2 // PLAYER_STRIDE).astype(int).T
+    return role[:, y.clip(0, rows - 1), x.clip(0, columns - 1)].T.astype(np.float32)
 
 
 class BallPath:
