@@ -505,13 +505,13 @@ def camera_path(ball, crowd, tall, size, rng):
 
 def _look(net, pictures, hints, width):
     """The finder's places for the ball in windows of this width around the hints, in pixels of the panorama."""
-    from onball.engine import BATCH, _tensor
+    from onball.engine import BATCH, _tensor, resized
     from onball.locate import decode
     high, cuts, corners = width * 9 // 16, [], []
     for img, h in zip(pictures, hints):
         x, y = np.clip(h - [width / 2, high / 2], 0, [img.shape[1] - width, img.shape[0] - high]).astype(int)
         cut = img[y:y + high, x:x + width]
-        cuts.append(cut if width == FRAME_W else cv2.resize(cut, (FRAME_W, FRAME_H), interpolation=cv2.INTER_AREA))
+        cuts.append(resized(cut, net.picture))
         corners.append((x, y))
     found = decode(*net({"image": _tensor([c[..., ::-1] for c in cuts + [cuts[-1]] * (BATCH - len(cuts))])}))
     return [np.c_[f["ball"][:, :2] * width / FRAME_W + c, f["ball"][:, 2]] for f, c in zip(found, corners)]

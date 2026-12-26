@@ -6,6 +6,7 @@ DATA and OUT as for training.soccertrack. The answers of the network are slow to
 change in onball/locate.py is measured again within seconds.
 """
 import argparse
+import hashlib
 from pathlib import Path
 
 import cv2
@@ -29,10 +30,10 @@ def cells(ball, player, box, first=0):
             np.float32(np.c_[j + first, y, x, player[j, 0, y, x], box[j, :, y, x]]))
 
 
-def maps(balls, players):
-    """cells() of one image back to the outputs of the network."""
-    ball, player, box = (np.zeros(s, np.float32) for s in ((1, 1, FRAME_H // 4, FRAME_W // 4), (1, 1, FRAME_H // 8, FRAME_W // 8),
-                                                           (1, 4, FRAME_H // 8, FRAME_W // 8)))
+def maps(balls, players, size=(FRAME_W, FRAME_H)):
+    """cells() of one image back to the outputs of a network that reads pictures of this size."""
+    fine, coarse = ((-(-size[1] // n), -(-size[0] // n)) for n in (4, 8))
+    ball, player, box = (np.zeros((1, *s), np.float32) for s in ((1, *fine), (1, *coarse), (4, *coarse)))
     r, c = balls[:, 1:3].astype(int).T
     ball[0, 0, r, c] = balls[:, 3]
     r, c = players[:, 1:3].astype(int).T
@@ -49,13 +50,13 @@ def stretches(n):
 def look(locator, video, which, store):
     """Run the finder over these images of a video and keep its answers."""
     from onball import runtime
-    from onball.engine import BATCH, _tensor
+    from onball.engine import BATCH, _tensor, resized
     from training.scene import pictures
     net, out, batch = runtime.load(locator, "cpu", threads=1), [], []
 
     def run():
-        got = cells(*(o[:len(batch)] for o in net({"image": _tensor([p[..., ::-1] for _, p in batch] +
-                                                                   [batch[0][1]] * (BATCH - len(batch)))})[:3]))
+        images = [resized(p, net.picture)[..., ::-1] for _, p in batch]
+        got = cells(*(o[:len(batch)] for o in net({"image": _tensor(images + images[:1] * (BATCH - len(batch)))})[:3]))
         for rows in got:
             rows[:, 0] = np.array([i for i, _ in batch])[rows[:, 0].astype(int)]
         out.append(got)
@@ -67,17 +68,22 @@ def look(locator, video, which, store):
     if batch:
         run()
     part = store.with_suffix(".part.npz")
-    np.savez(part, ball=np.concatenate([b for b, _ in out]), player=np.concatenate([p for _, p in out]))
+    np.savez(part, ball=np.concatenate([b for b, _ in out]), player=np.concatenate([p for _, p in out]), size=net.picture)
     part.replace(store)
+
+
+def folder(keep, locator):
+    """Where the answers of this finder are kept: what one finder said is nothing to another."""
+    return keep / hashlib.sha1(locator.read_bytes()).hexdigest()[:10]
 
 
 def answers(store):
     """image number -> the outputs of the network for it."""
     z = np.load(store)
-    ball, player = z["ball"], z["player"]
+    ball, player, size = z["ball"], z["player"], tuple(z["size"].tolist()) if "size" in z else (FRAME_W, FRAME_H)
 
     def at(i):
-        return maps(*(rows[slice(*np.searchsorted(rows[:, 0], [i, i + 1]))] for rows in (ball, player)))
+        return maps(*(rows[slice(*np.searchsorted(rows[:, 0], [i, i + 1]))] for rows in (ball, player)), size)
     return at
 
 
@@ -222,11 +228,12 @@ def main():
     ap.add_argument("--halves", nargs="+", default=["117093_1st", "117093_2nd", "132877_1st", "132877_2nd"])
     a = ap.parse_args()
     cv2.setNumThreads(1)
-    a.keep.mkdir(parents=True, exist_ok=True)
+    keep = folder(a.keep, a.locator)
+    keep.mkdir(parents=True, exist_ok=True)
     for half in a.halves:
         name = f"{number(half):04d}"
         n = len(np.load(a.out / f"found/{name}.npz")["path"])
-        store = a.keep / f"{name}.npz"
+        store = keep / f"{name}.npz"
         if not store.exists():
             look(a.locator, a.out / f"rendered/match_{name}.mp4", stretches(n).ravel(), store)
         at, where, looked = answers(store), scene(a.data, a.out, None, number(half)), stretches(n)

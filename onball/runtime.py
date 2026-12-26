@@ -28,8 +28,18 @@ class Net:
         self._session = session
         self._first = session.get_inputs()[0].name
 
+    @property
+    def picture(self):
+        """(width, height) of the pictures it reads."""
+        return tuple(self._session.get_inputs()[0].shape[:1:-1])
+
     def __call__(self, inputs):
         return self._session.run(None, inputs if isinstance(inputs, dict) else {self._first: inputs})
+
+
+def picture_size(path):
+    """(width, height) of the pictures that a model reads."""
+    return load(path, "cpu", threads=1).picture
 
 
 def load(path, device="auto", threads=None):

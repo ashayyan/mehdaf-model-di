@@ -72,7 +72,8 @@ def _suspects(player, box):
     """Every place that looks at least a little like a person: x0, y0, x1, y1, heat."""
     r, c = np.nonzero((player >= SUSPECT) & (player >= cv2.dilate(player, np.ones((3, 3), np.uint8))))
     dx, dy, w, h = box[:, r, c]
-    x, y = (c + dx) * CELL, (r + dy) * CELL
+    larger = player.shape[1] * CELL / FRAME_W                     # as in decode(): the usual pixels for every size of picture
+    x, y, w, h = (v / larger for v in ((c + dx) * CELL, (r + dy) * CELL, w, h))
     return np.stack([x - w / 2, y - h / 2, x + w / 2, y + h / 2, player[r, c]], 1).astype(float)
 
 
@@ -123,7 +124,7 @@ def teach(found, scene, i, image):
 def make(data, out, into, half, locator):
     """Write the pictures of one half. Returns how many there are, how many show the ball, and how many boxes."""
     from onball import runtime
-    from onball.engine import BATCH, _tensor
+    from onball.engine import BATCH, _tensor, resized
     from training.scene import Scene, pictures
     name, net = f"{number(half):04d}", runtime.load(locator, "cpu", threads=1)
     scene, old = Scene(data, out, half), np.load(out / f"prepared/{name}.npz")
@@ -132,7 +133,7 @@ def make(data, out, into, half, locator):
     blobs, at, boxes, cares = [], [], [], []
     video = zip(which, pictures(out / f"rendered/match_{name}.mp4", which))
     while batch := [x for _, x in zip(range(BATCH), video)]:
-        images = [image[..., ::-1] for _, image in batch]
+        images = [resized(image, net.picture)[..., ::-1] for _, image in batch]
         outputs = net({"image": _tensor(images + images[:1] * (BATCH - len(images)))})
         for k, (i, image) in enumerate(batch):
             known = teach([o[k:k + 1] for o in outputs], scene, i, image)

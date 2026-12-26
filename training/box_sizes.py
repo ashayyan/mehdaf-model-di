@@ -14,7 +14,9 @@ import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment, minimize
 
+from onball.engine import resized
 from onball.locate import decode
+from onball.schema import FRAME_W
 from training.train_locator import Pictures
 from training.train_pitch import finder
 
@@ -40,6 +42,7 @@ def pairs(net, pictures, names):
             high, wide = img.shape[:2]
             real = boxes[np.isfinite(boxes).all(1)]
             real = real[(real[:, :2] > EDGE).all(1) & (real[:, 2] < wide - EDGE - 1) & (real[:, 3] < high - EDGE - 1)]
+            img = resized(img, net.size)                           # decode() gives the usual pixels again
             with torch.no_grad():
                 said = [o.numpy() for o in net(torch.from_numpy(img[..., ::-1].transpose(2, 0, 1)[None].copy()).float() / 255)[:3]]
             found = decode(*said)[0]["players"]
@@ -64,8 +67,9 @@ def correct(state, sizes):
     """The weights of the finder with another last layer. sizes: what pairs() gave."""
     state = {k: v.clone() for k, v in state.items()}
     weight, bias = state["player.1.weight"], state["player.1.bias"]
+    larger = int(state["frame"][0]) / FRAME_W if "frame" in state else 1       # the layer works in the pixels of the network
     for row, k in ((3, 0), (4, 1)):
-        add, times = line(*sizes[:, k].T)
+        add, times = line(*sizes[:, k].T * larger)
         weight[row] *= times
         bias[row] = bias[row] * times + add
     return state

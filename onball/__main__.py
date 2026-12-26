@@ -113,15 +113,15 @@ def _progress(done_s=None, duration_s=0.0):
 
 
 def _devices(args):
-    from .runtime import available, check
-    from .schema import FRAME_H, FRAME_W
+    from .runtime import available, check, picture_size
     model = args.models / "locator.onnx"
     if not model.is_file():
         print("\n".join(available()))
         print(f"not timed: no models in {args.models}")
         return 0
     import numpy as np
-    for row in check(model, np.zeros((1, 3, FRAME_H, FRAME_W), np.float32)):
+    width, height = picture_size(model)
+    for row in check(model, np.zeros((1, 3, height, width), np.float32)):
         time = f"{row['ms']:.1f} ms per image" if row["ms"] else "does not run"
         print(f"{row['device']:10}{time}{'' if row['agrees'] else ', not used: ' + row['error']}")
     return 0

@@ -1,7 +1,7 @@
 import numpy as np
 
 from onball.people import Known, people
-from onball.schema import FPS
+from onball.schema import FPS, KINDS
 from onball.who import RULES, near_ball, who_acts
 
 KITS = {"a": (90, 0, -5, 85, 0, -3), "b": (45, 12, -48, 45, 5, -35), "ka": (50, 50, 20, 50, 30, 20),
@@ -317,3 +317,55 @@ def test_a_faint_post_in_the_colours_of_a_keeper_is_a_post():
     put(images, 21, (48, -1), 0.62), put(images, 26, (52.5, 3.66), 0.42)
     role, team = shares(images, who, people(images, [Above()] * ONE))
     assert role[[21, 26]].min() > 0.9 and team[[21, 26]].min() > 0.9, (role.round(2), team.round(2))
+
+
+def seen_as(images, who, sure=0.7):
+    """The same images from a finder that sees roles: so sure of the right one, whatever people wear and wherever they are."""
+    names = [r if r in KINDS else "outside" for _, r, _ in who]
+    share = np.full((len(who), 4), (1 - sure) / 3, np.float32)
+    share[np.arange(len(who)), [KINDS.index(r) for r in names]] = sure
+    return [(ids, boxes, looks, share[ids % 1000]) for ids, boxes, looks in images]
+
+
+def test_a_finder_that_cannot_tell_the_roles_changes_nothing():
+    images, who = match(ONE)
+    pitch = [Above()] * ONE
+    for plain, more in zip(people(images, pitch), people(seen_as(images, who, 0.25), pitch)):
+        for x, y in zip(plain, more):
+            np.testing.assert_array_equal(x, y) if x.dtype.kind != "f" else np.testing.assert_allclose(x, y, atol=1e-5)
+
+
+def test_seen_roles_tell_who_is_who_where_the_pitch_is_not_known():
+    images, who = match(ONE)
+    role, _ = shares(images, who, people(seen_as(images, who, 0.9)))
+    assert role[:22].min() > 0.95 and role[22] > 0.95 and role[23] > 0.95 and role[25] > 0.95
+
+
+def test_a_keeper_in_the_colours_of_the_other_team_is_seen(monkeypatch):
+    monkeypatch.setitem(KITS, "ka", KITS["b"])
+    images, who = match(ONE)
+    pitch = [Above()] * ONE
+    blind, _ = shares(images, who, people(images, pitch))
+    role, _ = shares(images, who, people(seen_as(images, who, 0.9), pitch))
+    assert blind[20] < 0.5 and role[20] > 0.95 and role[:20].min() > 0.95
+
+
+def test_players_are_seen_even_if_both_teams_look_the_same(monkeypatch):
+    monkeypatch.setitem(KITS, "b", KITS["a"])
+    images, who = match(ONE)
+    pitch = [Above()] * ONE
+    blind = np.concatenate([r[ids % 1000 < 20] for (ids, *_), (r, _, _) in zip(images, people(images, pitch))])
+    said = people(seen_as(images, who, 0.9), pitch)
+    role = np.concatenate([r[ids % 1000 < 20] for (ids, *_), (r, _, _) in zip(images, said)])
+    team = np.concatenate([t[ids % 1000 < 20] for (ids, *_), (_, t, _) in zip(images, said)])
+    assert (blind == "").mean() > 0.9 and (role == "player").mean() > 0.95 and (team == -1).mean() > 0.95
+    keepers = np.concatenate([t[np.isin(ids % 1000, (20, 21))] for (ids, *_), (_, t, _) in zip(images, said)])
+    assert (keepers == -1).all()                                  # nor does a goal have a team then
+
+
+def test_a_keeper_keeps_the_team_while_the_pitch_is_out_of_sight(monkeypatch):
+    monkeypatch.setitem(KITS, "ka", KITS["a"])                    # only the finder and the goal tell who that is
+    images, who = match(ONE)
+    pitch = [None if 100 <= i < 150 else Above() for i in range(ONE)]
+    _, team = shares(images, who, people(seen_as(images, who, 0.9), pitch))
+    assert team[20:22].min() > 0.95

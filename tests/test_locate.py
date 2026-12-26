@@ -264,3 +264,29 @@ def test_a_ball_high_in_the_air_is_not_a_ball_outside_the_pitch(sure):
     rise = 180 * np.sin(np.linspace(0, np.pi, 25))
     way = np.c_[np.linspace(100, 460, 100), 182 - np.r_[np.zeros(40), rise, np.zeros(35)]]
     assert (way[:, 1] < 5).any() and share_at(ball_on([Low()] * 100, [(*p, sure) for p in way]), way) == 1
+
+
+def test_everybody_gets_the_role_seen_at_the_middle_of_the_box():
+    ball, player, box, role = (np.zeros((1, c, r, w), np.float32) for c, r, w in ((1, 90, 160), (1, 45, 80), (4, 45, 80), (4, 45, 80)))
+    player[0, 0, 10, 20], player[0, 0, 30, 60] = 0.9, 0.8
+    box[0, :, 10, 20] = box[0, :, 30, 60] = 0.5, 0.5, 12, 30
+    role[0, 0], role[0, 0, 30, 60], role[0, 2, 30, 60] = 1, 0.25, 0.75
+    found = decode(ball, player, box, None, role)[0]
+    assert len(found["players"]) == 2
+    assert np.allclose(found["kinds"], [(1, 0, 0, 0), (0.25, 0, 0.75, 0)])
+    assert "kinds" not in decode(ball, player, box)[0]
+    assert decode(ball, player * 0, box, None, role)[0]["kinds"].shape == (0, 4)
+
+
+def test_a_finder_of_larger_pictures_answers_in_the_same_places():
+    """Its maps have more cells, for pictures of 960 x 540. Everything after it goes on in pixels of 640 x 360."""
+    ball, player, box, role = (np.zeros((1, c, r, w), np.float32) for c, r, w in ((1, 135, 240), (1, 68, 120), (4, 68, 120), (4, 68, 120)))
+    ball[0, 0, 45, 150] = 0.8
+    player[0, 0, 15, 30], player[0, 0, 67, 90] = 0.9, 0.6        # the last row is cut off half way by the picture
+    box[0, :, 15, 30], box[0, :, 67, 90] = (0.5, 0.25, 18, 45), (0, 0, 15, 30)
+    role[0, 0], role[0, 0, 15, 30], role[0, 1, 15, 30] = 1, 0, 1
+    found = decode(ball, player, box, None, role)[0]
+    np.testing.assert_allclose(found["ball"], [((150.5) * 4 / 1.5, 45.5 * 4 / 1.5, 0.8)], atol=1e-4)
+    x, y, u, v = 30.5 * 8 / 1.5, 15.25 * 8 / 1.5, 90 * 8 / 1.5, 67 * 8 / 1.5
+    np.testing.assert_allclose(found["players"], [[x - 6, y - 15, x + 6, y + 15, 0.9], [u - 5, v - 10, u + 5, v + 10, 0.6]], atol=1e-3)
+    assert np.allclose(found["kinds"], [(0, 1, 0, 0), (1, 0, 0, 0)])

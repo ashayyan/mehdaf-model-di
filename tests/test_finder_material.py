@@ -77,6 +77,19 @@ def test_a_picture_says_who_is_there_and_who_is_not():
     assert not care[0, 40] and not care[44, 40]                        # beyond the lines
 
 
+def test_a_finder_of_larger_pictures_says_the_same():
+    scene, image = Flat((10, 10), (-20, 5), (30, -20)), np.full((360, 640, 3), GRASS, np.uint8)
+    people = [at(10.4, 10, .7), at(-20, 5.3, .6), at(-5, -15, .6), at(60, 3.66, .5), at(20, 25, .2)]
+    large = [np.zeros(shape, np.float32) for shape in ((1, 1, 135, 240), (1, 1, 68, 120), (1, 4, 68, 120))]
+    for x0, y0, x1, y1, sure in people:
+        x, y, w, h = np.array([x0 + x1, y0 + y1, 2 * (x1 - x0), 2 * (y1 - y0)]) / 2 * 1.5
+        r, c = int(y // 8), int(x // 8)
+        large[1][0, 0, r, c], large[2][0, :, r, c] = sure, (x / 8 - c, y / 8 - r, w, h)
+    (boxes, care), (boxes_large, care_large) = (teach(found, scene, 0, image) for found in (answer(*people), large))
+    np.testing.assert_allclose(boxes_large, boxes, atol=0.01)
+    np.testing.assert_array_equal(care_large, care)
+
+
 def test_a_picture_from_a_break_is_left_out():
     found, image = answer(at(10, 10, .7)), np.full((360, 640, 3), GRASS, np.uint8)
     assert teach(found, Flat((10, 10), (20, 5), (30, -20), (0, 0)), 0, image) is None
@@ -114,10 +127,18 @@ def test_answers_of_the_network_survive_being_kept():
         np.testing.assert_allclose(a, b)
 
 
+def test_the_maps_of_a_finder_of_larger_pictures_keep_their_size():
+    outputs = [np.zeros(shape, np.float32) for shape in ((1, 1, 135, 240), (1, 1, 68, 120), (1, 4, 68, 120))]
+    outputs[0][0, 0, 130, 230], outputs[1][0, 0, 67, 119], outputs[2][0, :, 67, 119] = 0.5, 0.9, 7
+    for a, b in zip(outputs, maps(*cells(*outputs), (960, 540)), strict=True):
+        np.testing.assert_allclose(a, b)
+
+
 def test_the_exam_reads_a_finder_that_marks_the_pitch_too(tmp_path, monkeypatch):
     three = answer((100, 100, 120, 160, .9))
     for more in ([], [np.ones((1, 51, 45, 80), np.float32)]):
         net = lambda x: [np.repeat(o, len(x["image"]), 0) for o in [*three, *more]]
+        net.picture = 640, 360
         monkeypatch.setattr("onball.runtime.load", lambda *a, **k: net)
         monkeypatch.setattr("training.scene.pictures", lambda video, which: (np.zeros((360, 640, 3), np.uint8) for _ in which))
         look("locator.onnx", "video", np.arange(20, 30), tmp_path / "0850.npz")

@@ -23,68 +23,74 @@ second). Earlier versions were measured on them too:
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 77% | 74% | 1282 |
-| Carry | 49% | 53% | 326 |
-| Interception | 27% | 10% | 128 |
-| Tackle | 26% | 19% | 92 |
-| Clearance | 9% | 4% | 33 |
-| Shot | 7% | 7% | 29 |
+| Pass | 79% | 73% | 1282 |
+| Carry | 52% | 55% | 326 |
+| Interception | 30% | 12% | 128 |
+| Tackle | 27% | 20% | 92 |
+| Clearance | 12% | 9% | 33 |
+| Shot | 10% | 9% | 29 |
 | Block | 0% | 0% | 33 |
 | Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 95% | 91% | 64% |
-| Short, medium or long | 66% | 69% | 52% |
-| Did it work | 93% | 84% | 86% |
+| Which team | 95% | 90% | 64% |
+| Short, medium or long | 67% | 71% | 51% |
+| Did it work | 93% | 84% | 85% |
 | Corner, throw-in, free kick or open play | 97% | 96% | 94% |
 
 The last two are hardly better than always giving the most common answer. Asked for the right action within half a
-second, the model scores 0.53 (F1); the version before it scored 0.50, and the first one, which had only seen simulated
+second, the model scores 0.55 (F1); the version before it scored 0.53, and the first one, which had only seen simulated
 matches, 0.32.
 
 **Who is who, and where.** The same two matches, one picture in ten of all 100 minutes:
 
 | | First match | Second match |
 |---|---|---|
-| Players that get a box (300 pictures of each) | 92% | 97% |
-| Players put in the right team | 98% | 98% |
-| Keepers known as keepers | 94% | 98% |
-| Referee known as the referee | 96% | 67% |
-| People beside the pitch wrongly put in a team | 8% | 4% |
+| Players that get a box (300 pictures of each) | 93% | 97% |
+| Players put in the right team | 99% | 98% |
+| Keepers known as keepers | 97% | 99% |
+| Referee known as the referee | 96% | 70% |
+| People beside the pitch wrongly put in a team | 7% | 3% |
+| People beside the pitch called referee, linesmen included | 42% | 21% |
 | Pictures in which the pitch is not found | under 1% | 4% |
 | A player's place on the map is typically off by | 0.2 to 0.3 m | 0.4 m |
 
 In the second match the picture leans by about 25 degrees when the camera looks at a goal. That is where the pitch is
-lost. The referee of that match is the other weak point: one time in three the referee is put in a team. The ball could
-not be measured here, because its place is not published for these matches.
+lost. The referee of that match is the other weak point: three times in ten the referee is put in a team. New in this
+version: coaches and substitutes in dark clothes and helpers in bibs who stand near the line are often called referees
+(version 6: 7% in both matches). Some of those counted are real linesmen, whom the published places do not name. No action
+is counted for a team because of this. The ball could not be measured here, because its place is not published for these matches.
 
-**Saudi matches (SAFF+).** One clip from each of six matches that were kept aside: nothing was trained on them or adjusted
-to them, and this version was tested on them once. People and ball were marked by a stronger, slower network and
-corrected by eye:
+**Saudi matches (SAFF+).** One clip from each of eleven matches that were kept aside: night, low sun, hard light, a worn
+brown pitch, a referee in a dark shirt. Nothing was trained on them or adjusted to them, and this version was tested on
+them once. People and ball were marked by a stronger, slower network and corrected by eye:
 
-| Still pictures | Version 5 | This version |
+| Still pictures | Version 6 | This version |
 |---|---|---|
-| People that get a box, those beside the pitch included | 80% | 87% |
-| Boxes around nobody, for each picture | 2.3 | 2.3 |
-| The first guess for the ball is right | 64% | 80% |
+| People that get a box, those beside the pitch included | 91% | 93% |
+| The smallest of them | 77% | 82% |
+| Boxes around nobody, for each picture | 1.8 | 0.9 |
+| The first guess for the ball is right | 66% | 73% |
 
-| The same matches, as played | Version 5 | This version |
+| The same matches, as played | Version 6 | This version |
 |---|---|---|
-| Players that are found (of 761) | 89% | 91% |
+| Players that are found (of 1,362) | 94% | 95% |
 | Those found that are put in the right team | 98% | 99% |
-| Keepers that are found (of only 34) | 82% | 97% |
-| Those found that are called keeper | 89% | 85% |
-| Those found that are put in the right team | 82% | 73% |
-| Referees and linesmen that are found (of 91) | 95% | 100% |
-| Those found that are called referee | 71% | 74% |
-| People beside the pitch that are found (of 162) | 49% | 74% |
-| Those found that are wrongly called players | 34% | 28% |
-| Pictures in which the pitch is found | 91% | 98% |
+| Keepers that are found (of only 54) | 91% | 91% |
+| Those found that are called keeper | 86% | 98% |
+| Those found that are put in the right team | 90% | 98% |
+| Referees and linesmen that are found (of 156) | 90% | 94% |
+| Those found that are called referee | 71% | 96% |
+| People beside the pitch that are found (of 134) | 74% | 79% |
+| Those found that are called people beside the pitch | 69% | 86% |
+| Those found that are wrongly called players | 12% | 4% |
+| Pictures in which the pitch is found and less than 1 m off | 96% | 97% |
 
-What still goes wrong most: people beside the pitch who are called players, keepers in the wrong team, and players who hide
-each other. From match to match the people found range from 78% to 94%, and in one match there are 6 boxes around nobody in
-each picture. The actions were not measured on Saudi matches yet.
+What still goes wrong most: the ball, players who stand close together (68% of those in a tight group are found), and people
+beside the pitch who get no box. From match to match the people found range from 87% to 97%. In one match with a high, far
+camera no keeper was found at all in the five pictures that show one, and in another the pitch was right in only 70% of the
+pictures. Rain and fog were not tested. The actions were not measured on Saudi matches yet.
 
 Three limits of these measurements:
 
@@ -93,14 +99,15 @@ Three limits of these measurements:
 - The actions were not measured in other stadiums, with other cameras or shirts. Expect less there. The app takes it that
   one camera stays in one place; a broadcast that cuts between cameras does not suit it yet.
 - It learned the actions from six real matches of the same data set, and two more set its limits. That is little: shots and
-  saves are rare in them. Only the part that finds people, ball and pitch also learned from 40 short Saudi clips.
+  saves are rare in them. Only the part that finds people, ball and pitch also learned from 73 short Saudi clips.
 
-On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.65 within half a second, more
-than the version before (0.60) but still less than the first one (0.67), which had only learned from such matches.
+On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.64 within half a second, a little
+less than the version before (0.65) and the first one (0.67), which had only learned from such matches.
 
-Speed: on 4 processor cores without a graphics card it worked 1.7 times faster than a Saudi clip in full HD plays, so 90
-minutes take about 53. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from
-a card with those from the processor before it uses the card.
+Speed: on 4 processor cores without a graphics card it works only a little faster than a Saudi clip in full HD plays, so
+90 minutes take about 80. Version 6 needed 36 for the same: the new version looks at pictures with more than twice as many
+points. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
+those from the processor before it uses the card.
 
 ## Start on Windows
 
@@ -238,5 +245,5 @@ on videos that you may use.
 
 The networks learned from [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-v2) (Atom Scott and others,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Its videos were cut to a moving view and its labels were
-corrected and converted for this. The finder also learned from 2,442 still pictures of 40 Saudi clips that the
+corrected and converted for this. The finder also learned from 4,092 still pictures of 73 Saudi clips that the
 owner of this project provided. Those pictures are not part of this repository.

@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import sys
 import weakref
@@ -9,6 +10,7 @@ import av
 import numpy as np
 import pytest
 from onnx import TensorProto, helper, numpy_helper, save
+from onnx import load as onnx_load
 
 from onball import engine
 from onball.engine import analyse, holder, sequence
@@ -153,7 +155,7 @@ def with_pitch(setup, monkeypatch):
         if file.stem != "locator":
             return net
         more = lambda x: [*net(x), np.zeros(((len(x["image"]) + EVERY - 1) // EVERY, POINTS, 45, 80), np.float32)]
-        return type("Net", (), {"device": net.device, "__call__": lambda self, x: more(x)})()
+        return type("Net", (), {"device": net.device, "picture": net.picture, "__call__": lambda self, x: more(x)})()
 
     class Path:
         """Answers three images late, as the real one may."""
@@ -320,8 +322,8 @@ def test_a_video_that_breaks_off_does_not_replace_a_longer_cache(setup, tmp_path
     path, models = setup
     real, cache = engine.VideoReader.frames, tmp_path / "c.npz"
 
-    def frames(self):
-        yield from (f for f in real(self, end_s=2.0))
+    def frames(self, size):
+        yield from (f for f in real(self, size=size, end_s=2.0))
         self.error = "clip.mp4 can only be read up to 2.0 s of 16.0 s"
     monkeypatch.setattr(engine.VideoReader, "frames", frames)
     for before, after in ((99, 99), (25, 25), (24, 25), (0, 25)):
@@ -361,8 +363,8 @@ def test_error_of_the_reader_is_passed_on(setup, monkeypatch):
     path, models = setup
     real = engine.VideoReader.frames
 
-    def frames(self):
-        for t, image in real(self):
+    def frames(self, size):
+        for t, image in real(self, size=size):
             if t > 5:
                 self.error = "damaged near 5.0 s"
                 return
@@ -402,8 +404,8 @@ def test_images_are_not_kept(setup, monkeypatch):
     path, models = setup
     real, alive, most = engine.VideoReader.frames, set(), [0]
 
-    def frames(self):
-        for t, image in real(self):
+    def frames(self, size):
+        for t, image in real(self, size=size):
             image = image.copy()
             alive.add(id(image))
             weakref.finalize(image, alive.discard, id(image))
@@ -484,3 +486,55 @@ def test_sequence_puts_the_ball_last():
 def test_engine_does_not_need_torch():
     code = "import sys, onball.engine; sys.exit('torch' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], cwd=engine.__file__.rsplit("onball", 1)[0]).returncode == 0
+
+
+def test_the_roles_that_the_finder_sees_reach_those_who_name_the_people(setup, with_pitch, monkeypatch):
+    path, models = setup
+    load, given, real = engine.load, [], engine.people
+
+    def with_roles(file, device):
+        net = load(file, device)
+        if file.stem != "locator":
+            return net
+        more = lambda x: [*net(x), np.full((len(x["image"]), 4, 45, 80), 0.25, np.float32)]
+        return type("Net", (), {"device": net.device, "picture": net.picture, "__call__": lambda self, x: more(x)})()
+
+    monkeypatch.setattr(engine, "load", with_roles)
+    monkeypatch.setattr(engine, "people", lambda images, *a: given.extend(images) or real(images, *a))
+    assert analyse(path, models, device="cpu").events
+    assert len(given) == SECONDS * FPS and all(kinds.shape == (len(ids), 4) for ids, _, _, kinds in given)
+
+
+def asks_for_more(models, folder):
+    """The same models, but the finder wants pictures of 960 x 540 and answers with maps for these."""
+    shutil.copytree(models, folder)
+    net = onnx_load(str(models / "locator.onnx"))
+    for info, shape in ((net.graph.input[0], (3, 540, 960)), *zip(net.graph.output, ((1, 135, 240), (1, 67, 120), (4, 67, 120)))):
+        for dim, size in zip(info.type.tensor_type.shape.dim[1:], shape):
+            dim.dim_value = size
+    for value in net.graph.initializer:                 # people are half as large again in its pictures
+        if value.name == "size":
+            value.CopyFrom(numpy_helper.from_array(f32([0.5, 0.5, 36, 60]), "size"))
+    pool = next(n for n in net.graph.node if n.output[0] == "player")
+    for a in pool.attribute:
+        if a.name in ("kernel_shape", "pads"):
+            a.ints[:] = [7, 5] if a.name == "kernel_shape" else [3, 2, 3, 2]
+    save(net, str(folder / "locator.onnx"))
+    return folder
+
+
+def test_a_finder_may_ask_for_larger_pictures(setup, tmp_path, monkeypatch):
+    """It gets them, and everybody after it sees the usual ones: the same events in the same places."""
+    path, models = setup
+    usual, asked, real = analyse(path, models, device="cpu"), [], engine.VideoReader.frames
+
+    def frames(self, *args, **more):
+        for time_s, image in real(self, *args, **more):
+            asked.append(image.shape)
+            yield time_s, image
+    monkeypatch.setattr(engine.VideoReader, "frames", frames)
+    large = analyse(path, asks_for_more(models, tmp_path / "models"), device="cpu")
+    assert set(asked) == {(540, 960, 3)}
+    same = lambda a: [(e["type"], e["time_s"], e["team"], e["player"]) for e in a.events]
+    assert same(large) == same(usual)
+    np.testing.assert_allclose([(e["x"], e["y"]) for e in large.events], [(e["x"], e["y"]) for e in usual.events], atol=3)

@@ -10,6 +10,7 @@ LENGTHS = ("short", "medium", "long")
 OUTCOMES = ("goal", "saved", "blocked", "off_target")
 ROLES = ("keeper",)               # of who acts; None: an outfield player, or not known
 RESTARTS = ("kickoff", "goal_kick", "free_kick", "corner", "throw_in", "penalty")
+KINDS = ("player", "keeper", "referee", "outside")    # what the finder says somebody is, in the order of its answer
 
 HAS_LENGTH = frozenset({"pass", "clearance"})
 HAS_SUCCESS = frozenset({"pass", "carry", "tackle"})

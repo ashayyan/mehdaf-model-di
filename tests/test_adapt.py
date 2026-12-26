@@ -6,6 +6,7 @@ from contextlib import contextmanager
 
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 import av
+import cv2
 import numpy as np
 import pytest
 
@@ -13,8 +14,8 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 torch.set_num_threads(2)
 from onball import adapt  # noqa: E402
-from onball.adapt import fit_encoder, fit_locator, full  # noqa: E402
-from onball.nets import Encoder, Locator, PitchFinder, Temporal  # noqa: E402
+from onball.adapt import _other_kinds, fit_encoder, fit_locator, full  # noqa: E402
+from onball.nets import Encoder, Locator, PitchFinder, RoleFinder, Temporal  # noqa: E402
 from onball.onnx_export import export  # noqa: E402
 from onball.project import Project  # noqa: E402
 from onball.runtime import load  # noqa: E402
@@ -169,6 +170,27 @@ def test_the_pitch_is_held_while_the_ball_is_learned():
     assert moved[1.0] < 0.8 * moved[0.0]
 
 
+def test_only_another_kind_for_somebody_who_is_there_counts():
+    torch.manual_seed(0)
+    old, there = torch.randn(1, 4, 6, 8), torch.zeros(1, 1, 6, 8)
+    there[0, 0, 2, 3] = 0.9
+    elsewhere, same, other = old.clone(), old + 5, old.clone()
+    elsewhere[..., 5] += torch.randn(1, 4, 6) * 9
+    other[:, 2] += 5                                     # everybody looks more like a referee
+    far = [float(_other_kinds(now, old, there)) for now in (old, same, elsewhere, other)]
+    assert far[:3] == pytest.approx([0, 0, 0], abs=1e-5) and far[3] > 0.5
+
+
+def test_the_part_that_tells_what_people_are_stays_as_it_was():
+    torch.manual_seed(0)
+    net, rng = RoleFinder(), np.random.default_rng(0)
+    before = {k: v.clone() for k, v in net.state_dict().items()}
+    fit_locator(net, [(picture(*p), p) for p in [tuple(rng.uniform((40, 40), (600, 320))) for _ in range(4)]], steps=2)
+    after = net.state_dict()
+    assert all(torch.equal(after[k], v) for k, v in before.items() if k.startswith("role."))
+    assert not torch.equal(after["ball.1.weight"], before["ball.1.weight"]) and all(p.requires_grad for p in net.parameters())
+
+
 def test_full_training_can_be_stopped_at_any_point(small):
     calls = []
 
@@ -306,3 +328,13 @@ def test_a_missing_video_is_named_when_too_few_labels_are_left(hollow):
     os.remove(hollow["project"].videos()[0]["path"])
     with pytest.raises(ValueError, match="20.*5.*m.mp4"):
         run(hollow)
+
+
+def test_a_finder_of_larger_pictures_learns_from_the_same_marks():
+    """Marks are places in the usual picture; the pictures come in the size that the finder reads."""
+    torch.manual_seed(0)
+    net, places = Locator(frame=(960, 540)), [(100, 80), (520, 60), (300, 180), (90, 300), (560, 290)]
+    marked = [(cv2.resize(picture(*p), (960, 540), interpolation=cv2.INTER_LINEAR), p) for p in places]
+    assert adapt._balls_right(net, marked) < 0.5
+    fit_locator(net, marked, steps=20, lr=5e-3, seed=0)
+    assert adapt._balls_right(net, marked) > 0.7

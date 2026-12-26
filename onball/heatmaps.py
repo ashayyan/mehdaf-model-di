@@ -16,8 +16,8 @@ def _splat(grid, x, y, sigma):
 
 def targets(ball, boxes, size=(FRAME_W, FRAME_H)):
     """Heat maps for one image. ball is (x, y) or None, boxes is (k, 4) in pixels."""
-    w, h = size[0] // 8, size[1] // 8
-    b, p, box, on = (np.zeros(s, np.float32) for s in ((h * 2, w * 2), (h, w), (4, h, w), (h, w)))
+    w, h = -(-size[0] // 8), -(-size[1] // 8)
+    b, p, box, on = (np.zeros(s, np.float32) for s in ((-(-size[1] // 4), -(-size[0] // 4)), (h, w), (4, h, w), (h, w)))
     if ball is not None:
         _splat(b, ball[0] / 4, ball[1] / 4, 1.0)
     for x0, y0, x1, y1 in boxes:
