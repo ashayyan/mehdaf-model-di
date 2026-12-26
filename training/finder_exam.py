@@ -72,6 +72,11 @@ def look(locator, video, which, store):
     part.replace(store)
 
 
+def folder(keep, locator):
+    """Where the answers of this finder are kept: what one finder said is nothing to another."""
+    return keep / hashlib.sha1(locator.read_bytes()).hexdigest()[:10]
+
+
 def answers(store):
     """image number -> the outputs of the network for it."""
     z = np.load(store)
@@ -223,7 +228,7 @@ def main():
     ap.add_argument("--halves", nargs="+", default=["117093_1st", "117093_2nd", "132877_1st", "132877_2nd"])
     a = ap.parse_args()
     cv2.setNumThreads(1)
-    keep = a.keep / hashlib.sha1(a.locator.read_bytes()).hexdigest()[:10]      # what one finder said is nothing to another
+    keep = folder(a.keep, a.locator)
     keep.mkdir(parents=True, exist_ok=True)
     for half in a.halves:
         name = f"{number(half):04d}"
