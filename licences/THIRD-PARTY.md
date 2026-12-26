@@ -26,6 +26,6 @@ Not in the app, only used to make it. The networks were trained on these and on 
   CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>. Changes made: a moving view was cut out of the whole-pitch
   video, the ball track was refined, and the labels were corrected and converted. The other two matches were used only to
   measure the result.
-- 2,442 pictures from 40 short clips of Saudi matches, given by the owner of this project for this purpose. The clips and the
+- 4,092 pictures from 73 short clips of Saudi matches, given by the owner of this project for this purpose. The clips and the
   pictures are not part of this project's files. People and balls in them were labelled with D-FINE
   (<https://github.com/Peterande/D-FINE>, Apache-2.0), then corrected by eye. D-FINE itself is not in the app.

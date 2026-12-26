@@ -23,24 +23,24 @@ second). Earlier versions were measured on them too:
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 77% | 74% | 1282 |
-| Carry | 49% | 53% | 326 |
-| Interception | 27% | 10% | 128 |
-| Tackle | 26% | 19% | 92 |
-| Clearance | 9% | 4% | 33 |
-| Shot | 7% | 7% | 29 |
+| Pass | 79% | 73% | 1282 |
+| Carry | 52% | 55% | 326 |
+| Interception | 30% | 12% | 128 |
+| Tackle | 27% | 20% | 92 |
+| Clearance | 12% | 9% | 33 |
+| Shot | 10% | 9% | 29 |
 | Block | 0% | 0% | 33 |
 | Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 95% | 91% | 64% |
-| Short, medium or long | 66% | 69% | 52% |
-| Did it work | 93% | 84% | 86% |
+| Which team | 95% | 90% | 64% |
+| Short, medium or long | 67% | 71% | 51% |
+| Did it work | 93% | 84% | 85% |
 | Corner, throw-in, free kick or open play | 97% | 96% | 94% |
 
 The last two are hardly better than always giving the most common answer. Asked for the right action within half a
-second, the model scores 0.53 (F1); the version before it scored 0.50, and the first one, which had only seen simulated
+second, the model scores 0.55 (F1); the version before it scored 0.53, and the first one, which had only seen simulated
 matches, 0.32.
 
 **Who is who, and where.** The same two matches, one picture in ten of all 100 minutes:
@@ -242,5 +242,5 @@ on videos that you may use.
 
 The networks learned from [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-v2) (Atom Scott and others,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Its videos were cut to a moving view and its labels were
-corrected and converted for this. The finder also learned from 2,442 still pictures of 40 Saudi clips that the
+corrected and converted for this. The finder also learned from 4,092 still pictures of 73 Saudi clips that the
 owner of this project provided. Those pictures are not part of this repository.

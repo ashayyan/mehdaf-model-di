@@ -193,6 +193,13 @@ Worse: more people outside are put in a team in 0950 and 0951, and in 0950 sligh
   The pitch is still looked at in the usual size, and everything after the finder works in the usual units.
 - Trained on a rented card: two runs of 38 minutes in the usual size, their mean, then 52 minutes in the larger size. The
   shipped weights are the mean of two moments of that last run.
+- **As sure of the ball as before.** The first check on the matches from Japan showed fewer actions found than with version 6 on
+  one half (0.514 instead of 0.533), although the ball was found more often. The larger pictures had made the finder less sure
+  of the ball where it was right, and the ball path and the temporal network, which learned from the finder before, dropped
+  those places. `training/ball_heat.py` turns the logits of the ball in the last layer (1.3 times, plus 2). It was chosen on
+  0850-0853: the ball path is right in 96.5% of the images with a sure label (version 6: 96.4%, before the turn: 91.5%) and
+  wrong in 2.4% (2.7%, 1.8%). Every other answer of the finder stays the same to the last bit, and so does the order of the
+  places for the ball, so the exam below holds.
 - **Price:** the finder needs 48 ms for a picture instead of 15 on four cores. A whole match of 90 minutes takes about 80
   minutes instead of 36 on such a computer without a graphics card, both measured alone on the same clip.
 
@@ -213,11 +220,14 @@ Weakest: a clip from a high, far camera (87% of the people found, and none of th
 and many people at the side (87% found, 44% of those outside called so), and one in which the pitch is right in only 70% of the
 pictures.
 
-On the matches from Japan, looked at once with the finished version (nothing about the actions was trained anew):
+On the matches from Japan (nothing about the actions was trained anew). Two of the four halves had been looked at once before
+the heat of the ball was turned; how far to turn it was not chosen on them:
 
 | | Version 6 | Version 7 |
 |---|---|---|
-| Actions, F1 within 0.5 s / 1 s | 0.532 / 0.581 | being measured |
+| Actions, F1 within 0.5 s / 1 s | 0.532 / 0.581 | 0.553 / 0.602 |
+| - better on each of the four halves, F1 within 0.5 s | 0.504, 0.533, 0.535, 0.549 | 0.520, 0.564, 0.559, 0.567 |
+| Right team, of the actions found | 91.2% | 90.3% |
 | Simulated matches, F1 within 0.5 s / 1 s | 0.652 / 0.682 | being measured |
 
 ## Not in this work
