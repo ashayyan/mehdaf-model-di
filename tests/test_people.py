@@ -348,3 +348,14 @@ def test_a_keeper_in_the_colours_of_the_other_team_is_seen(monkeypatch):
     blind, _ = shares(images, who, people(images, pitch))
     role, _ = shares(images, who, people(seen_as(images, who, 0.9), pitch))
     assert blind[20] < 0.5 and role[20] > 0.95 and role[:20].min() > 0.95
+
+
+def test_players_are_seen_even_if_both_teams_look_the_same(monkeypatch):
+    monkeypatch.setitem(KITS, "b", KITS["a"])
+    images, who = match(ONE)
+    pitch = [Above()] * ONE
+    blind = np.concatenate([r[ids % 1000 < 20] for (ids, *_), (r, _, _) in zip(images, people(images, pitch))])
+    said = people(seen_as(images, who, 0.9), pitch)
+    role = np.concatenate([r[ids % 1000 < 20] for (ids, *_), (r, _, _) in zip(images, said)])
+    team = np.concatenate([t[ids % 1000 < 20] for (ids, *_), (_, t, _) in zip(images, said)])
+    assert (blind == "").mean() > 0.9 and (role == "player").mean() > 0.95 and (team == -1).mean() > 0.95

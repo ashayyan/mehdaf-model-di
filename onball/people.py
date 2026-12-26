@@ -49,7 +49,7 @@ SEEDS, IMAGES = 200, 2000      # clothes that are tried for those of the referee
 SEEN = 1.0                     # weight of the roles that the finder sees, beside clothes and places
 FAINTEST = 0.02                # it is never surer than this that somebody is not in a role
 OUT_SEEN, NEAR_LINE = 0.8, 4.0 # seen as outside this surely, and not farther than this inside the lines (metres), he is
-ROLE_SEEN = 0.8                # seen as keeper or referee this surely he is, in whatever clothes
+ROLE_SEEN = 0.8                # seen as keeper or referee this surely he is, in whatever clothes, and as player if they tell nothing
 IN_SEEN = 0.9                  # seen as a player this surely he is none of those beside the pitch, if not BESIDE it
 PART = 100000                  # boxes that are worked on at once, to need less memory
 A, B, KEEPER_A, KEEPER_B, REFEREE, OTHER = range(6)
@@ -119,6 +119,7 @@ def people(images, pitch=None, rate=FPS):
     kept = (eye[:, 1] > ROLE_SEEN) & (role != "keeper")                # in clothes that do not tell: his goal tells the team
     role[kept], chance[kept] = "keeper", (depth[kept] == depth[kept].min(1, keepdims=True)) * SURE
     role[(eye[:, 2] > ROLE_SEEN) & (role != "referee")] = "referee"
+    role[(eye[:, 0] > ROLE_SEEN) & (role == "")] = "player"            # of a team that is not known
     along = beyond[:, 0] < -LINE                                     # beside the pitch, not behind a goal
     holds = _keeps_out(long, exact, half) & (long.seen(known) > 0.6 * STILL_S * rate)
     holds &= (role != "player") | _keeps_out(_Around(ids, image, WAITS * STILL_S * rate), exact, half)
