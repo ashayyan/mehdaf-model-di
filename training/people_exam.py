@@ -60,6 +60,7 @@ def look(video, which, locator, store):
     if not store.exists():
         net, found = load(locator, "cpu", threads=1), []
         for image in pictures(video, which):
+            image = engine.resized(image, net.picture)
             found.append(decode(*net({"image": image.transpose(2, 0, 1)[None].astype(np.float32) / 255}))[0]["players"])
         store.parent.mkdir(parents=True, exist_ok=True)
         np.savez(store, boxes=np.concatenate(found), count=[len(f) for f in found])
@@ -166,7 +167,7 @@ def whole(video, locator, store):
         net = load(locator, "cpu", threads=1)
         scan = engine._Scan(net, lambda x: [np.zeros((len(x["crop"]), 1))], 1, engine.look_around(video, net))
         with VideoReader(video) as v:
-            frames = v.frames()
+            frames = v.frames(size=net.picture)
             while images := [image for _, image in islice(frames, engine.BATCH)]:
                 scan.add(images)
         scan._follow(scan.pitch.finish() if scan.pitch else [])

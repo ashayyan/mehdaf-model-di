@@ -7,13 +7,14 @@ from itertools import islice
 from pathlib import Path
 from zipfile import BadZipFile
 
+import cv2
 import numpy as np
 
 from .ground import LOOKS, learn
 from .locate import BallPath, crops, decode
 from .people import Known, people
 from .pitch import PitchPath
-from .runtime import available, best, load
+from .runtime import available, best, load, picture_size
 from .schema import (CROP, FPS, FRAME_H, FRAME_W, HAS_LENGTH, HAS_RESTART, HAS_SUCCESS, HAS_TARGET, LENGTHS,
                      OVER_H, OVER_W, RESTARTS, new_event)
 from .spot import pick
@@ -55,13 +56,14 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
     meta = json.loads((models / "meta.json").read_text(encoding="utf-8"))
     devices = device if isinstance(device, dict) else dict.fromkeys(("locator", "encoder", "temporal"), device)
     with VideoReader(path) as video:
-        locator = _load(models / "locator.onnx", devices["locator"], image=(BATCH, 3, FRAME_H, FRAME_W))
+        width, height = picture_size(models / "locator.onnx")
+        locator = _load(models / "locator.onnx", devices["locator"], image=(BATCH, 3, height, width))
         encoder = _load(models / "encoder.onnx", devices["encoder"], crop=(BATCH, 3, CROP, CROP),
                         overview=(BATCH, 3, OVER_H, OVER_W))
         temporal = _load(models / "temporal.onnx", devices["temporal"],
                          sequence=(1, WINDOW, meta["feature_dim"] + 4))
         ground = look_around(path, locator, cancelled)
-        scan, pictures, stopped = _Scan(locator, encoder, meta["feature_dim"], ground), video.frames(), False
+        scan, pictures, stopped = _Scan(locator, encoder, meta["feature_dim"], ground), video.frames(size=(width, height)), False
         while True:
             stopped = bool(cancelled and cancelled())
             if stopped:
@@ -110,12 +112,17 @@ def look_around(path, locator, cancelled=None):
         for k in range(count):
             if cancelled and cancelled():
                 return None
-            for _, image in video.strip((k + 0.5) / count * video.duration_s, 1, size=(FRAME_W, FRAME_H)):
+            for _, image in video.strip((k + 0.5) / count * video.duration_s, 1, size=locator.picture):
                 _, _, _, *heats = locator({"image": _tensor([image])})
                 if not heats:
                     return None                        # this finder does not see the pitch
-                looks.append((heats[0][0], image))
+                looks.append((heats[0][0], resized(image)))
     return learn(looks)
+
+
+def resized(image, size=(FRAME_W, FRAME_H)):
+    """A picture in this size, or else in the one in which everybody but the finder works."""
+    return image if image.shape[1::-1] == size else cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
 
 def _tensor(images):
@@ -152,7 +159,9 @@ class _Scan:
         self.shirts = [np.zeros((0, 3))]               # None if `near` has the chances of both teams, not shirt colours
 
     def add(self, images):
+        """images: the next ones, in the size that the finder reads."""
         ball, player, box, *heats = self.locator({"image": _tensor(images)})
+        images = [resized(image) for image in images]
         found, cuts = decode(ball, player, box, *heats, whole=bool(heats)), []
         for image, f in zip(images, found):
             view = small(image)

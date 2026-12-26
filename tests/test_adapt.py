@@ -6,6 +6,7 @@ from contextlib import contextmanager
 
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 import av
+import cv2
 import numpy as np
 import pytest
 
@@ -306,3 +307,14 @@ def test_a_missing_video_is_named_when_too_few_labels_are_left(hollow):
     os.remove(hollow["project"].videos()[0]["path"])
     with pytest.raises(ValueError, match="20.*5.*m.mp4"):
         run(hollow)
+
+
+def test_a_finder_of_larger_pictures_learns_from_the_same_marks():
+    """Marks are places in the usual picture; the pictures come in the size that the finder reads."""
+    torch.manual_seed(0)
+    rng = np.random.default_rng(0)
+    net, places = Locator(frame=(960, 540)), [tuple(rng.uniform((40, 40), (600, 320))) for _ in range(40)]
+    marked = [(cv2.resize(picture(*p), (960, 540), interpolation=cv2.INTER_LINEAR), p) for p in places]
+    assert adapt._balls_right(net, marked[30:]) < 0.5
+    fit_locator(net, marked[:30], steps=60, lr=3e-3, seed=0)
+    assert adapt._balls_right(net, marked[30:]) > 0.8

@@ -29,7 +29,7 @@ OUTSIDE, BESIDE = 1.5, (1.5, 4.5)     # beyond the lines: nothing at the first n
 FLYING = 0.4                          # and only this part of it for what does not lie still
 
 
-def _balls(heat):
+def _balls(heat, stride=BALL_STRIDE):
     """(N, 3): x, y, confidence of the best places, each put between cells by the 3x3 values around it."""
     r, c = np.nonzero((heat >= BALL_MIN) & (heat >= cv2.dilate(heat, np.ones((3, 3), np.uint8))))
     out = []
@@ -39,7 +39,7 @@ def _balls(heat):
         near = heat[r0:y + 2, c0:x + 2]
         rows, cols = np.mgrid[r0:r0 + near.shape[0], c0:c0 + near.shape[1]] + 0.5
         total = near.sum()
-        place = (cols * near).sum() / total * BALL_STRIDE, (rows * near).sum() / total * BALL_STRIDE, heat[y, x]
+        place = (cols * near).sum() / total * stride, (rows * near).sum() / total * stride, heat[y, x]
         if all(abs(place[0] - o[0]) > 2 * BALL_STRIDE or abs(place[1] - o[1]) > 2 * BALL_STRIDE for o in out):
             out.append(place)
             if len(out) == BALLS:
@@ -47,14 +47,14 @@ def _balls(heat):
     return np.array(out, float).reshape(-1, 3)
 
 
-def _players(heat, box, whole):
+def _players(heat, box, whole, larger=1.0):
     same, big = (SAME_PLAYER, BIG) if whole else (SAME_BEFORE, np.inf)
     peak = (heat >= PLAYER_MIN) & (heat >= cv2.dilate(heat, np.ones((3, 3), np.uint8)))
     r, c = np.nonzero(peak | (heat >= BESIDE_IT) if whole else peak)
     order = np.argsort(-heat[r, c], kind="stable")
     r, c = r[order], c[order]
     dx, dy, w, h = box[:, r, c]
-    x, y = (c + dx) * PLAYER_STRIDE, (r + dy) * PLAYER_STRIDE
+    x, y, w, h = (c + dx) * PLAYER_STRIDE / larger, (r + dy) * PLAYER_STRIDE / larger, w / larger, h / larger
     found = np.stack([x - w / 2, y - h / 2, x + w / 2, y + h / 2, heat[r, c]], 1).astype(np.float32)
     if whole:                         # people far away stand closer than the cells of a peak: each cell tells its own
         near = np.abs(x[:, None] - x) < APART * (w[:, None] + w) / 2
@@ -130,19 +130,22 @@ def decode(ball, player, box, pitch=None, role=None, *, whole=True):
     """Locator outputs for N images -> N dicts: places for the ball (x, y, conf), best first; player boxes x0,y0,x1,y1,score.
 
     From a finder that knows roles also "kinds" (K, 4): how likely each of these players is what schema.KINDS names.
+    A finder of larger pictures has maps with more cells; its answers are places in the usual picture all the same.
     whole=False leaves two boxes on the parts of a big player, as version 1 did: an old models folder has to give the same
     answers as ever.
     """
-    out = [{"ball": _balls(b[0]), "players": _players(p[0], s, whole)} for b, p, s in zip(ball, player, box)]
+    larger = ball.shape[-1] * BALL_STRIDE / FRAME_W
+    out = [{"ball": _balls(b[0], BALL_STRIDE / larger), "players": _players(p[0], s, whole, larger)}
+           for b, p, s in zip(ball, player, box)]
     for found, r in zip(out, role if role is not None else []):
-        found["kinds"] = _kinds(found["players"], r)
+        found["kinds"] = _kinds(found["players"], r, PLAYER_STRIDE / larger)
     return out
 
 
-def _kinds(boxes, role):
+def _kinds(boxes, role, stride):
     """What the map of roles says in the cells where the middles of the boxes are."""
     _, rows, columns = role.shape
-    x, y = ((boxes[:, :2] + boxes[:, 2:4]) / 2 // PLAYER_STRIDE).astype(int).T
+    x, y = ((boxes[:, :2] + boxes[:, 2:4]) / 2 // stride).astype(int).T
     return role[:, y.clip(0, rows - 1), x.clip(0, columns - 1)].T.astype(np.float32)
 
 

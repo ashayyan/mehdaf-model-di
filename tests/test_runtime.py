@@ -168,3 +168,11 @@ def test_broken_model_file_is_an_error_on_any_device(tmp_path):
     path.write_bytes(b"nothing")
     with pytest.raises(RuntimeError, match="bad.onnx"):
         runtime.load(path)
+
+
+def test_the_size_of_the_pictures_is_read_from_the_file(tmp_path, model):
+    shape = lambda n, s: helper.make_tensor_value_info(n, TensorProto.FLOAT, s)
+    graph = helper.make_graph([helper.make_node("Neg", ["image"], ["z"])], "g", [shape("image", ["n", 3, 540, 960])], [shape("z", ["n", 3, 540, 960])])
+    path = tmp_path / "f.onnx"
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], ir_version=9), str(path))
+    assert runtime.picture_size(path) == runtime.load(path, "cpu").picture == (960, 540)

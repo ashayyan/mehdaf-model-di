@@ -40,7 +40,10 @@ def _ramp(opt, lr, step, steps):
 
 
 def fit_locator(net, marked, steps, lr=2e-4, seed=0, on_step=None, cancelled=None, hold=1.0):
-    """marked = [(image, (x, y))]. Players, and the pitch with the weight `hold`, are held where the network saw them before."""
+    """marked = [(image, (x, y))], images in the size that the network reads and places in the usual one.
+
+    Players, and the pitch with the weight `hold`, are held where the network saw them before.
+    """
     dev, rng = device(), np.random.default_rng(seed)
     teacher = finder(net.state_dict()).to(dev).eval()
     opt = _trainable(net, dev)
@@ -56,7 +59,8 @@ def fit_locator(net, marked, steps, lr=2e-4, seed=0, on_step=None, cancelled=Non
             images.append(np.clip((image[:, ::-1] if flip else image) * gain, 0, 255).astype(np.uint8))
             balls.append((FRAME_W - 1 - x if flip else x, y))
         batch = _chw(images, dev)
-        want = torch.from_numpy(np.stack([targets(b, [])[0] for b in balls])).to(dev)
+        larger = net.size[0] / FRAME_W
+        want = torch.from_numpy(np.stack([targets((x * larger, y * larger), [], net.size)[0] for x, y in balls])).to(dev)
         with torch.no_grad():
             _, player, box, *pitch = teacher.raw(batch)
         ball, player_now, box_now, *pitch_now = net.raw(batch)
@@ -78,8 +82,10 @@ def _balls_right(net, marked):
     dev, right = device(), 0
     net.to(dev).eval()
     for image, xy in marked:
-        at = int(net(_chw([image], dev))[0].flatten().argmax())
-        right += np.hypot(at % 160 * 4 + 2 - xy[0], at // 160 * 4 + 2 - xy[1]) < RIGHT_PX
+        heat = net(_chw([image], dev))[0][0, 0]
+        row, column = divmod(int(heat.flatten().argmax()), heat.shape[1])
+        cell = FRAME_W / heat.shape[1]
+        right += np.hypot((column + 0.5) * cell - xy[0], (row + 0.5) * cell - xy[1]) < RIGHT_PX
     return right / max(len(marked), 1)
 
 
@@ -189,14 +195,14 @@ def full(project, caches, models_dir, out_dir, on_progress=None, cancelled=None,
     nets = {}
     free = [round(t * FPS) < start[v] for v in videos for t, *_ in marks[v]]
     if len(free) >= MARKS_NEEDED and sum(free) >= MARKS_NEEDED / 2 and not stopped():
+        locator = finder(load_half(models / "locator.pt"))
         train, test = [], []       # marks in the part that is kept out only test the finder
         for v in videos:
             with VideoReader(paths[v]) as video:
                 for t, *xy in marks[v]:
-                    (train if round(t * FPS) < start[v] else test).append((video.at(t, (FRAME_W, FRAME_H)), xy))
+                    (train if round(t * FPS) < start[v] else test).append((video.at(t, locator.size), xy))
         if len(test) < 4:          # too few to judge by
             train, test = [p for i, p in enumerate(train) if i % 5], test + train[::5]
-        locator = finder(load_half(models / "locator.pt"))
         before = _balls_right(locator, test)
         fit_locator(locator, train, steps[0], on_step=part(0, 20), cancelled=cancelled)
         if _balls_right(locator, test) >= before:

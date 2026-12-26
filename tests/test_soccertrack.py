@@ -206,6 +206,7 @@ def test_the_finder_gets_red_green_blue(monkeypatch):
     def net(x):
         shown.append(x["image"])
         return np.zeros((8, 1, 90, 160)), np.zeros((8, 1, 45, 80)), np.zeros((8, 4, 45, 80))
+    net.picture = 640, 360
     img = np.zeros((400, 800, 3), np.uint8)
     img[..., 2] = 255                                     # red as OpenCV reads it
     soccertrack._look(net, [img], np.array([[400.0, 200.0]]), 640)

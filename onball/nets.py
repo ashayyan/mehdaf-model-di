@@ -5,10 +5,13 @@ import torch.nn.functional as F
 from torch import nn
 
 from .pitch import EVERY, POINTS
-from .schema import ACTIONS, KINDS, LENGTHS, RESTARTS
+from .schema import ACTIONS, FRAME_H, FRAME_W, KINDS, LENGTHS, RESTARTS
 
 SMALL, BIG = "mobilenetv3_small_100", "mobilenetv3_large_100"
 MEAN, STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+
+
+USUAL = FRAME_W, FRAME_H
 
 
 class _Normalise(nn.Module):
@@ -37,12 +40,18 @@ def _sep(cin, cout):
 
 
 class Locator(nn.Module):
-    """Ball heat map at 1/4 size; player centre map and boxes at 1/8 size."""
-    inputs, outputs = ("image",), ("ball", "player", "box")
-    example = ((1, 3, 360, 640),)
+    """Ball heat map at 1/4 size; player centre map and boxes at 1/8 size.
 
-    def __init__(self, width=48, weights=None, body=SMALL):
+    frame: the width and height of the pictures that it reads. Its weights tell it, unless it is the usual size.
+    """
+    inputs, outputs = ("image",), ("ball", "player", "box")
+
+    def __init__(self, width=48, weights=None, body=SMALL, frame=USUAL):
         super().__init__()
+        self.size = tuple(frame)
+        self.example = ((1, 3, *self.size[::-1]),)
+        if self.size != USUAL:
+            self.register_buffer("frame", torch.tensor(self.size))
         self.norm, self.body = _Normalise(), _backbone(weights, body)
         self.lat = nn.ModuleList(nn.Conv2d(c, width, 1) for c in self.body.feature_info.channels()[1:])
         self.mix = nn.ModuleList(_sep(width, width) for _ in range(3))
@@ -112,23 +121,31 @@ class PitchHead(nn.Module):
 class PitchFinder(Locator):
     """The finder with the points of the pitch as a fourth answer, for one of EVERY images of the batch.
 
-    The other three answers stay exactly as they are.
+    The other three answers stay exactly as they are. The pitch is always looked at in the usual size: its lines are long and
+    need no more pixels, and that is how the head has learned them.
     """
     outputs = ("ball", "player", "box", "pitch")
 
-    def __init__(self, width=48, weights=None, body=SMALL):
-        super().__init__(width, weights, body)
+    def __init__(self, width=48, weights=None, body=SMALL, frame=USUAL):
+        super().__init__(width, weights, body, frame)
         self.pitch = PitchHead(sees=self.body.feature_info.channels()[2:])
+
+    def _looks(self, image, layers):
+        """What the pitch head reads: layers of one of EVERY images, in the usual size."""
+        if image.shape[-1] == 1.5 * FRAME_W:           # three pixels become two: the mean of what each one covers
+            x = F.avg_pool2d(F.interpolate(image[::EVERY], scale_factor=2, mode="nearest"), 3)
+            return self.body(self.norm(x))[2:]
+        return [x[::EVERY] for x in layers[2:]]
 
     def raw(self, image):
         """Logits, for training."""
         layers = self.body(self.norm(image))
-        return *self._read(layers), self.pitch.raw(*(x[::EVERY] for x in layers[2:]))
+        return *self._read(layers), self.pitch.raw(*self._looks(image, layers))
 
     def forward(self, image):
         layers = self.body(self.norm(image))
         ball, player, box = self._read(layers)
-        return ball.sigmoid(), player.sigmoid(), box, self.pitch(*(x[::EVERY] for x in layers[2:]))
+        return ball.sigmoid(), player.sigmoid(), box, self.pitch(*self._looks(image, layers))
 
 
 class RoleHead(nn.Module):
@@ -171,21 +188,21 @@ class RoleFinder(PitchFinder):
     """The finder that also says what everybody is, as a fifth answer. The other four stay exactly as they are."""
     outputs = ("ball", "player", "box", "pitch", "role")
 
-    def __init__(self, width=48, weights=None, body=SMALL):
-        super().__init__(width, weights, body)
+    def __init__(self, width=48, weights=None, body=SMALL, frame=USUAL):
+        super().__init__(width, weights, body, frame)
         self.role = RoleHead(self.body.feature_info.channels()[1:])
 
     def raw(self, image):
         layers = self.body(self.norm(image))
         ball, player, box = self._read(layers)
-        pitch = self.pitch.raw(*(x[::EVERY] for x in layers[2:]))
+        pitch = self.pitch.raw(*self._looks(image, layers))
         return ball, player, box, pitch, self.role.raw(*layers[1:], player.sigmoid().detach())
 
     def forward(self, image):
         layers = self.body(self.norm(image))
         ball, player, box = self._read(layers)
         player = player.sigmoid()
-        return ball.sigmoid(), player, box, self.pitch(*(x[::EVERY] for x in layers[2:])), self.role(*layers[1:], player)
+        return ball.sigmoid(), player, box, self.pitch(*self._looks(image, layers)), self.role(*layers[1:], player)
 
 
 def backbone_of(weights):
@@ -197,7 +214,7 @@ def finder(weights):
     """The finder that these weights belong to: small or big, and what it can answer."""
     heads = {name.split(".")[0] for name in weights}
     kind = RoleFinder if "role" in heads else PitchFinder if "pitch" in heads else Locator
-    net = kind(body=backbone_of(weights))
+    net = kind(body=backbone_of(weights), frame=weights["frame"].tolist() if "frame" in weights else USUAL)
     net.load_state_dict(weights)
     return net
 

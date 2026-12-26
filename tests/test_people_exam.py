@@ -77,7 +77,7 @@ def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypa
         def __exit__(self, *_):
             pass
 
-        def frames(self):
+        def frames(self, size):
             return ((k / 12.5, np.full((360, 640, 3), (60, 120, 50), np.uint8)) for k in range(19))
 
     class Pitch:
@@ -102,6 +102,7 @@ def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypa
         player, box = np.zeros((n, 1, 45, 80), np.float32), np.full((n, 4, 45, 80), 20, np.float32)
         player[:, 0, 10, 10] = 0.9
         return [np.zeros((n, 1, 90, 160), np.float32), player, box, np.zeros((-(-n // EVERY), POINTS, 45, 80), np.float32)]
+    net.picture = 640, 360
     monkeypatch.setattr(people_exam, "load", lambda *a, **k: net)
     monkeypatch.setattr(people_exam, "VideoReader", Video)
     monkeypatch.setattr(people_exam.engine, "PitchPath", Pitch)

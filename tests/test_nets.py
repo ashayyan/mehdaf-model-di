@@ -106,3 +106,36 @@ def test_exported_model_gives_the_same_numbers(tmp_path, make, inputs):
         want = net(*[torch.from_numpy(v) for v in feed.values()])
     for g, w in zip(got, want if isinstance(want, tuple) else (want,)):
         assert np.abs(g - w.numpy()).max() < 2e-3
+
+
+def larger(net):
+    """The same finder for pictures of 960 x 540."""
+    return finder(net.state_dict() | {"frame": torch.tensor([960, 540])}).eval()
+
+
+def test_a_finder_of_larger_pictures_sees_the_pitch_at_the_usual_size():
+    """Lines need no more pixels, and the pitch head has learned them at 640 x 360."""
+    small = RoleFinder().eval()
+    big, x = larger(small), torch.rand(5, 3, 540, 960)
+    view = torch.nn.functional.adaptive_avg_pool2d(x.repeat_interleave(2, 2).repeat_interleave(2, 3), (360, 640))
+    with torch.no_grad():
+        ball, player, box, pitch, role = big(x)
+        usual = small(view)[3]
+    assert [tuple(t.shape[1:]) for t in (ball, player, box, role)] == [(1, 135, 240), (1, 68, 120), (4, 68, 120), (4, 68, 120)]
+    assert pitch.shape == usual.shape and torch.allclose(pitch, usual, atol=1e-4)
+    with torch.no_grad():
+        logits = big.raw(x)[3]
+    assert logits.shape[-1] == 45 * 80 + 1
+
+
+def test_the_weights_tell_the_size_of_the_pictures(tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    net = larger(RoleFinder())
+    again, x = finder(net.state_dict()).eval(), torch.rand(5, 3, 540, 960)
+    assert again.example == ((1, 3, 540, 960),) and Locator().example == ((1, 3, 360, 640),)
+    export(again, tmp_path / "f.onnx")
+    session = ort.InferenceSession(str(tmp_path / "f.onnx"), providers=["CPUExecutionProvider"])
+    assert session.get_inputs()[0].shape[1:] == [3, 540, 960]
+    with torch.no_grad():
+        for a, b in zip(net(x), session.run(None, {"image": x.numpy()}), strict=True):
+            assert abs(a.numpy() - b).max() < 1e-3
