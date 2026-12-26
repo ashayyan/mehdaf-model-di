@@ -32,8 +32,10 @@ EVEN_OUT = np.array([[6.42, -7.84, 1.81, -3.34, 3.76, -0.56],
                      [0, 0, 0, 0, 0, 2.75]])
 USUAL = np.array([-2.4, -1.6, -2.4, 10, 0, 0]), np.array([0.35, 0.35, 0.35, 2, 25, 15])      # ground, smallness, place
 LOOK_FINEST, LOOK_WIDEST = 0.7, 3.0            # smallest and largest spread, in units of EVEN_OUT
-LOOK_APART = 2.2                               # as APART: 16 matches had 2.3 to 9.7, half a minute of them 2.2 and more, and the
-                                               # letters of whole matches were 91% right or more; one team alone has mostly 1 to 2
+LOOK_APART = 2.0                               # as APART: 16 matches had 2.3 to 9.7, and the letters of whole matches were
+                                               # 91% right or more. Black against dark blue, half in the shade, had 2.1: of the
+                                               # letters 92% were right. One team alone has mostly 1 to 2, at times 2.6, but a
+                                               # match shows both, and without letters nobody is told from the referee
 BELIEF, LOOKS = 0.2, 200                       # how much of the usual spread stays, and how many looks the common one is worth
 STIFF = 0.05                                   # holds back how much colours shift with the light
 MOST, ENOUGH = 6000, 8                         # looks that are used, and of one player if there are many of them
