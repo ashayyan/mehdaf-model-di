@@ -143,6 +143,41 @@ versions, so they are no longer a fresh exam.
 
 Not solved: keepers, people beside the pitch near the camera, two boxes on one person, and pitches with faint lines.
 
+## Version 6: a bigger finder, trained on a graphics card
+
+28 more Saudi clips came in. 22 of them teach, 6 were set aside before anything was tried and used once, at the end. Four
+older clips (practice) decided everything below.
+
+- The finder's backbone is MobileNetV3 large instead of small: 13 MB instead of 5. The whole app needs a fifth more time.
+  People found on the practice clips: 78% before, 80% with the small backbone and the new clips, 87% with the large one.
+- Trained for 30 minutes on a rented card (`training/train_both.py --big`). The shipped weights are the mean of two
+  moments of one run.
+- Other shirts, shadows, and copies of people who hide each other (`training/vary.py`, `--vary`): no measurable gain on
+  the practice clips (86.2 to 87.3% with and without). The shipped network was trained with them.
+- The small backbone with larger pictures (960 instead of 640 columns) got worse the longer it trained: 80% after a third
+  of the time, 68% at the end. It lost the people near the camera.
+- People who stand just outside the near line for most of the time around, without walking along it, are no players,
+  whatever they wear. On the four practice halves this halves such mistakes and loses 1 of 1,480 players near that line.
+  The risk: a player who is seen only while standing still on that line, as at a throw-in, can be taken for one of them.
+
+The exam on the six clips is in the README. Players in the right team, of all marked ones: 86.7% before, 90.3% now.
+What got worse there: keepers found are called keeper less often (89 to 85%) and are more often in the wrong team, and two
+of the six clips have more boxes around nobody (4.1 to 6.3 and 1.3 to 2.3 for each picture).
+
+On 0950-0953, looked at once with the finished version (nothing about the actions was trained anew):
+
+| | Version 5 | Version 6 |
+|---|---|---|
+| Players in the right team | 97.6, 97.7, 97.3, 97.2% | 98.3, 98.2, 98.3, 97.6% |
+| Keepers known as keepers | 93, 94, 92, 98% | 92, 95, 97, 99% |
+| Referee known as referee | 89, 90, 61, 53% | 95, 97, 76, 60% |
+| People outside put in a team | 6, 5, 20, 6% | 7, 9, 5, 3% |
+| People with two boxes, per picture | 0.07, 0.05, 0.33, 0.27 | 0.07, 0.06, 0.11, 0.11 |
+| Actions, F1 within 0.5 s / 1 s | 0.495 / 0.553 | 0.532 / 0.581 |
+| Simulated matches, F1 within 0.5 s / 1 s | 0.602 / 0.631 | 0.652 / 0.682 |
+
+Worse: more people outside are put in a team in 0950 and 0951, and in 0950 slightly fewer keepers are known.
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.

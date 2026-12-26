@@ -7,7 +7,7 @@ from torch import nn
 from .pitch import EVERY, POINTS
 from .schema import ACTIONS, LENGTHS, RESTARTS
 
-BACKBONE = "mobilenetv3_small_100"
+SMALL, BIG = "mobilenetv3_small_100", "mobilenetv3_large_100"
 MEAN, STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
 
@@ -21,8 +21,8 @@ class _Normalise(nn.Module):
         return (x - self.mean) / self.std
 
 
-def _backbone(weights):
-    net = timm.create_model(BACKBONE, features_only=True)
+def _backbone(weights, body=SMALL):
+    net = timm.create_model(body, features_only=True)
     if weights:
         state = torch.load(weights, map_location="cpu", weights_only=True)
         missing = net.load_state_dict(state, strict=False).missing_keys
@@ -41,10 +41,10 @@ class Locator(nn.Module):
     inputs, outputs = ("image",), ("ball", "player", "box")
     example = ((1, 3, 360, 640),)
 
-    def __init__(self, width=48, weights=None):
+    def __init__(self, width=48, weights=None, body=SMALL):
         super().__init__()
-        self.norm, self.body = _Normalise(), _backbone(weights)
-        self.lat = nn.ModuleList(nn.Conv2d(c, width, 1) for c in (16, 24, 48, 576))
+        self.norm, self.body = _Normalise(), _backbone(weights, body)
+        self.lat = nn.ModuleList(nn.Conv2d(c, width, 1) for c in self.body.feature_info.channels()[1:])
         self.mix = nn.ModuleList(_sep(width, width) for _ in range(3))
         self.ball = nn.Sequential(_sep(width, width), nn.Conv2d(width, 1, 1))
         self.player = nn.Sequential(_sep(width, width), nn.Conv2d(width, 5, 1))
@@ -88,13 +88,14 @@ class PitchHead(nn.Module):
     What is missing to 1 is the share for "not in this picture".
     """
 
-    def __init__(self, wide=96, width=48):
+    def __init__(self, wide=96, width=48, sees=(24, 48, 576)):
         super().__init__()
-        self.lat32, self.whole = nn.Conv2d(576, wide, 1), nn.Linear(576, wide)
-        self.lat16, self.lat8 = nn.Conv2d(48, wide, 1), nn.Conv2d(24, width, 1)
+        c8, c16, c32 = sees
+        self.lat32, self.whole = nn.Conv2d(c32, wide, 1), nn.Linear(c32, wide)
+        self.lat16, self.lat8 = nn.Conv2d(c16, wide, 1), nn.Conv2d(c8, width, 1)
         self.mix16 = nn.Sequential(*[_Wider(wide, d) for d in (1, 2, 4)], nn.Conv2d(wide, width, 1))
         self.mix8 = nn.Sequential(_sep(width, width), _sep(width, width), nn.Conv2d(width, POINTS, 1))
-        self.none = nn.Linear(576, POINTS)
+        self.none = nn.Linear(c32, POINTS)
 
     def raw(self, s8, s16, s32):
         """Logits (N, POINTS, cells + 1); the last one stands for "not in this picture"."""
@@ -115,9 +116,9 @@ class PitchFinder(Locator):
     """
     outputs = ("ball", "player", "box", "pitch")
 
-    def __init__(self, width=48, weights=None):
-        super().__init__(width, weights)
-        self.pitch = PitchHead()
+    def __init__(self, width=48, weights=None, body=SMALL):
+        super().__init__(width, weights, body)
+        self.pitch = PitchHead(sees=self.body.feature_info.channels()[2:])
 
     def raw(self, image):
         """Logits, for training."""
@@ -130,9 +131,15 @@ class PitchFinder(Locator):
         return ball.sigmoid(), player.sigmoid(), box, self.pitch(*(x[::EVERY] for x in layers[2:]))
 
 
+def backbone_of(weights):
+    """SMALL or BIG: which finder these weights belong to."""
+    return SMALL if weights["lat.3.weight"].shape[1] == 576 else BIG
+
+
 def finder(weights):
-    """The finder that these weights belong to: one that sees the pitch, or one that does not."""
-    net = PitchFinder() if any(name.startswith("pitch.") for name in weights) else Locator()
+    """The finder that these weights belong to: small or big, one that sees the pitch or one that does not."""
+    kind = PitchFinder if any(name.startswith("pitch.") for name in weights) else Locator
+    net = kind(body=backbone_of(weights))
     net.load_state_dict(weights)
     return net
 

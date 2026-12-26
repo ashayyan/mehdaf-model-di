@@ -183,6 +183,17 @@ def test_who_stays_at_the_far_line_is_no_player_whatever_he_wears():
         assert np.mean([g == (role, -1) for g in got]) > 0.95, along
 
 
+def test_who_stands_just_outside_the_near_line_is_no_player_whatever_he_wears():
+    """Coaches stand there in dark clothes like a team's. A player runs along that line, or comes from the pitch and goes back."""
+    images, who = match(ONE)
+    for t, image in enumerate(images):
+        put([image], 25, (12 + 0.3 * np.sin(t / 9), -35.2), 0.8)
+        put([image], 0, (-20 + 40 * t / ONE, -34.8), 0.8)
+        put([image], 10, (-20, -34.6 + 4 * max(abs(t / FPS - 10) - 5, 0)), 0.8)
+    role, team = shares(images, who, people(images, [Above()] * ONE))
+    assert role[[0, 10, 25]].min() > 0.95 and team[[0, 10, 25]].min() > 0.95, (role.round(2), team.round(2))
+
+
 def test_nobody_is_put_in_a_team_when_both_wear_the_same():
     kits = dict(KITS)
     try:
