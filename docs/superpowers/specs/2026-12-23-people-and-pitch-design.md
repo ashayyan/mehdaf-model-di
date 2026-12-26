@@ -174,6 +174,7 @@ On 0950-0953, looked at once with the finished version (nothing about the action
 | People outside put in a team | 6, 5, 20, 6% | 7, 9, 5, 3% |
 | People with two boxes, per picture | 0.07, 0.05, 0.33, 0.27 | 0.07, 0.06, 0.11, 0.11 |
 | Actions, F1 within 0.5 s / 1 s | 0.495 / 0.553 | 0.532 / 0.581 |
+| Simulated matches, F1 within 0.5 s / 1 s | 0.602 / 0.631 | 0.652 / 0.682 |
 
 Worse: more people outside are put in a team in 0950 and 0951, and in 0950 slightly fewer keepers are known.
 
