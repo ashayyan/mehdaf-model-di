@@ -98,8 +98,8 @@ Three limits of these measurements:
 - It learned the actions from six real matches of the same data set, and two more set its limits. That is little: shots and
   saves are rare in them. Only the part that finds people, ball and pitch also learned from 73 short Saudi clips.
 
-On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.65 within half a second, more
-than the version before (0.60) but still less than the first one (0.67), which had only learned from such matches.
+On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.64 within half a second, a little
+less than the version before (0.65) and the first one (0.67), which had only learned from such matches.
 
 Speed: on 4 processor cores without a graphics card it works only a little faster than a Saudi clip in full HD plays, so
 90 minutes take about 80. Version 6 needed 36 for the same: the new version looks at pictures with more than twice as many

@@ -228,7 +228,7 @@ the heat of the ball was turned; how far to turn it was not chosen on them:
 | Actions, F1 within 0.5 s / 1 s | 0.532 / 0.581 | 0.553 / 0.602 |
 | - better on each of the four halves, F1 within 0.5 s | 0.504, 0.533, 0.535, 0.549 | 0.520, 0.564, 0.559, 0.567 |
 | Right team, of the actions found | 91.2% | 90.3% |
-| Simulated matches, F1 within 0.5 s / 1 s | 0.652 / 0.682 | being measured |
+| Simulated matches, F1 within 0.5 s / 1 s | 0.652 / 0.682 | 0.635 / 0.661 |
 
 ## Not in this work
 
