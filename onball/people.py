@@ -46,6 +46,11 @@ SELDOM = 3.0                   # logarithm: "nobody we know" is so much less lik
 FEW, WORTH = 12, 50            # looks needed to learn what a keeper or the referee wears; how many the spread of the teams is worth
 TURN = 30.0                    # metres times minutes that show that the teams have changed ends
 SEEDS, IMAGES = 200, 2000      # clothes that are tried for those of the referee, and images in which they are counted
+SEEN = 1.0                     # weight of the roles that the finder sees, beside clothes and places
+FAINTEST = 0.02                # it is never surer than this that somebody is not in a role
+OUT_SEEN, NEAR_LINE = 0.8, 4.0 # seen as outside this surely, and not farther than this inside the lines (metres), he is
+ROLE_SEEN = 0.8                # seen as keeper or referee this surely he is, in whatever clothes
+IN_SEEN = 0.9                  # seen as a player this surely he is none of those beside the pitch, if not BESIDE it
 PART = 100000                  # boxes that are worked on at once, to need less memory
 A, B, KEEPER_A, KEEPER_B, REFEREE, OTHER = range(6)
 ROLES = np.array(["player", "player", "keeper", "keeper", "referee", ""], "U8")
@@ -55,7 +60,8 @@ SHARES = np.array([0.4, 0.4, 0.1, 0.1, 0.05, 0.05], np.float32)
 def people(images, pitch=None, rate=FPS):
     """Name everybody in every image.
 
-    images: (ids, boxes (K, 5), looks (K, WIDE)) of each image; ids and looks are those of tracks.Tracker.
+    images: (ids, boxes (K, 5), looks (K, WIDE)) of each image; ids and looks are those of tracks.Tracker. From a finder that
+        sees roles also how likely each one is what schema.KINDS names (K, 4).
     pitch: for each image an object with to_metres(pixels) -> (k, 2), sure and size, or None where the pitch is not known.
     Returns for each image (roles (K,), teams (K,), chances (K, 2)). Roles are player, keeper, referee, outside, nobody, or ""
     if not known. Teams are 0 for A, 1 for B, -1 for neither or not known; chances are those of A and B.
@@ -66,6 +72,7 @@ def people(images, pitch=None, rate=FPS):
     image = np.repeat(np.arange(len(images)), count)
     ids, boxes, looks = (np.concatenate([np.reshape(i[k], shape) for i in images])
                          for k, shape in ((0, -1), (1, (-1, 5)), (2, (-1, WIDE))))
+    kinds = np.concatenate([i[3] for i in images]) if all(len(i) > 3 for i in images) else None
     around = _Around(ids, image, STEADY_S * rate)
     places, size = _places(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))
     half = np.array(size) / 2
@@ -104,21 +111,28 @@ def people(images, pitch=None, rate=FPS):
     prior = np.tile(SHARES, (len(ids), 1))
     prior[:, [KEEPER_A, KEEPER_B]] *= np.where(known[:, None], np.exp(-(np.nan_to_num(depth) / KEEPS) ** 2 / 2) * 3 + 1e-3, 1)
     prior[:, [KEEPER_A, KEEPER_B]] *= ~(post[:, None] & (depth[:, ::-1] < DEEP))         # nor is a faint box at the other goal one
+    eye = _seen(kinds, long) if kinds is not None else np.full((len(ids), 4), 0.25, np.float32)
+    prior *= np.c_[eye[:, [0, 0, 1, 1, 2]], np.full(len(ids), 0.25)] ** SEEN
     who = clothes.chances(around, prior)
     role = np.where(who.max(1) > SURE / 1.5, ROLES[who.argmax(1)], "")
+    chance = who[:, [A, B]] + who[:, [KEEPER_A, KEEPER_B]]
+    kept = (eye[:, 1] > ROLE_SEEN) & (role != "keeper")                # in clothes that do not tell: his goal tells the team
+    role[kept], chance[kept] = "keeper", (depth[kept] == depth[kept].min(1, keepdims=True)) * SURE
+    role[(eye[:, 2] > ROLE_SEEN) & (role != "referee")] = "referee"
     along = beyond[:, 0] < -LINE                                     # beside the pitch, not behind a goal
     holds = _keeps_out(long, exact, half) & (long.seen(known) > 0.6 * STILL_S * rate)
     holds &= (role != "player") | _keeps_out(_Around(ids, image, WAITS * STILL_S * rate), exact, half)
     stands = along & np.isin(role, ["player", ""]) & _stands_out(_Around(ids, image, WAITS * STILL_S * rate), exact, half, rate)
     leaves = beside | along & (holds | stands) | (out > LINE) & np.isin(role, ["referee", ""])
+    leaves &= ~((eye[:, 0] > IN_SEEN) & (out < BESIDE))
+    leaves |= (eye[:, 3] > OUT_SEEN) & ~(out < -NEAR_LINE)              # also where the pitch is not known
     sits = beside & (beyond[:, 1] < HOLDS[0]) & (moved < RUNS)          # a box so far in is of one who sits, in black too
     walks = (role == "referee") & (beyond[:, 1] < WALK) & ~sits
-    linesman = leaves & along & (walks | holds & (moved > RUNS))
+    linesman = leaves & (along & (walks | holds & (moved > RUNS)) | (eye[:, 2] > OUT_SEEN))
     role[leaves] = "outside"
     role[linesman] = "referee"
     role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
     role[(clear < SHADOW) & (_hue(looks, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"]) & ~linesman] = "nobody"
-    chance = who[:, [A, B]] + who[:, [KEEPER_A, KEEPER_B]]
     deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
     guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
     role[guess], chance[guess] = "keeper", deepest[guess] * SURE * (clothes.model.centres is not None)
@@ -134,6 +148,13 @@ class Known:
     @staticmethod
     def chances(seen):
         return np.array([0.5, 0.5]) if seen is None else np.asarray(seen, float)
+
+
+def _seen(kinds, around):
+    """What the finder takes each one for, over the images around: chances (N, 4)."""
+    out = around.mean(np.log(np.maximum(kinds, FAINTEST)))
+    out = np.exp(out - out.max(1, keepdims=True))
+    return out / out.sum(1, keepdims=True)
 
 
 def _keeps_out(around, places, half):
