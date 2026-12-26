@@ -178,6 +178,48 @@ On 0950-0953, looked at once with the finished version (nothing about the action
 
 Worse: more people outside are put in a team in 0950 and 0951, and in 0950 slightly fewer keepers are known.
 
+## Version 7: larger pictures, and a finder that sees who is who
+
+44 more Saudi clips. 33 of them teach, 11 were set aside before anything was tried and used once, at the end. Ten older clips
+(practice) decided everything below.
+
+- **Roles are learned.** The finder has a fifth answer: player, keeper, referee or outside for everybody it sees. Each person
+  is compared with the 40 likeliest people of the picture, because a referee is who wears what nobody else does. `people()`
+  weighs this together with clothes and places; an answer the finder is sure of counts whatever somebody wears. A keeper in
+  clothes that tell nothing gets the team of the nearer goal.
+- **Pictures of 960 x 540** instead of 640 x 360, with the large backbone. Before any new training the same network found
+  about 91% of the people on the practice clips instead of 87%. The training in this size added little to that, but took away
+  a third of the boxes around nobody (1.54 to 1.05 for each picture). The small backbone had got worse with larger pictures.
+  The pitch is still looked at in the usual size, and everything after the finder works in the usual units.
+- Trained on a rented card: two runs of 38 minutes in the usual size, their mean, then 52 minutes in the larger size. The
+  shipped weights are the mean of two moments of that last run.
+- **Price:** the finder needs 48 ms for a picture instead of 15 on four cores. A whole match of 90 minutes takes about 80
+  minutes instead of 36 on such a computer without a graphics card, both measured alone on the same clip.
+
+The exam on the eleven clips is in the README. By kind of match (version 6, then 7; keepers, referees and people outside: of
+those found, the share that is called so):
+
+| | People found | Keepers | Referees | Outside | First guess for the ball |
+|---|---|---|---|---|---|
+| Night (1 clip) | 92, 94% | 100, 100% | 55, 100% | 75, 100% | 57, 53% |
+| Low sun, long shadows (5) | 91, 93% | 81, 96% | 79, 94% | 63, 82% | 69, 75% |
+| Hard light, shadow of the stand (4) | 90, 92% | 87, 100% | 58, 96% | 74, 87% | 61, 73% |
+| Worn brown pitch (1) | 95, 96% | 100, 100% | 93, 100% | 75, 100% | 75, 90% |
+| Referee in a dark shirt (2) | 90, 92% | 60, 100% | 71, 90% | 55, 63% | 75, 79% |
+| People close to the near line | 90, 92% | 76, 96% | 76, 93% | 64, 75% | 65, 73% |
+| All 11 | 91, 93% | 86, 98% | 71, 96% | 69, 86% | 66, 73% |
+
+Weakest: a clip from a high, far camera (87% of the people found, and none of the 5 keepers), a clip with a referee in black
+and many people at the side (87% found, 44% of those outside called so), and one in which the pitch is right in only 70% of the
+pictures.
+
+On the matches from Japan, looked at once with the finished version (nothing about the actions was trained anew):
+
+| | Version 6 | Version 7 |
+|---|---|---|
+| Actions, F1 within 0.5 s / 1 s | 0.532 / 0.581 | being measured |
+| Simulated matches, F1 within 0.5 s / 1 s | 0.652 / 0.682 | being measured |
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.
