@@ -21,7 +21,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, IterableDataset, get_worker_info
 
-from onball.nets import BIG, PitchFinder, backbone_of
+from onball.nets import BIG, PitchFinder, backbone_of, finder
 from training import train_locator, train_pitch
 from training.train_locator import Pictures, mine
 
@@ -56,11 +56,13 @@ class Pitches(IterableDataset):
 
 
 def beginning(old, body=None):
-    """The finder to train: from the weights `old`. body makes a big one of a small one: a file with the published backbone."""
+    """The finder to train: from the weights `old`. body makes a big one of a small one: a file with the published backbone.
+
+    One that sees roles goes on too, but nothing here teaches them while the eyes change: train them again afterwards.
+    """
     if not body or backbone_of(old) == BIG:
-        net = PitchFinder(body=backbone_of(old))
-        net.load_state_dict({k: v for k, v in net.state_dict().items() if k.startswith("pitch.")} | old)
-        return net
+        fresh = PitchFinder(body=backbone_of(old)).state_dict()
+        return finder({k: v for k, v in fresh.items() if k.startswith("pitch.")} | old)
     net = PitchFinder(weights=body, body=BIG)
     own = net.state_dict()
     fits = {k: v for k, v in old.items() if k in own and own[k].shape == v.shape and not k.startswith("body.")}

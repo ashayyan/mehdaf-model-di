@@ -8,7 +8,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 torch.set_num_threads(2)
-from onball.nets import BIG, PitchFinder  # noqa: E402
+from onball.nets import BIG, PitchFinder, RoleFinder  # noqa: E402
 from onball.pitch import POINTS  # noqa: E402
 from training import train_both as t  # noqa: E402
 from training.grounds import store  # noqa: E402
@@ -89,6 +89,12 @@ def test_a_big_finder_goes_on_from_all_it_has_learned(tmp_path):
     for body in (None, tmp_path / "body.pt"):                     # what it learned is worth more than where it once began
         net = t.beginning(big, body).state_dict()
         assert net.keys() == big.keys() and all(torch.equal(net[k], v) for k, v in big.items())
+
+
+def test_a_finder_that_sees_roles_in_larger_pictures_goes_on():
+    old = RoleFinder(frame=(960, 540)).state_dict()
+    net = t.beginning(old)
+    assert net.size == (960, 540) and all(torch.equal(net.state_dict()[k], v) for k, v in old.items())
 
 
 def test_weights_that_do_not_fit_are_not_left_out_silently():

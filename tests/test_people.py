@@ -359,3 +359,13 @@ def test_players_are_seen_even_if_both_teams_look_the_same(monkeypatch):
     role = np.concatenate([r[ids % 1000 < 20] for (ids, *_), (r, _, _) in zip(images, said)])
     team = np.concatenate([t[ids % 1000 < 20] for (ids, *_), (_, t, _) in zip(images, said)])
     assert (blind == "").mean() > 0.9 and (role == "player").mean() > 0.95 and (team == -1).mean() > 0.95
+    keepers = np.concatenate([t[np.isin(ids % 1000, (20, 21))] for (ids, *_), (_, t, _) in zip(images, said)])
+    assert (keepers == -1).all()                                  # nor does a goal have a team then
+
+
+def test_a_keeper_keeps_the_team_while_the_pitch_is_out_of_sight(monkeypatch):
+    monkeypatch.setitem(KITS, "ka", KITS["a"])                    # only the finder and the goal tell who that is
+    images, who = match(ONE)
+    pitch = [None if 100 <= i < 150 else Above() for i in range(ONE)]
+    _, team = shares(images, who, people(seen_as(images, who, 0.9), pitch))
+    assert team[20:22].min() > 0.95

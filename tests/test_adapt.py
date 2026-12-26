@@ -14,8 +14,8 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 torch.set_num_threads(2)
 from onball import adapt  # noqa: E402
-from onball.adapt import fit_encoder, fit_locator, full  # noqa: E402
-from onball.nets import Encoder, Locator, PitchFinder, Temporal  # noqa: E402
+from onball.adapt import _other_kinds, fit_encoder, fit_locator, full  # noqa: E402
+from onball.nets import Encoder, Locator, PitchFinder, RoleFinder, Temporal  # noqa: E402
 from onball.onnx_export import export  # noqa: E402
 from onball.project import Project  # noqa: E402
 from onball.runtime import load  # noqa: E402
@@ -168,6 +168,27 @@ def test_the_pitch_is_held_while_the_ball_is_learned():
         fit_locator(other, marked, steps=5, lr=2e-3, seed=0, hold=hold)
         moved[hold] = float((other.eval()(x)[3].detach() - before).abs().sum())
     assert moved[1.0] < 0.8 * moved[0.0]
+
+
+def test_only_another_kind_for_somebody_who_is_there_counts():
+    torch.manual_seed(0)
+    old, there = torch.randn(1, 4, 6, 8), torch.zeros(1, 1, 6, 8)
+    there[0, 0, 2, 3] = 0.9
+    elsewhere, same, other = old.clone(), old + 5, old.clone()
+    elsewhere[..., 5] += torch.randn(1, 4, 6) * 9
+    other[:, 2] += 5                                     # everybody looks more like a referee
+    far = [float(_other_kinds(now, old, there)) for now in (old, same, elsewhere, other)]
+    assert far[:3] == pytest.approx([0, 0, 0], abs=1e-5) and far[3] > 0.5
+
+
+def test_the_part_that_tells_what_people_are_stays_as_it_was():
+    torch.manual_seed(0)
+    net, rng = RoleFinder(), np.random.default_rng(0)
+    before = {k: v.clone() for k, v in net.state_dict().items()}
+    fit_locator(net, [(picture(*p), p) for p in [tuple(rng.uniform((40, 40), (600, 320))) for _ in range(4)]], steps=2)
+    after = net.state_dict()
+    assert all(torch.equal(after[k], v) for k, v in before.items() if k.startswith("role."))
+    assert not torch.equal(after["ball.1.weight"], before["ball.1.weight"]) and all(p.requires_grad for p in net.parameters())
 
 
 def test_full_training_can_be_stopped_at_any_point(small):

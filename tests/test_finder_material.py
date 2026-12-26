@@ -77,6 +77,19 @@ def test_a_picture_says_who_is_there_and_who_is_not():
     assert not care[0, 40] and not care[44, 40]                        # beyond the lines
 
 
+def test_a_finder_of_larger_pictures_says_the_same():
+    scene, image = Flat((10, 10), (-20, 5), (30, -20)), np.full((360, 640, 3), GRASS, np.uint8)
+    people = [at(10.4, 10, .7), at(-20, 5.3, .6), at(-5, -15, .6), at(60, 3.66, .5), at(20, 25, .2)]
+    large = [np.zeros(shape, np.float32) for shape in ((1, 1, 135, 240), (1, 1, 68, 120), (1, 4, 68, 120))]
+    for x0, y0, x1, y1, sure in people:
+        x, y, w, h = np.array([x0 + x1, y0 + y1, 2 * (x1 - x0), 2 * (y1 - y0)]) / 2 * 1.5
+        r, c = int(y // 8), int(x // 8)
+        large[1][0, 0, r, c], large[2][0, :, r, c] = sure, (x / 8 - c, y / 8 - r, w, h)
+    (boxes, care), (boxes_large, care_large) = (teach(found, scene, 0, image) for found in (answer(*people), large))
+    np.testing.assert_allclose(boxes_large, boxes, atol=0.01)
+    np.testing.assert_array_equal(care_large, care)
+
+
 def test_a_picture_from_a_break_is_left_out():
     found, image = answer(at(10, 10, .7)), np.full((360, 640, 3), GRASS, np.uint8)
     assert teach(found, Flat((10, 10), (20, 5), (30, -20), (0, 0)), 0, image) is None

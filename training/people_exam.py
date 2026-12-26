@@ -56,16 +56,19 @@ def pictures(video, which):
 
 
 def look(video, which, locator, store):
-    """Boxes of the finder in these images, a list of (K, 5). Kept in the file `store`."""
+    """Boxes of the finder in these images, a list of (K, 5), and what it sees them as, (K, 4) or None. Kept in the file `store`."""
     if not store.exists():
-        net, found = load(locator, "cpu", threads=1), []
+        net, found, kinds = load(locator, "cpu", threads=1), [], []
         for image in pictures(video, which):
             image = engine.resized(image, net.picture)
-            found.append(decode(*net({"image": image.transpose(2, 0, 1)[None].astype(np.float32) / 255}))[0]["players"])
+            said = decode(*net({"image": image.transpose(2, 0, 1)[None].astype(np.float32) / 255}))[0]
+            found.append(said["players"])
+            kinds += [said["kinds"]] if "kinds" in said else []
         store.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(store, boxes=np.concatenate(found), count=[len(f) for f in found])
+        np.savez(store, boxes=np.concatenate(found), count=[len(f) for f in found], **({"kinds": np.concatenate(kinds)} if kinds else {}))
     with np.load(store) as z:
-        return np.split(z["boxes"], np.cumsum(z["count"])[:-1])
+        cuts = np.cumsum(z["count"])[:-1]
+        return np.split(z["boxes"], cuts), np.split(z["kinds"], cuts) if "kinds" in z else [None] * (len(cuts) + 1)
 
 
 def _things(feet, size, sure):
@@ -246,19 +249,21 @@ def main():
     a = ap.parse_args()
     cv2.setNumThreads(1)
     rows, code = {}, hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:10]
+    own = a.work / hashlib.sha1(a.locator.read_bytes()).hexdigest()[:10]       # what one finder saw is nothing to another
     for n in a.numbers:
         s, video = scene(a.data, a.out, None, n), a.out / f"rendered/match_{n:04d}.mp4"
         if a.whole:
             rows[f"{n:04d}"] = count(*exam_whole(s, video, a.locator, a.work))
             continue
         which = pieces(len(s.window))
-        boxes = look(video, which, a.locator, a.work / f"boxes_{n:04d}.npz")
-        seen = follow(video, which, boxes, a.work)
-        true, places = truths(s, which, boxes, a.work / f"truth_{n:04d}_{code}.npz")
+        boxes, kinds = look(video, which, a.locator, own / f"boxes_{n:04d}.npz")
+        seen = follow(video, which, boxes, own)
+        true, places = truths(s, which, boxes, own / f"truth_{n:04d}_{code}.npz")
         if a.shirts:
             said = colours_only(seen)
         else:
-            said = people([one[:3] for one in seen], cameras(places, s.size) if a.pitch == "true" else None)
+            said = people([(*one[:3], *([] if k is None else [k])) for one, k in zip(seen, kinds)],
+                          cameras(places, s.size) if a.pitch == "true" else None)
         rows[f"{n:04d}"] = count(true, said)
     print(table(rows))
 

@@ -6,6 +6,7 @@ DATA and OUT as for training.soccertrack. The answers of the network are slow to
 change in onball/locate.py is measured again within seconds.
 """
 import argparse
+import hashlib
 from pathlib import Path
 
 import cv2
@@ -222,11 +223,12 @@ def main():
     ap.add_argument("--halves", nargs="+", default=["117093_1st", "117093_2nd", "132877_1st", "132877_2nd"])
     a = ap.parse_args()
     cv2.setNumThreads(1)
-    a.keep.mkdir(parents=True, exist_ok=True)
+    keep = a.keep / hashlib.sha1(a.locator.read_bytes()).hexdigest()[:10]      # what one finder said is nothing to another
+    keep.mkdir(parents=True, exist_ok=True)
     for half in a.halves:
         name = f"{number(half):04d}"
         n = len(np.load(a.out / f"found/{name}.npz")["path"])
-        store = a.keep / f"{name}.npz"
+        store = keep / f"{name}.npz"
         if not store.exists():
             look(a.locator, a.out / f"rendered/match_{name}.mp4", stretches(n).ravel(), store)
         at, where, looked = answers(store), scene(a.data, a.out, None, number(half)), stretches(n)

@@ -117,7 +117,8 @@ def people(images, pitch=None, rate=FPS):
     role = np.where(who.max(1) > SURE / 1.5, ROLES[who.argmax(1)], "")
     chance = who[:, [A, B]] + who[:, [KEEPER_A, KEEPER_B]]
     kept = (eye[:, 1] > ROLE_SEEN) & (role != "keeper")                # in clothes that do not tell: his goal tells the team
-    role[kept], chance[kept] = "keeper", (depth[kept] == depth[kept].min(1, keepdims=True)) * SURE
+    near = long.mean(depth)[kept]                                      # also while the pitch is out of sight for a moment
+    role[kept], chance[kept] = "keeper", (near == near.min(1, keepdims=True)) * SURE * (clothes.model.centres is not None)
     role[(eye[:, 2] > ROLE_SEEN) & (role != "referee")] = "referee"
     role[(eye[:, 0] > ROLE_SEEN) & (role == "")] = "player"            # of a team that is not known
     along = beyond[:, 0] < -LINE                                     # beside the pitch, not behind a goal

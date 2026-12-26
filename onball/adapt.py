@@ -20,6 +20,7 @@ from .video import VideoReader
 
 MARKS_NEEDED = 20              # ball marks before the ball finder is trained; half of them must be free to learn from
 RIGHT_PX = 10                  # a ball found this close to the mark is right
+ROLES_HELD = 10                # times as strongly as the pitch: a person is only a few cells of the map
 SPAN = 24                      # images in a row that the encoder learns from at once
 MAX_IMAGES = 12000             # crops kept in memory for all matches together, about 1.4 GB
 
@@ -39,13 +40,21 @@ def _ramp(opt, lr, step, steps):
         g["lr"] = lr * min(1, (step + 1) / 10) * (1 - 0.95 * step / steps)
 
 
+def _other_kinds(now, old, there):
+    """How far apart two answers (N, kinds, rows, columns) are about what people are, where `there` says that they stand."""
+    apart = F.kl_div(now.log_softmax(1), old.softmax(1), reduction="none").sum(1, keepdim=True)
+    return (apart * there).sum() / there.sum()
+
+
 def fit_locator(net, marked, steps, lr=2e-4, seed=0, on_step=None, cancelled=None, hold=1.0):
     """marked = [(image, (x, y))], images in the size that the network reads and places in the usual one.
 
-    Players, and the pitch with the weight `hold`, are held where the network saw them before.
+    Players, and with the weight `hold` the pitch and what people are, stay where the network saw them before.
     """
     dev, rng = device(), np.random.default_rng(seed)
     teacher = finder(net.state_dict()).to(dev).eval()
+    if hasattr(net, "role"):                           # nothing teaches it here, so its own weights had better not move
+        net.role.requires_grad_(False)
     opt = _trainable(net, dev)
     for step in range(steps):
         if cancelled and cancelled():
@@ -67,13 +76,16 @@ def fit_locator(net, marked, steps, lr=2e-4, seed=0, on_step=None, cancelled=Non
         keep = player.sigmoid()
         value = focal(ball, want) + 20 * F.binary_cross_entropy_with_logits(player_now, keep) \
             + ((box_now - box).abs() * keep).mean()
-        for old, now in zip(pitch, pitch_now):         # none in a finder that does not see the pitch
+        for old, now in zip(pitch[:1], pitch_now[:1]):       # none in a finder that does not see the pitch
             value = value + hold * F.kl_div(now.log_softmax(2), old.softmax(2), reduction="sum") / len(old.flatten(0, 1))
+        for old, now in zip(pitch[1:], pitch_now[1:]):       # what people are, in the places where there are any
+            value = value + ROLES_HELD * hold * _other_kinds(now, old, keep)
         opt.zero_grad()
         value.backward()
         opt.step()
         if on_step:
             on_step(step + 1, steps, float(value.detach()))
+    net.requires_grad_(True)
     return net
 
 
