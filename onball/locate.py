@@ -10,6 +10,7 @@ BALL_MIN, PLAYER_MIN = 0.05, 0.3
 BALLS = 6                             # places per image that may be the ball
 MAX_PLAYERS, SAME_PLAYER = 40, 0.45   # boxes kept per image, overlap (IoU) that means one player seen twice
 BESIDE_IT, APART = 0.5, 0.5            # cells next to a peak show another player if so sure and so many people away
+SECOND = 0.5                          # so sure must be a box that only somebody who was followed until now may have
 BIG, PARTS = 44, 0.28                 # a box of so many pixels may be half a player: then this overlap means the same
 CROWD = 8                              # so many people in an image show how tall one is at each place of it
 PART, WHOLE = 0.95, 1.3                # one box over another is the same person if both are smaller than one, and together no taller
@@ -53,9 +54,7 @@ def _players(heat, box, whole, larger=1.0):
     r, c = np.nonzero(peak | (heat >= BESIDE_IT) if whole else peak)
     order = np.argsort(-heat[r, c], kind="stable")
     r, c = r[order], c[order]
-    dx, dy, w, h = box[:, r, c]
-    x, y, w, h = (c + dx) * PLAYER_STRIDE / larger, (r + dy) * PLAYER_STRIDE / larger, w / larger, h / larger
-    found = np.stack([x - w / 2, y - h / 2, x + w / 2, y + h / 2, heat[r, c]], 1).astype(np.float32)
+    (x, y, w, h), found = _boxes(heat, box, r, c, larger)
     if whole:                         # people far away stand closer than the cells of a peak: each cell tells its own
         near = np.abs(x[:, None] - x) < APART * (w[:, None] + w) / 2
         near &= np.abs(y[:, None] - y) < APART * (h[:, None] + h) / 2
@@ -76,6 +75,26 @@ def _players(heat, box, whole, larger=1.0):
             kept.append((b, b.copy()))
     kept = np.array([w for _, w in kept], np.float32).reshape(-1, 5)
     return _join(kept) if whole else kept
+
+
+def _seconds(heat, box, found, larger=1.0):
+    """Boxes of cells that _players() took for the same person as one in `found`, though they share too little with it.
+
+    Half of those who stand half behind somebody else are only found like this. But so are some who are not there."""
+    r, c = np.nonzero(heat >= SECOND)
+    boxes = _boxes(heat, box, r, c, larger)[1]
+    there = list(found)
+    for b in boxes[np.argsort(-boxes[:, 4], kind="stable")]:
+        if all(_iou(b, a) < (PARTS if max(b[3] - b[1], a[3] - a[1]) >= BIG else SAME_PLAYER) for a in there):
+            there.append(b)
+    return np.array(there[len(found):], np.float32).reshape(-1, 5)
+
+
+def _boxes(heat, box, r, c, larger):
+    """Middle and size of the person that each of these cells shows, and the box x0, y0, x1, y1, sureness."""
+    dx, dy, w, h = box[:, r, c]
+    x, y, w, h = (c + dx) * PLAYER_STRIDE / larger, (r + dy) * PLAYER_STRIDE / larger, w / larger, h / larger
+    return (x, y, w, h), np.stack([x - w / 2, y - h / 2, x + w / 2, y + h / 2, heat[r, c]], 1).astype(np.float32)
 
 
 def _tall(boxes):
@@ -126,17 +145,23 @@ def _paint(size):
     return np.array([(long - 19, 4.3), (long - 16.5, 20.16), (long - 16.5, 7.31), (long - 5.5, 9.16), (long, 3.66), (9, 2)])
 
 
-def decode(ball, player, box, pitch=None, role=None, *, whole=True):
+def decode(ball, player, box, pitch=None, role=None, *, whole=True, second=False):
     """Locator outputs for N images -> N dicts: places for the ball (x, y, conf), best first; player boxes x0,y0,x1,y1,score.
 
     From a finder that knows roles also "kinds" (K, 4): how likely each of these players is what schema.KINDS names.
     A finder of larger pictures has maps with more cells; its answers are places in the usual picture all the same.
     whole=False leaves two boxes on the parts of a big player, as version 1 did: an old models folder has to give the same
     answers as ever.
+    second=True adds, after the usual players, boxes that Tracker.update() may use for who is half hidden, and "second" (K,)
+    that tells which these are.
     """
     larger = ball.shape[-1] * BALL_STRIDE / FRAME_W
     out = [{"ball": _balls(b[0], BALL_STRIDE / larger), "players": _players(p[0], s, whole, larger)}
            for b, p, s in zip(ball, player, box)]
+    for found, p, s in zip(out, player, box) if second else []:
+        more = _seconds(p[0], s, found["players"], larger)
+        found["second"] = np.arange(len(found["players"]) + len(more)) >= len(found["players"])
+        found["players"] = np.concatenate([found["players"], more])
     for found, r in zip(out, role if role is not None else []):
         found["kinds"] = _kinds(found["players"], r, PLAYER_STRIDE / larger)
     return out

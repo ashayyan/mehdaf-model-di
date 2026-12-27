@@ -88,6 +88,34 @@ def test_two_people_just_over_half_a_width_apart_are_two():
     assert len(decode(*row)[0]["players"]) == 2
 
 
+def test_who_stands_half_behind_another_is_told_as_a_second_one():
+    """Their middles are too near for two people that a finder shows by itself. Who follows people may know better."""
+    row = crowd((17, 42, 0.86, 342, 140), (17, 43, 0.6, 348, 140), (30, 60, 0.7, 484, 244), size=(14.5, 30))
+    usual, = decode(*row)
+    found, = decode(*row, second=True)
+    assert "second" not in usual and len(usual["players"]) == 2
+    np.testing.assert_array_equal(found["players"][:2], usual["players"])
+    assert found["second"].tolist() == [False, False, True] and found["players"][2, 4] == pytest.approx(0.6)
+    assert (found["players"][2, 0] + found["players"][2, 2]) / 2 == pytest.approx(348)
+
+
+def test_another_box_of_the_same_person_is_no_second_one():
+    row = crowd((17, 42, 0.86, 342, 140), (17, 43, 0.6, 345, 141), (18, 42, 0.55, 342, 144), size=(14.5, 30))
+    assert decode(*row, second=True)[0]["second"].tolist() == [False]
+    row = crowd((17, 42, 0.86, 342, 140), (17, 43, 0.6, 350, 140), (17, 44, 0.2, 353, 140), size=(14.5, 30))
+    assert decode(*row, second=True)[0]["second"].tolist() == [False, False]      # nor is what the finder hardly sees
+    big = crowd((17, 42, 0.86, 342, 140), (20, 42, 0.6, 342, 165), size=(20, 56))      # two parts of a big one: they share a third
+    assert decode(*big, second=True)[0]["second"].tolist() == [False]
+
+
+def test_everybody_has_a_role_second_ones_too():
+    row = crowd((17, 42, 0.86, 342, 140), (17, 43, 0.6, 348, 140), size=(14.5, 30))
+    role = np.zeros((1, 4, 45, 80), np.float32)
+    role[0, 0, 17, 42] = role[0, 2, 17, 43] = 1
+    found, = decode(*row, None, role, second=True)
+    assert found["kinds"].argmax(1).tolist() == [0, 2]
+
+
 def standing(*feet):
     """Boxes for people(): whole people with their feet at these places, the taller the lower they stand."""
     return [(x - 0.2 * tall, y - tall, x + 0.2 * tall, y, 0.9) for x, y in feet for tall in [10 + y / 6]]

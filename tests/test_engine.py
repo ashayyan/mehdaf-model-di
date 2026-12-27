@@ -236,7 +236,7 @@ def test_the_parts_tell_each_other_what_they_know(monkeypatch):
             return super().add(found)
     maps = [np.zeros((8, 1, 90, 160)), np.zeros((8, 1, 45, 80)), np.zeros((8, 4, 45, 80))]
     real = engine.decode
-    monkeypatch.setattr(engine, "decode", lambda *a, whole: seen.append(whole) or real(*a, whole=whole))
+    monkeypatch.setattr(engine, "decode", lambda *a, whole, second: seen.append((whole, second)) or real(*a, whole=whole, second=second))
     monkeypatch.setattr(engine, "PitchPath", Pitch)
     monkeypatch.setattr(engine, "BallPath", Path)
     rng = np.random.default_rng(0)
@@ -248,9 +248,31 @@ def test_the_parts_tell_each_other_what_they_know(monkeypatch):
         for images in ([one] * 8, [one] * 3 + [two] * 5, [two] * 8):
             scan.add(images)
         scan.finish()
-    assert whole == [False] * 3 + [True] * 3
+    assert whole == [(False, False)] * 3 + [(True, True)] * 3
     assert [i for i, c in enumerate(cuts) if c] == [11]
     assert given[:24] == [None] * 24 and given[24:] == scan.cameras == cameras
+
+
+def test_who_is_half_hidden_keeps_his_number_and_other_second_boxes_are_dropped(monkeypatch):
+    image = np.full((360, 640, 3), GRASS, np.uint8)
+    image[160:200, 200:214], image[160:200, 224:238] = RED, BLUE
+    red, blue, again = (200, 160, 214, 200, .9), (224, 160, 238, 200, .8), (204, 160, 218, 200, .6)
+    kinds = np.eye(4, dtype=np.float32)
+
+    def found(*rows, second=0):
+        return dict(ball=np.zeros((0, 3)), players=np.float32(rows), kinds=kinds[:len(rows)],
+                    second=np.arange(len(rows)) >= len(rows) - second)
+    steps = [found(red, blue)] * 8 + [found(red, blue, second=1), found(red, again, blue, second=2)] * 4
+    monkeypatch.setattr(engine, "decode", lambda *a, **k: steps)
+    monkeypatch.setattr(engine, "PitchPath", lambda ground: SimpleNamespace(add=lambda h, i, c: [None] * len(i), finish=lambda: []))
+    maps = [np.zeros((16, 1, 90, 160)), np.zeros((16, 1, 45, 80)), np.zeros((16, 4, 45, 80)), None]
+    scan = engine._Scan(lambda x: maps, lambda x: [np.zeros((len(x["crop"]), 6))], 6)
+    scan.add([image] * 16)
+    scan.finish()
+    for t, (ids, boxes, looks, seen) in enumerate(scan.boxes):
+        assert ids.tolist() == [0, 1] and len(looks) == 2
+        np.testing.assert_allclose(boxes, [red, blue])
+        assert seen.argmax(1).tolist() == [0, 2 if t > 8 and t % 2 else 1]      # what is told of each stays with him
 
 
 def test_only_a_sure_camera_gives_a_place_and_only_near_the_pitch():

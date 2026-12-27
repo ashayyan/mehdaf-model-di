@@ -86,3 +86,42 @@ def test_cut_is_seen_and_a_pan_is_not():
     plain = np.full((360, 640, 3), GRASS, np.uint8)
     assert not is_cut(plain, plain + 4)                                # a cloud over plain grass
     assert not is_cut(None, wide[:, :640])
+
+
+def follow(steps):
+    """Ids of each update; a step is (players as for draw(), which of them are second)."""
+    tracker, out = Tracker(), []
+    for players, second in steps:
+        image, boxes = draw(players)
+        out.append(tracker.update(boxes, image, np.array(second, bool)).tolist())
+    return out
+
+
+def test_a_second_box_goes_on_with_somebody_who_was_followed():
+    """Blue walks behind red: the finder shows him in a second box only."""
+    apart = [([(300, 180, RED), (330 - t, 180, BLUE)], [False, False]) for t in range(20)]
+    behind = [([(300, 180, RED), (310 - t % 2, 180, BLUE)], [False, True]) for t in range(10)]
+    ids = follow(apart + behind)
+    assert all(i == ids[0] for i in ids) and -1 not in ids[0]
+
+
+def test_a_second_box_is_nobody_new():
+    alone = [([(300, 180, RED)], [False])] * 20
+    twice = [([(300, 180, RED), (306, 180, RED)], [False, True])] * 10
+    ids = follow(alone + twice + alone)
+    assert ids[:20] == ids[30:] and all(i == [ids[0][0], -1] for i in ids[20:30])
+
+
+def test_a_second_box_takes_nobody_who_is_far_or_was_hardly_seen():
+    both, one = [(300, 180, RED), (330, 180, BLUE)], [(300, 180, RED)]
+    for before, x in ((20, 370), (1, 330)):
+        ids = follow([(both, [False, False])] * before + [(one, [False])] * 2 + [([one[0], (x, 180, BLUE)], [False, True])])
+        assert ids[-1] == [ids[0][0], -1], (before, x)
+    ids = follow([(both, [False, False])] * 20 + [(one, [False])] * 2 + [([one[0], (332, 180, BLUE)], [False, True])])
+    assert ids[-1] == ids[0]
+
+
+def test_a_usual_box_comes_before_a_second_one():
+    both = [(300, 180, RED), (330, 180, BLUE)]
+    ids = follow([(both, [False, False])] * 20 + [([*both, (331, 181, BLUE)], [False, False, True])] * 5)
+    assert all(i == [*ids[0], -1] for i in ids[20:])
