@@ -262,17 +262,17 @@ def test_who_is_half_hidden_keeps_his_number_and_other_second_boxes_are_dropped(
     def found(*rows, second=0):
         return dict(ball=np.zeros((0, 3)), players=np.float32(rows), kinds=kinds[:len(rows)],
                     second=np.arange(len(rows)) >= len(rows) - second)
-    steps = [found(red, blue)] * 8 + [found(red, blue, second=1), found(red, again, blue, second=2)] * 4
+    steps = [found(red, blue)] * 16 + [found(red, blue, second=1), found(red, again, blue, second=2)] * 4
     monkeypatch.setattr(engine, "decode", lambda *a, **k: steps)
     monkeypatch.setattr(engine, "PitchPath", lambda ground: SimpleNamespace(add=lambda h, i, c: [None] * len(i), finish=lambda: []))
-    maps = [np.zeros((16, 1, 90, 160)), np.zeros((16, 1, 45, 80)), np.zeros((16, 4, 45, 80)), None]
+    maps = [np.zeros((24, 1, 90, 160)), np.zeros((24, 1, 45, 80)), np.zeros((24, 4, 45, 80)), None]
     scan = engine._Scan(lambda x: maps, lambda x: [np.zeros((len(x["crop"]), 6))], 6)
-    scan.add([image] * 16)
+    scan.add([image] * 24)
     scan.finish()
     for t, (ids, boxes, looks, seen) in enumerate(scan.boxes):
         assert ids.tolist() == [0, 1] and len(looks) == 2
         np.testing.assert_allclose(boxes, [red, blue])
-        assert seen.argmax(1).tolist() == [0, 2 if t > 8 and t % 2 else 1]      # what is told of each stays with him
+        assert seen.argmax(1).tolist() == [0, 2 if t > 16 and t % 2 else 1]      # what is told of each stays with him
 
 
 def test_only_a_sure_camera_gives_a_place_and_only_near_the_pitch():

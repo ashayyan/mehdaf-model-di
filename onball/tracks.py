@@ -9,7 +9,8 @@ KEEP = int(2 * FPS)            # images a lost player is remembered
 REACH, SPREAD, FAR = 1.0, 0.12, 2.5    # search distance in body heights: at once, extra per lost image, at most
 COLOUR = 55                    # weighted Lab distance beyond which it is somebody else
 MEMORY = 0.15                  # weight of the newest colour once a few have been seen
-KNOWN, NEAR = 5, 0.7           # a second box goes on only with who was seen in so many images, and is no farther off than this
+KNOWN, NEAR = 12, 0.35         # a second box goes on only with who was seen in so many images, and is no farther off than this
+                               # in body heights
 
 
 class _Track:

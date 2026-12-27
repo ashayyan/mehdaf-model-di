@@ -10,7 +10,8 @@ BALL_MIN, PLAYER_MIN = 0.05, 0.3
 BALLS = 6                             # places per image that may be the ball
 MAX_PLAYERS, SAME_PLAYER = 40, 0.45   # boxes kept per image, overlap (IoU) that means one player seen twice
 BESIDE_IT, APART = 0.5, 0.5            # cells next to a peak show another player if so sure and so many people away
-SECOND = 0.5                          # so sure must be a box that only somebody who was followed until now may have
+SECOND, OTHER = 0.4, 0.5               # a box that only somebody who was followed until now may have: at least so sure, and
+                                       # with less overlap than this with anybody else
 BIG, PARTS = 44, 0.28                 # a box of so many pixels may be half a player: then this overlap means the same
 CROWD = 8                              # so many people in an image show how tall one is at each place of it
 PART, WHOLE = 0.95, 1.3                # one box over another is the same person if both are smaller than one, and together no taller
@@ -85,7 +86,7 @@ def _seconds(heat, box, found, larger=1.0):
     boxes = _boxes(heat, box, r, c, larger)[1]
     there = list(found)
     for b in boxes[np.argsort(-boxes[:, 4], kind="stable")]:
-        if all(_iou(b, a) < (PARTS if max(b[3] - b[1], a[3] - a[1]) >= BIG else SAME_PLAYER) for a in there):
+        if all(_iou(b, a) < (PARTS if max(b[3] - b[1], a[3] - a[1]) >= BIG else OTHER) for a in there):
             there.append(b)
     return np.array(there[len(found):], np.float32).reshape(-1, 5)
 
