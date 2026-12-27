@@ -369,3 +369,42 @@ def test_a_keeper_keeps_the_team_while_the_pitch_is_out_of_sight(monkeypatch):
     pitch = [None if 100 <= i < 150 else Above() for i in range(ONE)]
     _, team = shares(images, who, people(seen_as(images, who, 0.9), pitch))
     assert team[20:22].min() > 0.95
+
+
+class Measured(Above):
+    """This camera also knows how high things are: people are 30 pixels high, an eighth of its own height."""
+
+    def heights(self, boxes):
+        return (boxes[:, 3] - boxes[:, 1]) / 30 / 8
+
+
+def grown(images, i, times):
+    for ids, boxes, _ in images:
+        k = ids % 1000 == i
+        boxes[k, 1] = boxes[k, 3] - 30 * times
+
+
+def test_what_is_taller_than_people_beside_the_pitch_is_a_lamp():
+    images, who = match(ONE)
+    grown(images, 23, 1.5), grown(images, 24, 1.5), grown(images, 25, 1.1), grown(images, 0, 1.5)     # player 0 is on the pitch
+    role, _ = shares(images, who, people(images, [Above()] * ONE))
+    assert role[[0, 23, 24, 25]].min() > 0.9, role.round(2)            # a camera that knows no heights changes nothing
+    who[23] = who[24] = ("lamp", "nobody", -1)
+    role, _ = shares(images, who, people(images, [Measured()] * ONE))
+    assert role[[0, 23, 24, 25]].min() > 0.9, role.round(2)
+
+
+def test_one_box_that_is_too_tall_makes_nobody_a_lamp():
+    """Two people in one box, a raised flag: it is the usual height that counts. Boxes cut by the picture tell nothing."""
+    images, who = match(ONE)
+    grown(images[::6], 23, 1.6)
+    put(images, 25, (-5, -38), 0.8)
+    said = people(images, [Measured()] * ONE)
+    assert shares(images, who, said)[0][[23, 25]].min() > 0.9
+
+
+def test_without_players_nothing_tells_how_tall_people_are():
+    images, _ = match(ONE)
+    few = [tuple(x[np.isin(ids % 1000, [23, 24])] for x in (ids, boxes, looks)) for ids, boxes, looks in images]
+    grown(few, 23, 1.5)
+    assert all((r != "nobody").all() for r, *_ in people(few, [Measured()] * ONE))

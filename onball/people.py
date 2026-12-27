@@ -51,6 +51,8 @@ FAINTEST = 0.02                # it is never surer than this that somebody is no
 OUT_SEEN, NEAR_LINE = 0.5, 4.0 # seen as outside this surely, and not farther than this inside the lines (metres), he is
 ROLE_SEEN = 0.7                # seen as keeper or referee this surely he is, in whatever clothes, and as player if they tell nothing
 IN_SEEN = 0.7                  # seen as a player this surely he is none of those beside the pitch, if not BESIDE it
+TALL = 1.257                   # beside the pitch: what is usually so many times as high as a player is a lamp, a pillar or a tent
+                               # (2.2 m if players come out at 1.75 m). Of the real people there about 1 in 150 is
 PART = 100000                  # boxes that are worked on at once, to need less memory
 A, B, KEEPER_A, KEEPER_B, REFEREE, OTHER = range(6)
 ROLES = np.array(["player", "player", "keeper", "keeper", "referee", ""], "U8")
@@ -63,6 +65,7 @@ def people(images, pitch=None, rate=FPS):
     images: (ids, boxes (K, 5), looks (K, WIDE)) of each image; ids and looks are those of tracks.Tracker. From a finder that
         sees roles also how likely each one is what schema.KINDS names (K, 4).
     pitch: for each image an object with to_metres(pixels) -> (k, 2), sure and size, or None where the pitch is not known.
+        If it also has heights(boxes) -> (k,), things beside the pitch that are too high for people are told from them.
     Returns for each image (roles (K,), teams (K,), chances (K, 2)). Roles are player, keeper, referee, outside, nobody, or ""
     if not known. Teams are 0 for A, 1 for B, -1 for neither or not known; chances are those of A and B.
     """
@@ -135,6 +138,10 @@ def people(images, pitch=None, rate=FPS):
     role[linesman] = "referee"
     role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
     role[(clear < SHADOW) & (_hue(looks, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"]) & ~linesman] = "nobody"
+    tall = around.mean(_heights(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))[:, None])[:, 0]
+    players = tall[(role == "player") & np.isfinite(tall)]
+    if len(players) >= FEW:
+        role[np.isin(role, ["referee", "outside"]) & (out > 0) & (tall > TALL * np.median(players))] = "nobody"
     deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
     guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
     role[guess], chance[guess] = "keeper", deepest[guess] * SURE * (clothes.model.centres is not None)
@@ -191,6 +198,15 @@ def _places(boxes, cuts, pitch):
             sizes.append(camera.size)
     out[boxes[:, 3] > FRAME_H - 4] = np.nan                            # the feet are below the picture
     return out, np.median(sizes, 0) if sizes else (105.0, 68.0)
+
+
+def _heights(boxes, cuts, pitch):
+    """How high each one is as a part of the height of the camera, NaN if not known. Not every camera can tell."""
+    out = np.full(len(boxes), np.nan, np.float32)
+    for camera, each, to in zip(pitch, np.split(boxes, cuts), np.split(out, cuts)):
+        if len(each) and getattr(camera, "sure", 0) >= PITCH_SURE and hasattr(camera, "heights"):
+            to[:] = camera.heights(each)
+    return out
 
 
 def _spots(places, size):

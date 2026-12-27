@@ -12,6 +12,7 @@ SIZE = (105.0, 68.0)                   # the usual pitch; real ones differ by so
 EVERY = 4                              # the finder looks for the pitch in one image of so many
 STRIDE = 8                             # pixels per cell of the map with the points
 AROUND = 3                             # cells around the best one that belong to a mark
+EDGE = 2                               # a box that ends so many pixels from the edge of the picture may go on beyond it
 SEEN = 0.15                            # share of a point's map that must lie there
 
 
@@ -127,6 +128,18 @@ class Camera:
         with np.errstate(divide="ignore", invalid="ignore"):
             out = np.where(p[:, 2:] > 0, p[:, :2] / p[:, 2:], np.nan) * UNIT
             return np.where((np.abs(out) < (90, 75)).all(1)[:, None], out, np.nan)
+
+    def heights(self, boxes):
+        """How high what stands in each box (k, 4+) is, as a part of the height of the camera itself, which is not known.
+
+        NaN if it stands nowhere on the ground, or if the edge of the picture may cut it off. What stands upright is as deep
+        in the scene at its head as at its feet, so the drop from the camera to both tells it."""
+        b = np.asarray(boxes, float)[:, :4]
+        x = (b[:, 0] + b[:, 2]) / 2
+        head, feet = (np.c_[_straight(np.c_[x, y], self.x[8:10]), np.ones(len(x))] @ self._back[2] for y in (b[:, 1], b[:, 3]))
+        whole = (b[:, :2] > EDGE).all(1) & (b[:, 2:] < (FRAME_W - 1 - EDGE, FRAME_H - 1 - EDGE)).all(1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(whole & (feet > 0), 1 - head / feet, np.nan)
 
 
 # ---- following the pitch from image to image
