@@ -50,6 +50,32 @@ def off(got, true):
     return np.linalg.norm(got.to_metres(true.to_image(g)) - g, axis=1)
 
 
+def standing(camera_of, place, tall):
+    """Box of a thing of this height (metres) at a place: the camera sees the head where one that stands lower by as much sees the ground."""
+    feet, head = camera_of(UP).to_image([place])[0], camera_of(UP - tall).to_image([place])[0]
+    return [feet[0] - 3, head[1], feet[0] + 3, feet[1]]
+
+
+def lowered(up, aim=(0.0, 5.0), zoom=2.2):
+    """The camera of pose() at another height above the ground, looking the same way."""
+    eye = np.array([0, -BACK, UP])
+    ahead = np.array([*aim, 0]) - eye
+    ahead /= np.linalg.norm(ahead)
+    right = np.cross(ahead, [0, 0, 1])
+    right /= np.linalg.norm(right)
+    turn = np.stack([right, -np.cross(right, ahead), ahead])
+    h = np.diag([zoom, zoom, 1]) @ np.c_[turn[:, :2] * p.UNIT, -turn @ [0, -BACK, up]]
+    return p.Camera(np.r_[(h / h[2, 2]).ravel()[:8], 0.03, -0.02, 105.0, 68.0])
+
+
+def test_heights_are_parts_of_the_height_of_the_camera_wherever_somebody_stands():
+    places = [(0, -20), (-15, 0), (20, 10), (0, 34), (-30, 40)]
+    c = lowered(UP)
+    people, lamps = (c.heights(np.array([standing(lowered, at, tall) for at in places])) for tall in (1.8, 2.7))
+    assert people == pytest.approx(1.8 / UP, rel=0.08) and lamps == pytest.approx(2.7 / UP, rel=0.08)
+    assert np.isnan(c.heights(np.array([[300, 5, 310, 8], [300, 300, 310, 359], [0, 200, 8, 240]]))).all()    # sky, cut off
+
+
 def test_metres_and_pixels_undo_each_other():
     c = pose()
     g = grid(c)
