@@ -114,11 +114,12 @@ def test_a_second_box_is_nobody_new():
 
 def test_a_second_box_takes_nobody_who_is_far_or_was_hardly_seen():
     both, one = [(300, 180, RED), (330, 180, BLUE)], [(300, 180, RED)]
-    for before, x in ((20, 370), (1, 330)):
+    for before, x in ((20, 342), (11, 330)):
         ids = follow([(both, [False, False])] * before + [(one, [False])] * 2 + [([one[0], (x, 180, BLUE)], [False, True])])
         assert ids[-1] == [ids[0][0], -1], (before, x)
-    ids = follow([(both, [False, False])] * 20 + [(one, [False])] * 2 + [([one[0], (332, 180, BLUE)], [False, True])])
-    assert ids[-1] == ids[0]
+    for before, x in ((20, 339), (12, 332)):
+        ids = follow([(both, [False, False])] * before + [(one, [False])] * 2 + [([one[0], (x, 180, BLUE)], [False, True])])
+        assert ids[-1] == ids[0], (before, x)
 
 
 def test_a_usual_box_comes_before_a_second_one():

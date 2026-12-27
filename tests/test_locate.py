@@ -45,14 +45,15 @@ def test_overlapping_boxes_of_one_player_become_one():
     assert len(decode(ball, player, box)[0]["players"]) == 1
 
 
-def people(*rows):
+def people(*rows, **asked):
     """What decode() makes of boxes given as x0, y0, x1, y1, sureness."""
     ball, player, box = heads()
     for x0, y0, x1, y1, sure in rows:
         c, r = int((x0 + x1) / 16), int((y0 + y1) / 16)
         player[0, 0, r, c] = sure
         box[0, :, r, c] = (x0 + x1) / 16 - c, (y0 + y1) / 16 - r, x1 - x0, y1 - y0
-    return decode(ball, player, box)[0]["players"]
+    found, = decode(ball, player, box, **asked)
+    return found if asked else found["players"]
 
 
 def test_a_big_player_seen_as_an_upper_and_a_lower_part_gets_one_whole_box():
@@ -108,6 +109,25 @@ def test_another_box_of_the_same_person_is_no_second_one():
     assert decode(*big, second=True)[0]["second"].tolist() == [False]
 
 
+@pytest.mark.parametrize("away, sure, told", [(5.3, 0.42, True), (4.5, 0.42, False), (5.3, 0.38, False)])
+def test_a_second_one_is_seen_rather_surely_and_shares_less_than_half(away, sure, told):
+    row = crowd((17, 42, 0.86, 342, 140), (17, 43, sure, 342 + away, 140), size=(14.5, 30))
+    assert decode(*row, second=True)[0]["second"].tolist() == [False, True][:1 + told]
+
+
+def test_every_second_one_is_told_also_from_larger_pictures():
+    two = (17, 42, 0.86, 342, 140), (17, 43, 0.6, 348, 140), (30, 60, 0.7, 484, 244), (30, 61, 0.5, 490, 244)
+    ball, player, box = np.zeros((1, 1, 180, 320), np.float32), np.zeros((1, 1, 90, 160), np.float32), np.zeros((1, 4, 90, 160), np.float32)
+    for (r, c, heat, x, y), column in zip(two, (84, 85, 120, 121)):
+        player[0, 0, 2 * r, column] = heat
+        box[0, :, 2 * r, column] = x / 4 - column, y / 4 - 2 * r, 29, 60
+    for maps in (crowd(*two, size=(14.5, 30)), (ball, player, box)):
+        found, = decode(*maps, second=True)
+        more = found["players"][found["second"]]
+        np.testing.assert_allclose((more[:, 0] + more[:, 2]) / 2, [348, 490], atol=1e-3)
+        np.testing.assert_allclose(more[:, 3] - more[:, 1], 30, atol=1e-3)
+
+
 def test_everybody_has_a_role_second_ones_too():
     row = crowd((17, 42, 0.86, 342, 140), (17, 43, 0.6, 348, 140), size=(14.5, 30))
     role = np.zeros((1, 4, 45, 80), np.float32)
@@ -130,6 +150,13 @@ def test_the_upper_and_the_lower_half_of_a_player_are_one_player():
     found = people(*AROUND, *HALVES)
     assert len(found) == len(AROUND) + 1
     assert found[np.isclose(found[:, 3], 250)][0] == pytest.approx([394, 198, 417, 250, 0.8])
+
+
+def test_a_half_of_a_player_is_no_second_one():
+    """35 pixels tall: neither half shares half of its box with the whole player."""
+    halves = (443, 115, 457, 130, .8), (443.5, 129, 457.5, 150, .7)
+    found = people(*AROUND, *halves, second=True)
+    assert len(found["players"]) == len(AROUND) + 1 and not found["second"].any()
 
 
 def test_a_player_right_behind_another_stays_a_player():

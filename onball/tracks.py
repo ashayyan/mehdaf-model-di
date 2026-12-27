@@ -21,7 +21,7 @@ class _Track:
 
 class Tracker:
     """Of each box given to the last update, `colours` holds the steady shirt colour (Lab, NaN if unknown), and `looks`
-    what teams.look() saw in this image alone."""
+    what teams.look() saw in this image alone. Second boxes that are of nobody have only what this image shows."""
 
     def __init__(self):
         self.tracks, self.next_id, self.colours, self.looks = [], 0, np.zeros((0, 3)), np.zeros((0, WIDE))

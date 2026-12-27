@@ -257,12 +257,13 @@ def test_who_is_half_hidden_keeps_his_number_and_other_second_boxes_are_dropped(
     image = np.full((360, 640, 3), GRASS, np.uint8)
     image[160:200, 200:214], image[160:200, 224:238] = RED, BLUE
     red, blue, again = (200, 160, 214, 200, .9), (224, 160, 238, 200, .8), (204, 160, 218, 200, .6)
+    hidden = (*blue[:4], .42)
     kinds = np.eye(4, dtype=np.float32)
 
     def found(*rows, second=0):
         return dict(ball=np.zeros((0, 3)), players=np.float32(rows), kinds=kinds[:len(rows)],
                     second=np.arange(len(rows)) >= len(rows) - second)
-    steps = [found(red, blue)] * 16 + [found(red, blue, second=1), found(red, again, blue, second=2)] * 4
+    steps = [found(red, blue)] * 16 + [found(red, hidden, second=1), found(red, again, hidden, second=2)] * 4
     monkeypatch.setattr(engine, "decode", lambda *a, **k: steps)
     monkeypatch.setattr(engine, "PitchPath", lambda ground: SimpleNamespace(add=lambda h, i, c: [None] * len(i), finish=lambda: []))
     maps = [np.zeros((24, 1, 90, 160)), np.zeros((24, 1, 45, 80)), np.zeros((24, 4, 45, 80)), None]
@@ -271,7 +272,7 @@ def test_who_is_half_hidden_keeps_his_number_and_other_second_boxes_are_dropped(
     scan.finish()
     for t, (ids, boxes, looks, seen) in enumerate(scan.boxes):
         assert ids.tolist() == [0, 1] and len(looks) == 2
-        np.testing.assert_allclose(boxes, [red, blue])
+        np.testing.assert_allclose(boxes, [red, blue])        # a second box does not say how clearly he is seen
         assert seen.argmax(1).tolist() == [0, 2 if t > 16 and t % 2 else 1]      # what is told of each stays with him
 
 

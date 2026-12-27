@@ -144,6 +144,7 @@ class _Scan:
     def __init__(self, locator, encoder, dim, ground=None):
         self.ground = ground                           # as from look_around()
         self.locator, self.encoder, self.tracker = locator, encoder, Tracker()
+        self.sure = {}                                 # of everybody by number: how clearly his last usual box was seen
         self.seen = 0
         self.last = None                               # small copy of the image before this one
         self.found = []                                # results of decode() for images whose camera is not final
@@ -172,7 +173,12 @@ class _Scan:
             ids = self.tracker.update(f["players"], image, f.get("second"))
             seen, colours = self.tracker.looks.astype(np.float32) if heats else self.tracker.colours, self.tracker.colours
             real = ids >= 0                            # the others are second boxes of somebody who was not followed
-            self.boxes.append(tuple(x[real] for x in (ids, f["players"], seen, *([f["kinds"]] if "kinds" in f else []))))
+            boxes = f["players"].copy()
+            for i in np.flatnonzero(real):             # a second box does not say how clearly he is seen: his last usual one does
+                if "second" in f and f["second"][i]:
+                    boxes[i, 4] = self.sure[ids[i]]
+                self.sure[ids[i]] = boxes[i, 4]
+            self.boxes.append(tuple(x[real] for x in (ids, boxes, seen, *([f["kinds"]] if "kinds" in f else []))))
             if self.seen % SAMPLE_EVERY == 0:
                 self.shirts.append(colours[real])
             self.seen += 1

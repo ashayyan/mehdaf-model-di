@@ -65,7 +65,7 @@ class _Locator:
             return None
         small = cv2.resize(picture, self.net.picture, interpolation=cv2.INTER_AREA)
         out = self.net({"image": small.transpose(2, 0, 1)[None].astype(np.float32) / 255})
-        found = decode(*out, whole=len(out) > 3)         # as the engine does
+        found = decode(*out, whole=len(out) > 3)         # as the engine does, but one picture has no second boxes
         boxes = found[0]["players"]
         near = holder(ball, boxes)
         return None if near is None else tuple(float(v) for v in boxes[near][:4])

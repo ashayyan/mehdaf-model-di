@@ -8,7 +8,7 @@ CENTRE = FRAME_W / 2, FRAME_H / 2
 BALL_STRIDE, PLAYER_STRIDE = 4, 8     # pixels per cell; cell i covers pixels i*stride to (i+1)*stride
 BALL_MIN, PLAYER_MIN = 0.05, 0.3
 BALLS = 6                             # places per image that may be the ball
-MAX_PLAYERS, SAME_PLAYER = 40, 0.45   # boxes kept per image, overlap (IoU) that means one player seen twice
+MAX_PLAYERS, SAME_PLAYER = 40, 0.45   # usual boxes kept per image, overlap (IoU) that means one player seen twice
 BESIDE_IT, APART = 0.5, 0.5            # cells next to a peak show another player if so sure and so many people away
 SECOND, OTHER = 0.4, 0.5               # a box that only somebody who was followed until now may have: at least so sure, and
                                        # with less overlap than this with anybody else
@@ -50,6 +50,7 @@ def _balls(heat, stride=BALL_STRIDE):
 
 
 def _players(heat, box, whole, larger=1.0):
+    """Boxes of the people in one image. Somebody may still be two: see _join()."""
     same, big = (SAME_PLAYER, BIG) if whole else (SAME_BEFORE, np.inf)
     peak = (heat >= PLAYER_MIN) & (heat >= cv2.dilate(heat, np.ones((3, 3), np.uint8)))
     r, c = np.nonzero(peak | (heat >= BESIDE_IT) if whole else peak)
@@ -75,20 +76,20 @@ def _players(heat, box, whole, larger=1.0):
         else:
             kept.append((b, b.copy()))
     kept = np.array([w for _, w in kept], np.float32).reshape(-1, 5)
-    return _join(kept) if whole else kept
+    return kept
 
 
-def _seconds(heat, box, found, larger=1.0):
-    """Boxes of cells that _players() took for the same person as one in `found`, though they share too little with it.
+def _seconds(heat, box, known, larger=1.0):
+    """What else the map shows: boxes that share too little with each one of `known` to be the same person.
 
-    Half of those who stand half behind somebody else are only found like this. But so are some who are not there."""
+    Most stand half behind somebody else, too near for _players(). But some of these boxes are of nobody."""
     r, c = np.nonzero(heat >= SECOND)
     boxes = _boxes(heat, box, r, c, larger)[1]
-    there = list(found)
+    there = list(known)
     for b in boxes[np.argsort(-boxes[:, 4], kind="stable")]:
         if all(_iou(b, a) < (PARTS if max(b[3] - b[1], a[3] - a[1]) >= BIG else OTHER) for a in there):
             there.append(b)
-    return np.array(there[len(found):], np.float32).reshape(-1, 5)
+    return np.array(there[len(known):], np.float32).reshape(-1, 5)
 
 
 def _boxes(heat, box, r, c, larger):
@@ -157,12 +158,15 @@ def decode(ball, player, box, pitch=None, role=None, *, whole=True, second=False
     that tells which these are.
     """
     larger = ball.shape[-1] * BALL_STRIDE / FRAME_W
-    out = [{"ball": _balls(b[0], BALL_STRIDE / larger), "players": _players(p[0], s, whole, larger)}
-           for b, p, s in zip(ball, player, box)]
-    for found, p, s in zip(out, player, box) if second else []:
-        more = _seconds(p[0], s, found["players"], larger)
-        found["second"] = np.arange(len(found["players"]) + len(more)) >= len(found["players"])
-        found["players"] = np.concatenate([found["players"], more])
+    out = []
+    for b, p, s in zip(ball, player, box):
+        parts = _players(p[0], s, whole, larger)
+        players = _join(parts) if whole else parts
+        out.append({"ball": _balls(b[0], BALL_STRIDE / larger), "players": players})
+        if second:                    # half of a person is not somebody else than the whole
+            more = _seconds(p[0], s, np.concatenate([players, parts]), larger)
+            out[-1]["second"] = np.arange(len(players) + len(more)) >= len(players)
+            out[-1]["players"] = np.concatenate([players, more])
     for found, r in zip(out, role if role is not None else []):
         found["kinds"] = _kinds(found["players"], r, PLAYER_STRIDE / larger)
     return out
