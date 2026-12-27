@@ -1,7 +1,7 @@
 import numpy as np
 
 from onball.people import Known, people
-from onball.schema import FPS, KINDS
+from onball.schema import FPS, FRAME_H, KINDS
 from onball.who import RULES, near_ball, who_acts
 
 KITS = {"a": (90, 0, -5, 85, 0, -3), "b": (45, 12, -48, 45, 5, -35), "ka": (50, 50, 20, 50, 30, 20),
@@ -408,3 +408,42 @@ def test_without_players_nothing_tells_how_tall_people_are():
     few = [tuple(x[np.isin(ids % 1000, [23, 24])] for x in (ids, boxes, looks)) for ids, boxes, looks in images]
     grown(few, 23, 1.5)
     assert all((r != "nobody").all() for r, *_ in people(few, [Measured()] * ONE))
+
+
+class Horizon(Above):
+    """This camera sees no ground above the row of pixels that is 60 metres behind the middle of the pitch."""
+
+    def to_metres(self, xy):
+        out = super().to_metres(xy)
+        return np.where(out[:, 1:] < -60, np.nan, out)
+
+
+def test_what_has_no_ground_under_it_is_nobody_whatever_the_finder_sees():
+    """A light on a roof, in the colours of a keeper. The finder sees a keeper there, but above the horizon nobody stands."""
+    images, who = match(ONE)
+    put(images, 26, (0, -70), 0.4)
+    kinds = np.full((27, 4), 0.02)
+    kinds[np.arange(27), [("player", "keeper", "referee", "outside", "nobody").index(r) % 4 for _, r, _ in who]] = 0.94
+    kinds[26] = 0.02, 0.94, 0.02, 0.02
+    for ids, _, looks in images:
+        looks[ids % 1000 == 26, :6] = KITS["ka"]
+    images = [(ids, boxes, looks, kinds[ids % 1000]) for ids, boxes, looks in images]
+    role, team = shares(images, who, people(images, [Horizon()] * ONE))
+    assert role.min() > 0.9 and team.min() > 0.9, (role.round(2), team.round(2))
+
+
+def test_who_has_ground_under_him_most_of_the_time_or_feet_below_the_picture_is_somebody():
+    images, who = match(ONE)
+    for t, image in enumerate(images):
+        if t % 5 == 0:
+            put([image], 0, (-20, -70), 0.8)                            # a box that is wrong now and then
+    pitch = [Horizon() if t % 100 < 60 else None for t in range(ONE)]   # and where the pitch is not known nothing is told
+    role, _ = shares(images, who, people(images, pitch))
+    assert role[:23].min() > 0.9, role.round(2)
+    put(images, 1, (-10, (FRAME_H - 2) / 10), 0.8)                      # he is near the camera, and cut off by the picture
+
+    class Low(Horizon):
+        def to_metres(self, xy):
+            return np.where(np.asarray(xy)[:, 1:] > FRAME_H - 4, np.nan, super().to_metres(xy))
+    role, _ = shares(images, who, people(images, [Low()] * ONE))
+    assert role[1] > 0.9, role.round(2)
