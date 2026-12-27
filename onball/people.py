@@ -77,7 +77,7 @@ def people(images, pitch=None, rate=FPS):
                          for k, shape in ((0, -1), (1, (-1, 5)), (2, (-1, WIDE))))
     kinds = np.concatenate([i[3] for i in images]) if all(len(i) > 3 for i in images) else None
     around = _Around(ids, image, STEADY_S * rate)
-    places, size = _places(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))
+    places, size, asked = _places(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))
     half = np.array(size) / 2
     known = np.isfinite(places).all(1)
     steady = around.mean(places)
@@ -142,6 +142,7 @@ def people(images, pitch=None, rate=FPS):
     players = tall[(role == "player") & np.isfinite(tall)]
     if len(players) >= FEW:
         role[np.isin(role, ["referee", "outside"]) & (out > 0) & (tall > TALL * np.median(players))] = "nobody"
+    role[around.seen(asked & ~known) > around.seen(asked & known)] = "nobody"           # a light, a roof: no ground under it
     deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
     guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
     role[guess], chance[guess] = "keeper", deepest[guess] * SURE * (clothes.model.centres is not None)
@@ -189,15 +190,17 @@ def _hue(looks, around):
 
 
 def _places(boxes, cuts, pitch):
-    """Metres of the feet in each box, NaN if not known, and the size of the pitch."""
+    """Metres of the feet in each box, NaN if not known, the size of the pitch, and which boxes the camera was asked for."""
     feet, out = np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]], np.full((len(boxes), 2), np.nan, np.float32)
+    asked = np.zeros(len(boxes), bool)
     sizes = []
-    for camera, xy, to in zip(pitch, np.split(feet, cuts), np.split(out, cuts)):
+    for camera, xy, to, ask in zip(pitch, np.split(feet, cuts), np.split(out, cuts), np.split(asked, cuts)):
         if camera is not None and camera.sure >= PITCH_SURE and len(xy):
-            to[:] = camera.to_metres(xy)
+            to[:], ask[:] = camera.to_metres(xy), True
             sizes.append(camera.size)
-    out[boxes[:, 3] > FRAME_H - 4] = np.nan                            # the feet are below the picture
-    return out, np.median(sizes, 0) if sizes else (105.0, 68.0)
+    below = boxes[:, 3] > FRAME_H - 4                                  # the feet are below the picture
+    out[below], asked[below] = np.nan, False
+    return out, np.median(sizes, 0) if sizes else (105.0, 68.0), asked
 
 
 def _heights(boxes, cuts, pitch):
