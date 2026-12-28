@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from onball.teams import EVEN_OUT, MIN_SHARE, WHOLE, WIDE, TeamModel, distinct, look, shirt_colour
+from onball.teams import EVEN_OUT, MIN_SHARE, WHOLE, WIDE, TeamModel, distinct, look, shirt_colour, shirts_of
 
 GRASS = (60, 120, 50)
 
@@ -278,3 +278,10 @@ def test_every_image_shows_as_many_of_one_team_as_of_the_other():
         said = TeamModel().fit(every, tracks=tracks, images=image).all_chances(every).argmax(1)
         right = (said == team).mean()
         assert max(right, 1 - right) > 0.9, (seed, right)
+
+
+def test_the_shirt_of_a_team_is_the_middle_one_of_its_players():
+    colours = np.float32([[90, 0, 0], [92, 0, 0], [40, 0, 0], [np.nan] * 3, [20, 5, -30], [60, 60, 60]])
+    assert shirts_of(colours, np.array([0, 0, 0, 0, 1, -1])) == {"A": (90, 0, 0), "B": (20, 5, -30)}
+    assert shirts_of(colours[3:], np.array([0, 1, 1])) == {"B": (40, 32.5, 15)}        # nobody of A could be seen clearly
+    assert shirts_of(np.zeros((0, 3)), np.zeros(0, int)) == {}

@@ -1,6 +1,5 @@
 """Video in, events out."""
 import json
-import os
 import time
 from dataclasses import dataclass, field
 from itertools import islice
@@ -19,8 +18,9 @@ from .running import running
 from .runtime import available, best, load, picture_size
 from .schema import (CROP, FPS, FRAME_H, FRAME_W, HAS_LENGTH, HAS_RESTART, HAS_SUCCESS, HAS_TARGET, LENGTHS,
                      OVER_H, OVER_W, RESTARTS, new_event)
+from .shown import PLACE_SURE, Shown, on_pitch, write_whole
 from .spot import pick
-from .teams import TeamModel
+from .teams import SURE, TeamModel, distinct, shirts_of
 from .tracks import Tracker, is_cut, small
 from .video import VideoReader
 from .who import FAR, RULES, distances, near_ball, who_acts
@@ -31,8 +31,6 @@ WINDOW, CONTEXT = 256, 64      # images per run of the temporal network; the out
 REACH = 1.0                    # largest distance from ball to feet, in body heights; enough for a header
 SAMPLE_EVERY = 5               # images between looks at all shirts for the team colours
 APART = 2.0                    # seconds between two looks for the ground, at least
-PLACE_SURE = 0.4               # a camera less sure than this gives no metres
-BESIDE = 4.0                   # metres from the lines at which an event can still be, with some error
 NEVER_ACT = ("referee", "outside", "nobody")
 
 
@@ -46,6 +44,8 @@ class Analysis:
     devices: dict = field(default_factory=dict)    # what each network ran on: locator, encoder, temporal
     pitch: tuple | None = None # length and width in metres, None if it was never seen
     running: dict = field(default_factory=dict)    # what each team ran, as from running.running()
+    shown: Shown | None = None # everybody in every image, None if the finder does not see the pitch
+    shirts: dict = field(default_factory=dict)     # Lab colour of the shirts of each team whose players were seen clearly
 
 
 def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, cache=None):
@@ -90,12 +90,12 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
         result.events = _events(_answers(temporal, scan.features, scan.ball, meta["temperature"]), scan, meta)
         sizes = [c.size for c in scan.cameras if c is not None and c.sure >= PLACE_SURE]
         result.pitch = tuple(np.median(sizes, 0).round(1).tolist()) if sizes else None
-        result.running = scan.running
+        result.running, result.shown, result.shirts = scan.running, scan.shown, scan.wear
     before = _length(Path(cache)) if cache else 0
     # a file that always breaks off at the same place must still get a cache from a new version
     if cache and not (stopped and scan.seen <= before or result.error and scan.seen < before):
         try:
-            _save(Path(cache), features=scan.features, ball=scan.ball.astype(np.float32), version=str(meta["version"]))
+            write_whole(cache, np.savez, features=scan.features, ball=scan.ball.astype(np.float32), version=str(meta["version"]))
         except OSError as e:       # full disk, or the file is in use: no reason to lose the events
             problem = f"cannot write {cache}: {e.strerror or e}"
             result.error = f"{result.error}; {problem}" if result.error else problem
@@ -177,6 +177,8 @@ class _Scan:
         self.feet, self.keepers = [], []               # per image: lowest pixel of the one at the ball, tracks of keepers
         self.numbers = {}                              # track -> number of the player
         self.running = {}                              # what each team ran, if the pitch is seen
+        self.shown = None                              # everybody in every image, if the pitch is seen
+        self.wear = {}                                 # what each team wears, as from teams.shirts_of()
         self.shirts = [np.zeros((0, 3))]               # None if `near` has the chances of both teams, not shirt colours
 
     def add(self, images, large=None):
@@ -255,7 +257,14 @@ class _Scan:
             self.near.append(near_ball((x, y) if valid else None, boxes, ids, colours))
         if self.pitch:
             self.shirts = None
+            colours = np.concatenate([distinct(looks)[:, :3] for _, _, looks, *_ in self.boxes[::SAMPLE_EVERY]])
+            teams = np.concatenate([np.where(roles == "player", teams, -1) for roles, teams, _ in who[::SAMPLE_EVERY]])
             self.running = running(self.boxes, self.cameras, who)
+            self.shown = Shown.of(self.boxes, who, self.cameras)
+        else:
+            colours, chances = self.shirts, TeamModel().fit(self.shirts).all_chances(self.shirts)
+            teams = np.where(chances.max(1) > SURE, chances.argmax(1), -1)
+        self.wear = shirts_of(colours, teams)
 
 
 def holder(ball, boxes):
@@ -345,10 +354,10 @@ def _place(scan, i):
     A ball at somebody is over his feet, however high it is.
     """
     camera, (x, y, _, valid) = scan.cameras[i], scan.ball[i]
-    if camera is None or camera.sure < PLACE_SURE or not valid:
+    if camera is None or not valid:
         return {}
-    along, across = camera.to_metres(np.array([[x, y if scan.feet[i] is None else scan.feet[i]]]))[0]
-    if not (abs(along) < camera.size[0] / 2 + BESIDE and abs(across) < camera.size[1] / 2 + BESIDE):     # or NaN
+    along, across = on_pitch(camera, [(x, y if scan.feet[i] is None else scan.feet[i])])[0]
+    if np.isnan(along):
         return {}
     return dict(x_m=round(float(along), 1) + 0.0, y_m=round(float(across), 1) + 0.0)          # never -0.0
 
@@ -360,12 +369,3 @@ def _length(path):
             return len(z["ball"])
     except (OSError, ValueError, KeyError, EOFError, BadZipFile):
         return 0
-
-
-def _save(path, **arrays):
-    """Write next to the target first, so that a crash cannot leave half a file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
-    with open(part, "wb") as f:
-        np.savez(f, **arrays)
-    os.replace(part, path)

@@ -5,6 +5,10 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixma
 BACK, PANEL, RAISED, LINE = "#14171c", "#1c2128", "#2b333e", "#3d4754"
 TEXT, SOFT, ACCENT, ON_ACCENT, WARN, BALL = "#eceff3", "#aab4c1", "#6cb2ff", "#0b1626", "#ffc04d", "#ffe14d"
 
+REFEREE, BESIDE, STRANGER = "#ffe14d", "#a4acb6", "#ffffff"       # who is who; a stranger is a player whose team is not known
+DARK = "#000000"
+SHIRTS = "#d58cff", "#5fe3c0"    # for teams A and B while their colours are not known: hardly anybody wears these
+
 UNSURE = 0.6                     # below this the app says that it is not sure
 ACTIONS = {"pass": "Pass", "shot": "Shot", "clearance": "Clearance", "interception": "Interception",
            "tackle": "Tackle", "carry": "Carry", "block": "Block", "save": "Save"}
@@ -19,6 +23,7 @@ QPushButton, QToolButton, QComboBox, QLineEdit {{
     background: {RAISED}; border: 1px solid {LINE}; border-radius: 5px; padding: 4px 10px; min-height: 20px; }}
 QPushButton:hover, QToolButton:hover, QComboBox:hover {{ border-color: {ACCENT}; }}
 QPushButton:pressed {{ background: {LINE}; }}
+QPushButton:checked {{ background: #29466a; border-color: {ACCENT}; }}
 QPushButton:disabled, QToolButton:disabled, QComboBox:disabled, QLineEdit:disabled {{
     color: #7d8794; background: {PANEL}; border-color: {RAISED}; }}
 QPushButton[answer="true"] {{ text-align: left; padding: 3px 5px; }}
@@ -119,6 +124,23 @@ def swatch(colour, letter=""):
 def no_swatch():
     """Empty, so that names with and without a team line up."""
     return _tile(18, 18, "transparent", "transparent")
+
+
+def of_whom(role, team, colours):
+    """The colour in which somebody is drawn. role and team as in onball.shown; colours = {"A": shirt colour or None, "B": ...}."""
+    if role in ("referee", "outside"):
+        return REFEREE if role == "referee" else BESIDE
+    return STRANGER if no_team(role, team) else colours.get("AB"[team]) or SHIRTS[team]
+
+
+def no_team(role, team):
+    """Whether somebody plays, but nobody knows for whom."""
+    return role in ("player", "keeper") and team < 0
+
+
+def edge(colour):
+    """What goes around a colour so that it shows on grass and on white: dark, or light if the colour is dark itself."""
+    return TEXT if QColor(colour).lightnessF() < 0.4 else DARK
 
 
 def percent(sure):

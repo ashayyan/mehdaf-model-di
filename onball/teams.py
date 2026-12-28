@@ -117,6 +117,13 @@ def distinct(looks):
     return out
 
 
+def shirts_of(colours, teams):
+    """{"A": Lab, "B": Lab}: the middle shirt of each team. colours: (N, 3), NaN if not visible; teams: 0, 1, or -1 if not known."""
+    clear = np.isfinite(colours).all(1)
+    return {name: tuple(np.median(colours[clear & (teams == team)], 0).tolist())
+            for team, name in enumerate("AB") if (clear & (teams == team)).any()}
+
+
 class TeamModel:
     """Two crowds of clothes, and other colours spread evenly over what is seen.
 

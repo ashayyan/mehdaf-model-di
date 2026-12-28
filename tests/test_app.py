@@ -20,15 +20,20 @@ import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QKeyEvent
+from PySide6.QtGui import QColor, QImage, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from onball.app import main_window, train_view, workers
+from onball.app import look, main_window, train_view, workers
 from onball.app.main_window import MainWindow
+from onball.app.pitch_map import GRASS, Field
+from onball.app.strip import Picture
 from onball.engine import Analysis
 from onball.project import Project
 from onball.schema import FPS, new_event
+from onball.shown import Seen, Shown
+
+from test_shown import camera, film, image
 
 ROOT = Path(__file__).parents[1]
 CTRL, SHIFT = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier
@@ -511,7 +516,7 @@ def test_missing_models_are_explained(ready):
 def slow_engine(monkeypatch):
     """Stands in for the engine: finds one pass and works until it is stopped or told to finish."""
     control = types.SimpleNamespace(started=threading.Event(), finish=threading.Event(), done_s=4.0,
-                                    events=[guess("pass", 1.0)], error=None, pitch=None, running={},
+                                    events=[guess("pass", 1.0)], error=None, pitch=None, running={}, shown=None, shirts={},
                                     devices=dict.fromkeys(("locator", "encoder", "temporal"), "cpu"))
 
     def analyse(path, models, device, on_progress, cancelled, cache):
@@ -523,6 +528,7 @@ def slow_engine(monkeypatch):
             raise control.error
         result = Analysis(control.events, control.done_s, control.error, control.devices["locator"], 1.0)
         result.devices, result.pitch, result.running = control.devices, control.pitch, control.running
+        result.shown, result.shirts = control.shown, control.shirts
         return result
     monkeypatch.setattr(workers, "analyse", analyse)
     monkeypatch.setattr(main_window, "missing_models", lambda folder: [])
@@ -643,15 +649,37 @@ def test_a_video_that_breaks_off_does_not_replace_a_longer_analysis(window, clip
     assert analysed(12.0, "m.mp4 is damaged near 3.0 s", guess("save", 1.5))[0] == [1.5]     # as far as before
 
 
-def test_moments_count_even_if_the_shirt_colours_cannot_be_read(window, clip, slow_engine, monkeypatch):
-    def fail(*_):
-        raise RuntimeError("no picture")
-    monkeypatch.setattr(workers, "team_colours", fail)
+def test_colours_of_the_teams_are_kept_apart():
+    """The boxes of who is who tell the teams apart by these colours alone."""
+    def light(name):
+        return QColor(name).lightnessF()
+    white, green = workers.team_colours({"A": (58, 2, -7), "B": (24, -1, 0)}).values()       # white and dark green at dusk
+    assert light(white) > 0.8 and light(green) < 0.15
+    pale, navy = workers.team_colours({"A": (41, -1, -18), "B": (30, 6, -24)}).values()      # both blue
+    assert light(pale) - light(navy) > 0.4 and all(QColor(c).blue() > QColor(c).red() for c in (pale, navy))
+    assert workers.team_colours({"A": (30, 6, -24), "B": (41, -1, -18)}) == {"A": navy, "B": pale}
+    red, blue = workers.team_colours({"A": (45, 40, 25), "B": (35, 10, -40)}).values()       # clear as they are
+    assert QColor(red).red() > 150 > QColor(red).blue() and QColor(blue).blue() > 100 > QColor(blue).red()
+    assert workers.team_colours({}) == {} and list(workers.team_colours({"B": (50, 0, 0)})) == ["B"]
+
+
+def test_a_new_analysis_brings_new_colours_but_not_in_place_of_those_the_user_chose(window, clip, slow_engine, monkeypatch):
     open_match(window, clip)
     slow_engine.finish.set()
-    window.start_analysis()
-    wait(lambda: window.work is None)
-    assert window.moments.rowCount() == 1 and not window.banner_box.isVisible()
+
+    def after(**shirts):
+        slow_engine.shirts = shirts
+        window.start_analysis()
+        wait(lambda: window.work is None)
+        return dict(window.colours)
+    first, second = after(A=(90, 0, 0), B=(20, 0, 0)), after(A=(45, 60, 40), B=(30, 10, -50))
+    assert None not in first.values() and first["A"] != second["A"] and first["B"] != second["B"]
+    assert after() == second                               # nobody was seen clearly this time
+    monkeypatch.setattr(main_window.QColorDialog, "getColor", lambda *_: QColor("#aa00ff"))
+    window._ask_colour("A")
+    assert after(A=(90, 0, 0), B=(20, 0, 0)) == {"A": "#aa00ff", "B": first["B"]}
+    window._show_match()
+    assert window.colours == {"A": "#aa00ff", "B": first["B"]}
 
 
 def test_auto_remembers_the_device_of_every_network(window, clip, slow_engine, monkeypatch, tmp_path):
@@ -784,6 +812,348 @@ def test_the_size_of_the_pitch_is_kept(ready, slow_engine):
     slow_engine.finish.set()
     wait(lambda: ready.work is None)
     assert ready.map.field.size_m == (100, 64)
+
+
+CROWD = ((100, 150, "player", 0), (200, 150, "player", 1), (300, 150, "keeper", 1), (400, 150, "referee", -1),
+         (500, 150, "outside", -1), (600, 150, "player", -1), (100, 300, "player", 0))
+
+
+def crowd(images=150):
+    """Seven people, of every kind in odd images, where the pitch is known; only the first of them in even ones."""
+    return film([camera() if i % 2 else None for i in range(images)],
+                *(image(*CROWD) if i % 2 else image(*CROWD[:1]) for i in range(images)))
+
+
+@pytest.fixture
+def named(ready):
+    """The match with somebody of every kind, and with colours for the teams."""
+    crowd().save(ready._who_file(ready.video))
+    for team, colour in (("A", "#cc2233"), ("B", "#2244cc")):
+        ready._keep(f"{team}/colour", colour)
+    ready._show_match()
+    wait(lambda: ready.view.clip and ready.view.clip.done)
+    return ready
+
+
+def drawn(widget, point, colour):
+    """Whether this colour is seen within three pixels of a point of the widget."""
+    shown = widget.grab().toImage()
+    ratio, colour = shown.width() / widget.width(), QColor(colour)
+    x, y = (round(v * ratio) for v in (point.x(), point.y()))
+    pixels = [shown.pixelColor(x + i, y + j) for i in range(-3, 4) for j in range(-3, 4)]
+    return min(abs(p.red() - colour.red()) + abs(p.green() - colour.green()) + abs(p.blue() - colour.blue()) for p in pixels) < 60
+
+
+def on_picture(window, x, y):
+    area = window.view.picture.area()
+    return area.topLeft() + QPointF(x, y) * (area.width() / 640)
+
+
+LEFT = 5                                                   # from the feet to the left side of a box in crowd()
+
+
+@pytest.mark.parametrize("size", [(1366, 768), (1900, 700), (1200, 1000)])
+def test_everybody_has_a_box_in_the_colour_of_his_team(named, size):
+    named.resize(*size)
+    QApplication.processEvents()
+    for x, colour in ((100, "#cc2233"), (200, "#2244cc"), (300, "#2244cc"), (400, look.REFEREE), (500, look.BESIDE),
+                      (600, look.STRANGER)):
+        assert drawn(named.view.picture, on_picture(named, x - LEFT, 135), colour), x
+    clean = named.view.strip.grab().toImage()
+    press(named, "E")
+    assert not named.view.who_button.isChecked() and named.view.strip.grab().toImage() == clean
+    for x, colour in ((100, "#cc2233"), (200, "#2244cc"), (300, "#2244cc"), (400, look.REFEREE)):
+        assert not drawn(named.view.picture, on_picture(named, x - LEFT, 135), colour), x
+
+
+def test_the_ball_stays_on_top_of_the_boxes(named):
+    named.project.mark_ball(named.video, 2.0, 395, 140)
+    named.view.set_marks(named.project.ball_marks(named.video))
+    assert drawn(named.view.picture, on_picture(named, 385, 140), look.BALL)
+
+
+LAWN = "#6fae60"
+SHIRTS = {"A": "#cc2233", "B": "#f0f0f0"}
+
+
+def pictured(*people, colours=SHIRTS, player=None):
+    """The large picture, one pixel for each of the 640 x 360, with the people that image() makes. player: the acting one."""
+    grass = QImage(640, 360, QImage.Format.Format_RGB32)
+    grass.fill(QColor(LAWN))
+    picture = Picture()
+    picture.resize(640, 360)
+    picture.colours = colours
+    picture.show_image(grass, player=player, people=film([camera()], image(*people)).at(0))
+    return picture.grab().toImage()
+
+
+def mapped_alone(role=None, team=-1, colours=SHIRTS, events=(), people=True):
+    """The map with one person, whose place is the middle of pixel (80, 50)."""
+    field = Field()
+    field.resize(226, 152)
+    scale = field.at(1, 0).x() - field.at(0, 0).x()
+    place = (80.5 - 113) / scale, (76 - 50.5) / scale
+    field.events = [dict(id=1, team=team, x_m=place[0], y_m=place[1]) for team in events]
+    who = ([role], [team], np.array([place])) if role else ([], [], np.zeros((0, 2)))
+    field.colours, field.people = colours, Seen(np.zeros((0, 4)), *who, True) if people else None
+    return field.grab().toImage()
+
+
+def away(picture, x, y, colour):
+    """How far the pixel is from a colour: 0 is the same, 765 is black from white."""
+    a, b = picture.pixelColor(x, y), QColor(colour)
+    return abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue())
+
+
+@pytest.mark.parametrize("colour", ["#f0f0f0", "#cc2233", "#101018", "#20306a", "#7a1022"])
+def test_a_keeper_has_two_boxes_that_can_be_told_apart(app, colour):
+    for role, lines in (("player", 1), ("keeper", 2)):
+        picture = pictured((100, 150, role, 0), colours={"A": colour, "B": None})
+        side = "".join("#" if away(picture, x, 140, colour) < 200 else " " for x in range(80, 97))
+        assert len(side.split()) == lines, (role, side)
+
+
+def test_a_box_has_an_edge_that_is_dark_around_light_colours_and_light_around_dark_ones(app):
+    light, dark = ([pictured((100, 150, "player", 0), colours={"A": colour, "B": None}).pixelColor(x, 140).lightness()
+                    for x in (91, 92)] for colour in ("#f0f0f0", "#101018"))
+    assert min(light) < QColor(LAWN).lightness() - 30 and max(dark) > QColor(LAWN).lightness() + 25
+
+
+def test_only_a_player_without_a_team_is_dashed(app):
+    for team, gaps in ((1, False), (-1, True)):
+        picture = pictured((100, 150, "player", team))
+        side = [away(picture, 93, y, "#ffffff") for y in range(131, 148)]
+        assert min(side) < 60 and (max(side) > 300) == gaps
+
+
+def test_a_letter_says_what_the_colour_does_not(app):
+    def tag(picture, colour):                              # every font has other lines, some too thin for the full colour
+        inside = [(away(picture, x, y, "#000000"), away(picture, x, y, colour)) for x in range(95, 104) for y in range(116, 125)]
+        return any(black < 120 for black, _ in inside) and any(ink < black for black, ink in inside)
+    assert tag(pictured((100, 150, "referee", -1)), look.REFEREE)
+    assert not tag(pictured((100, 150, "player", 0)), "#cc2233")
+    assert tag(pictured((100, 150, "player", 0), colours={"A": None, "B": None}), look.SHIRTS[0])
+
+
+def test_who_lies_on_top_where_boxes_cross(app):
+    referee, player = (100, 150, "referee", -1), (105, 140, "player", 0)          # a side of his box is in the letter
+    assert pictured(referee, player) == pictured(player, referee)
+    acting = pictured((100, 150, "player", 0), (95, 165, "player", 1), player=(95, 129.5, 105, 150))
+    assert away(acting, 91, 142, look.ACCENT) < 30
+
+
+def test_the_map_tells_people_apart_without_letters(app):
+    yellow = {"A": look.REFEREE, "B": None}
+    player, keeper, referee = (mapped_alone(role, 0, yellow) for role in ("player", "keeper", "referee"))
+    assert player != referee and all(away(one, 80, 50, look.REFEREE) < 30 for one in (player, keeper, referee))
+    assert min(away(keeper, x, 50, look.REFEREE) for x in (86, 87)) < 150 < away(player, 86, 50, look.REFEREE)
+    assert away(mapped_alone("player", -1), 80, 50, GRASS) < 30
+
+
+def test_moments_are_faint_under_the_people_but_seen(app):
+    strong, faint = (away(mapped_alone(events="A", people=people), 80, 50, GRASS) for people in (False, True))
+    assert 60 < faint < strong / 2
+
+
+def test_one_line_says_who_is_there(named):
+    line = named.view.line
+    assert line.text() == "2 and 1 players, 1 player of an unknown team, 1 goalkeeper, 1 referee, 1 beside the pitch. " \
+                          "Pitch found."
+    named.view.slider.setValue(30)
+    assert line.text() == "1 and 0 players. Pitch not found."
+    wait(lambda: named.view.clip.done)
+    press(named, "Space")
+    heard = set()
+    wait(lambda: heard.add(line.text()) or len(heard) == 2)
+    press(named, "Space", "E")
+    assert line.text() == ""
+
+
+def test_who_is_who_is_on_at_first_and_remembered(named, app, clip):
+    assert named.view.who_button.isChecked()
+    press(named, "E")
+    named.settings.sync()
+    w = MainWindow(named.folder, named.models)
+    wait(lambda: w.video is not None)
+    assert w.view.who_button.isEnabled() and not w.view.who_button.isChecked()
+    w.close()
+
+
+def test_saved_is_still_the_answer_of_its_key(named):
+    press(named, "S", "H")
+    assert named.panel.answers["outcome"] == "saved" and named.view.who_button.isChecked()
+
+
+def test_where_the_analysis_did_not_get_nobody_is_made_up(named):
+    crowd(40).save(named._who_file(named.video))
+    named._show_match()
+    named.view.slider.setValue(100)
+    assert named.view.line.text() == "The analysis did not get this far."
+    assert named.map.field.people.roles == []
+
+
+def test_a_video_that_is_shorter_than_what_was_kept(named):
+    crowd(400).save(named._who_file(named.video))
+    named._show_match()
+    named.view.go(named.view.last + 20)
+    wait(lambda: named.view.clip.done)
+    assert named.view.picture.image is None and named.view.line.text() == "" and named.map.field.people is None
+
+
+def test_another_colour_for_a_team_reaches_picture_and_map(named, monkeypatch):
+    monkeypatch.setattr(main_window.QColorDialog, "getColor", lambda *_: QColor("#aa00ff"))
+    named._ask_colour("A")
+    assert drawn(named.view.picture, on_picture(named, 100 - LEFT, 135), "#aa00ff")
+    assert drawn(named.map.field, named.map.field.at(-22, 3), "#aa00ff")
+
+
+def test_teams_can_be_told_apart_before_their_colours_are_known(named):
+    named.settings.remove(f"video{named.video}/A/colour")
+    named.settings.remove(f"video{named.video}/B/colour")
+    named._show_match()
+    one, other = (look.of_whom("player", team, named.colours) for team in (0, 1))
+    assert one != other and drawn(named.view.picture, on_picture(named, 100 - LEFT, 135), one)
+
+
+def test_the_map_shows_everybody_whose_place_is_known(named):
+    field = named.map.field
+    assert field.isVisible()                               # though no moment here has a place
+    for x, colour in ((100, "#cc2233"), (200, "#2244cc"), (400, look.REFEREE)):
+        assert drawn(field, field.at((x - 320) / 10, 3), colour), x
+    named.view.slider.setValue(30)
+    assert not drawn(field, field.at(-22, 3), "#cc2233")   # the pitch is not known in this image
+    named.view.slider.setValue(31)
+    assert drawn(field, field.at(-22, 3), "#cc2233")
+    press(named, "E")
+    assert not field.isVisible() and "not known in this match" in named.map.note.text()
+
+
+def test_where_the_pitch_was_never_found_the_map_says_so(named):
+    film([None] * 150, *[image(*CROWD)] * 150).save(named._who_file(named.video))
+    named._show_match()
+    assert named.view.line.text().endswith("1 beside the pitch. Pitch not found.")
+    assert not named.map.field.isVisible() and "not known in this match" in named.map.note.text()
+
+
+def test_the_moments_on_the_map_are_drawn_once_and_again_when_they_change(mapped):
+    crowd().save(mapped._who_file(mapped.video))
+    mapped._show_match()
+    field, seen = mapped.map.field, []
+
+    def renewed():
+        field.grab()
+        seen.append(field.still)
+        return len(seen) > 1 and seen[-1] is not seen[-2]
+    renewed()
+    mapped.view.slider.setValue(61)
+    assert not renewed()
+    for change in (lambda: mapped._select(1), lambda: press(mapped, "X"), lambda: field.resize(field.width() - 9, field.height()),
+                   lambda: press(mapped, "E"), lambda: press(mapped, "E")):
+        change()
+        assert renewed()
+
+
+def test_moments_on_the_map_can_be_clicked_among_the_people(mapped):
+    crowd().save(mapped._who_file(mapped.video))
+    mapped._show_match()
+    assert mapped.map.field.people.roles
+    click(mapped.map.field, 44, -3)
+    assert mapped.current["type"] == "shot"
+
+
+def test_a_match_without_who_is_who_says_how_to_get_it(ready):
+    button, line = ready.view.who_button, ready.view.line
+    assert not button.isEnabled() and "After the analysis" in line.text()
+    ready._keep("reached_s", 12.0)                         # by an earlier version of the app
+    ready._show_match()
+    assert not button.isEnabled() and not button.isChecked() and line.text() == "Press Analyse again to see who is who."
+    press(ready, "E")
+    assert not button.isChecked() and ready.settings.value("who_is_who", True, type=bool)
+    ready._close_video()
+    assert line.text() == ""
+
+
+def analysed(window, engine):
+    """Analyse to the end of what the engine gives. Returns the message."""
+    engine.finish.set()
+    window.start_analysis()
+    wait(lambda: window.work is None)
+    return window.banner.text() if window.banner_box.isVisible() else ""
+
+
+def test_an_analysis_keeps_who_is_who_and_a_shorter_one_changes_nothing(window, clip, slow_engine):
+    open_match(window, clip)
+    slow_engine.done_s, slow_engine.shown = 12.0, crowd()
+    assert analysed(window, slow_engine) == "" and len(window.view.who) == 150 and window.view.who_button.isChecked()
+    slow_engine.done_s, slow_engine.shown = 4.0, crowd(50)
+    slow_engine.finish.clear()
+    window.start_analysis()
+    assert len(window.view.who) == 150 and window.view.line.text()          # the earlier one stays on screen meanwhile
+    before = window.view.who
+    window.stop_work()
+    wait(lambda: window.work is None)
+    assert window.view.who is before and len(Shown.load(window._who_file(window.video))) == 150
+    slow_engine.done_s, slow_engine.shown = 12.0, crowd(149)
+    assert analysed(window, slow_engine) == "" and len(window.view.who) == 149
+
+
+def test_a_stopped_run_does_not_shorten_what_was_kept_when_the_window_was_closed(window, clip, slow_engine):
+    open_match(window, clip)
+    crowd().save(window._who_file(window.video))           # the window was closed before it could note how far that was
+    slow_engine.done_s, slow_engine.shown = 4.0, crowd(50)
+    window.start_analysis()
+    window.stop_work()
+    wait(lambda: window.work is None)
+    assert len(window.view.who) == len(Shown.load(window._who_file(window.video))) == 150
+
+
+def test_nobody_is_told_to_analyse_again_while_that_is_done(ready, slow_engine):
+    line = ready.view.line
+    ready._keep("reached_s", 12.0)                         # by an earlier version of the app
+    ready._show_match()
+    ready.start_analysis()
+    assert line.text() == "After the analysis you see here who is who."
+    slow_engine.error = ValueError("no")
+    slow_engine.finish.set()
+    wait(lambda: ready.work is None)
+    assert line.text() == "Press Analyse again to see who is who."
+
+
+def test_the_match_on_screen_does_not_get_the_people_of_another(window, clip, tmp_path, slow_engine):
+    open_match(window, clip)
+    first = window.video
+    slow_engine.shown = crowd()
+    window.start_analysis()
+    window.open_video(shutil.copy(clip, tmp_path / "second.mp4"))
+    wait(lambda: window.video not in (None, first))
+    slow_engine.finish.set()
+    wait(lambda: window.work is None)
+    assert window.view.who is None and len(Shown.load(window._who_file(first))) == 150
+
+
+def test_a_full_disk_costs_who_is_who_but_not_the_moments(window, clip, slow_engine, monkeypatch):
+    open_match(window, clip)
+    slow_engine.done_s, slow_engine.shown = 12.0, crowd()
+    analysed(window, slow_engine)
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(Shown, "save", full)
+    slow_engine.events = [guess("shot", 3.0)]
+    text = analysed(window, slow_engine)
+    assert "who is who could not be stored" in text and "No space left on device" in text
+    assert [e["type"] for e in window.listed] == ["shot"]
+    assert window.view.who is None and window.view.line.text() == "Press Analyse again to see who is who."
+
+
+def test_a_version_that_does_not_see_the_pitch_is_not_asked_again(window, clip, slow_engine):
+    open_match(window, clip)
+    slow_engine.done_s, slow_engine.shown = 12.0, crowd()
+    analysed(window, slow_engine)
+    slow_engine.shown = None
+    analysed(window, slow_engine)
+    assert window.view.who is None and not window._who_file(window.video).exists()
+    assert window.view.line.text() == "The version that analysed this match cannot tell who is who."
 
 
 def test_counts_leave_out_rejected_and_use_team_names(ready, tmp_path):
@@ -970,10 +1340,12 @@ def test_a_renamed_match_gets_its_answers_back_after_it_was_opened_as_new(window
     window._keep("A/name", "Reds")
     window._cache(other).parent.mkdir(parents=True)
     window._cache(other).touch()
+    window._who_file(other).touch()
     window.open_known(video, find=lambda: str(new))
     wait(lambda: window.video == video)
     assert window.project.videos() == [{"id": video, "path": str(new)}] and len(confirmed(window)) == 1
-    assert not window._cache(other).exists() and window.settings.value(f"video{other}/A/name") is None
+    assert not window._cache(other).exists() and not window._who_file(other).exists()
+    assert window.settings.value(f"video{other}/A/name") is None
 
 
 def test_a_new_match_is_not_questioned_when_nothing_is_missing(window, clip, tmp_path):
