@@ -1,6 +1,6 @@
 """The large picture of a moment, the pictures after it, and moving through the match."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget
 
 from onball.export import clock
@@ -18,24 +18,38 @@ def steps(span):
     return [round(i * span * FPS / COUNT) for i in range(COUNT)]
 
 
+def in_words(seen):
+    """One line about everybody in an image."""
+    playing = [team for role, team in zip(seen.roles, seen.teams) if role == "player"]
+    a, b, strangers = (playing.count(team) for team in (0, 1, -1))
+    parts = [f"{a} and {b} players"] if a or b else []
+    for count, one, more in ((strangers, "player of an unknown team", "players of an unknown team"),
+                             (seen.roles.count("keeper"), "goalkeeper", "goalkeepers"),
+                             (seen.roles.count("referee"), "referee", "referees"),
+                             (seen.roles.count("outside"), "beside the pitch", "beside the pitch")):
+        if count:
+            parts.append(f"{count} {one if count == 1 else more}")
+    return f"{', '.join(parts) or 'Nobody found'}. Pitch {'found' if seen.pitch else 'not found'}."
+
+
 class Picture(QWidget):
-    """One large picture with the ball and the player at it marked."""
+    """One large picture with the ball and the player at it marked, and everybody else if wanted."""
     pointed = Signal(object)     # where the user says the ball is, in the 640 x 360 image; None takes it back
 
     def __init__(self):
         super().__init__()
-        self.image = self.ball = self.player = self.mark = None
-        self.colour, self.text = look.ACCENT, ""
+        self.image = self.ball = self.player = self.mark = self.people = None
+        self.colour, self.colours, self.text = look.ACCENT, {}, ""
         self.setMinimumSize(480, 200)
-        self.setToolTip("Circle: the ball. Box: the player nearest to it.\n"
+        self.setToolTip("Circle: the ball. Thick box: the player nearest to it. Thin boxes: see the button Who is who.\n"
                         "Is the ball somewhere else? Click on it, and the training learns to find it.\n"
                         "Right click takes your mark away.")
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-    def show_image(self, image, ball=None, player=None, mark=None):
-        """mark: the ball as the user marked it, which is shown in place of the guess."""
-        self.image, self.ball, self.player, self.mark = image, ball, player, mark
+    def show_image(self, image, ball=None, player=None, mark=None, people=None):
+        """mark: the ball as the user marked it, which is shown in place of the guess. people: a shown.Seen, or None."""
+        self.image, self.ball, self.player, self.mark, self.people = image, ball, player, mark, people
         self.update()
 
     def say(self, text):
@@ -47,7 +61,7 @@ class Picture(QWidget):
         """The part of the widget that the picture covers."""
         size = QSize(16, 9).scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
         area = QRectF(0, 0, size.width(), size.height())
-        area.moveCenter(QRectF(self.rect()).center())
+        area.moveTo((self.width() - size.width()) // 2, (self.height() - size.height()) // 2)       # whole pixels: sharp
         return area
 
     def mousePressEvent(self, event):
@@ -73,6 +87,8 @@ class Picture(QWidget):
         p.drawImage(area, self.image)
         p.translate(area.topLeft())
         scale = area.width() / FRAME_W
+        if self.people:
+            self._draw_people(p, scale)
         if self.player:
             x0, y0, x1, y1 = (v * scale for v in self.player)
             box = QRectF(x0 - 4, y0 - 4, x1 - x0 + 8, y1 - y0 + 8)
@@ -84,6 +100,34 @@ class Picture(QWidget):
         elif self.ball:
             centre = QPointF(self.ball[0] * scale, self.ball[1] * scale)
             self._outline(p, look.BALL, lambda: p.drawEllipse(centre, 13, 13))
+
+    def _draw_people(self, p, scale):
+        """Thin boxes: double for a keeper, dashed if the team is not known. A letter says what the colour alone does not."""
+        font = QFont(p.font())
+        font.setPixelSize(10)
+        font.setBold(True)
+        p.setFont(font)
+        people = zip(self.people.boxes * scale, self.people.roles, self.people.teams)
+        order = ("outside", "player", "keeper", "referee").index                   # the last ones on top, with their letter
+        for (x0, y0, x1, y1), role, team in sorted(people, key=lambda one: order(one[1])):
+            colour = look.of_whom(role, team, self.colours)
+            edge = look.edge(colour)
+            wide, more = (1.2, 1.4) if role == "outside" else (1.5, 2)
+            if edge != look.DARK:                      # a dark colour needs more of itself, or it looks as light as its edge
+                wide, more = 2.5, 1.2
+            box = QRectF(round(x0) - 1.5, round(y0) - 1.5, round(x1 - x0) + 3, round(y1 - y0) + 3)     # on whole pixels: sharp
+            boxes = [box, box.adjusted(-3, -3, 3, 3)] if role == "keeper" else [box]
+            pen = QPen(QColor(colour), wide)
+            if look.no_team(role, team):
+                pen.setDashPattern([3, 2])
+            for ink in (QPen(QColor(edge), wide + more), pen):
+                p.setPen(ink)
+                p.drawRects(boxes)
+            letter = "R" if role == "referee" else "AB"[team] if team >= 0 and not self.colours.get("AB"[team]) else ""
+            if letter:
+                tag = QRectF(x0 - 1, y0 - 15, 11, 12)
+                p.fillRect(tag, QColor(0, 0, 0, 190))
+                p.drawText(tag, Qt.AlignmentFlag.AlignCenter, letter)
 
     @staticmethod
     def _outline(p, colour, draw):
@@ -153,12 +197,15 @@ class MomentView(QWidget):
     """Shows clips that a Pictures thread reads."""
     add = Signal()
     ball_marked = Signal(float, object)          # time, (x, y) or None
+    seen = Signal(object)                        # the shown.Seen of the picture on screen, None if it is not wanted or not known
+    who_wanted = Signal(bool)                    # the user pressed Who is who
 
     def __init__(self):
         super().__init__()
         self.marks = {}                          # {number of a picture: where the user marked the ball}
         self.pictures = self.clip = self.moment = self.after = self.sharp = None
         self.index, self.span, self.last, self.jump_to_end = 0, SPANS[0], 0, False
+        self.who, self.why, self.wanted = None, "", True      # who is who: a Shown, or why there is none; whether to show it
         self.picture, self.strip = Picture(), Strip()
         self.when = look.mark(QLabel(), soft=True)
         self.back_button = self._button("Back  (Home)", self.back)
@@ -167,10 +214,22 @@ class MomentView(QWidget):
         self.more_button = self._button("Show 5 seconds  (+)", self.toggle_span)
         self.add_button = self._button("Add missed action  (Insert)", self.add.emit)
         self.add_button.setToolTip("Adds an action at the time that is shown now")
+        self.who_button = self._button("Who is who  (E)", self._who_pressed)
+        self.who_button.setCheckable(True)
+        self.who_button.setToolTip("Everybody that the app sees, and what it takes them for.\n"
+                                   "Box in the colour of the shirt: a player. Double box: a goalkeeper. Yellow with R: a referee.\n"
+                                   "White and dashed: a player whose team is not known. Grey: somebody beside the pitch.")
+        self.line = look.mark(QLabel(), soft=True)
+        self.line.setWordWrap(True)
+        self.line.setFixedHeight(34)             # two lines: the picture must not jump with the length of the text
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.slider.setToolTip("The whole match. Drag to look at any time.")
         self.slider.valueChanged.connect(self._slid)
+        people = QHBoxLayout()
+        people.setSpacing(8)
+        people.addWidget(self.who_button)
+        people.addWidget(self.line, 1)
         row = QHBoxLayout()
         row.setSpacing(6)
         for widget in (self.play_button, self.more_button, self.add_button, self.back_button):
@@ -185,6 +244,7 @@ class MomentView(QWidget):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(6)
         column.addWidget(self.picture, 1)
+        column.addLayout(people)
         column.addLayout(row)
         column.addWidget(self.strip)
         column.addLayout(place)
@@ -229,6 +289,18 @@ class MomentView(QWidget):
         if pictures:
             pictures.arrived.connect(self._arrived)
             pictures.sharpened.connect(self._sharpened)
+        self._show()
+
+    def set_who(self, who, why=""):
+        """who: a shown.Shown of this video, or None and why there is none."""
+        self.who, self.why = who, why
+        self.who_button.setEnabled(who is not None)
+        self.who_button.setChecked(who is not None and self.wanted)
+        self._show()
+
+    def _who_pressed(self):
+        self.wanted = self.who_button.isChecked()
+        self.who_wanted.emit(self.wanted)
         self._show()
 
     def resizeEvent(self, _):
@@ -350,6 +422,7 @@ class MomentView(QWidget):
             self.strip.show_images([], [], None)
             self.when.setText("")
             self.back_button.hide()
+            self._tell_who(None)
             return
         images = clip.images                     # the reading thread may start a new list at any time
         if clip.done and images:                                       # the video may end within these seconds
@@ -359,8 +432,10 @@ class MomentView(QWidget):
             image = self.sharp[1]
         first = self.index == 0
         self.picture.say("No picture: the video ends here, or cannot be read here." if clip.done else "Loading")
+        people = self.who.at(self.number) if self.who_button.isChecked() and (image is not None or not clip.done) else None
         self.picture.show_image(image, clip.ball if first else None, clip.player if first else None,
-                                self.marks.get(self.number))
+                                self.marks.get(self.number), people)
+        self._tell_who(people)
         places = [i for i in steps(self.span) if not clip.done or i < len(images)]
         near = max((n for n, i in enumerate(places) if i <= self.index), default=None)
         self.strip.show_images([images[i] if i < len(images) else None for i in places],
@@ -370,6 +445,11 @@ class MomentView(QWidget):
         self.slider.blockSignals(True)
         self.slider.setValue(self.number)
         self.slider.blockSignals(False)
+
+    def _tell_who(self, people):
+        self.line.setText(self.why if self.who is None else "" if people is None else
+                          in_words(people) if self.number < len(self.who) else "The analysis did not get this far.")
+        self.seen.emit(people)
 
     def _where(self):
         text = f"{clock(self.time_s)} of {clock(self.last / FPS)}"

@@ -16,6 +16,7 @@ from onball import runtime
 from onball.export import clock
 from onball.project import SAME_S, Project, confidence
 from onball.schema import FPS, new_event
+from onball.shown import Shown
 
 from . import look
 from .label_panel import LabelPanel
@@ -59,7 +60,7 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_X: self.reject, Qt.Key.Key_Insert: self.add_missed, Qt.Key.Key_Escape: self._leave_draft,
             Qt.Key.Key_Space: self.view.toggle_play, Qt.Key.Key_Plus: self.view.toggle_span,
             Qt.Key.Key_Equal: self.view.toggle_span, Qt.Key.Key_Home: self.view.back,
-            Qt.Key.Key_W: self._name_player}
+            Qt.Key.Key_W: self._name_player, Qt.Key.Key_E: self.view.who_button.click}
         self.walking = {Qt.Key.Key_Left: lambda: self.view.step(-1), Qt.Key.Key_Right: lambda: self.view.step(1),
                         Qt.Key.Key_Up: lambda: self._walk(-1), Qt.Key.Key_Down: lambda: self._walk(1)}
         self.winId()                             # creates the window that receives the keys
@@ -165,6 +166,9 @@ class MainWindow(QMainWindow):
         self.view, self.panel = MomentView(), LabelPanel()
         self.view.add.connect(self.add_missed)
         self.view.ball_marked.connect(self.mark_ball)
+        self.view.wanted = self.settings.value("who_is_who", True, type=bool)
+        self.view.who_wanted.connect(lambda on: self.settings.setValue("who_is_who", on))
+        self.view.seen.connect(self.map.show_people)
         self.panel.save.connect(self.save)
         self.panel.reject.connect(self.reject)
         self.panel.undo.connect(self.undo)
@@ -358,10 +362,11 @@ class MainWindow(QMainWindow):
         gone = self.project.set_video_path(video, path)
         if gone is not None:
             self.settings.remove(f"video{gone}")
-            try:
-                self._cache(gone).unlink(missing_ok=True)
-            except OSError:                      # in use; nothing will read it again
-                pass
+            for file in (self._cache(gone), self._who_file(gone)):
+                try:
+                    file.unlink(missing_ok=True)
+                except OSError:                  # in use; nothing will read it again
+                    pass
 
     def _refused(self, pictures, why):
         if pictures is self.pictures:
@@ -387,10 +392,18 @@ class MainWindow(QMainWindow):
             self.swatches[team].setEnabled(self.video is not None)
         self._teams_changed()
         self.view.set_marks(self.project.ball_marks(self.video) if self.video is not None else [])
+        self._show_who()
         self._working(self.work)
         if self.video is None:
             self.view.picture.say("Open a match video to begin.")
         self.reload()
+
+    def _show_who(self):
+        """Who is who in the match that is open, or why that is not known."""
+        why = "" if self.video is None else "After the analysis you see here who is who." if not self._kept("reached_s") else \
+            "The version that analysed this match cannot tell who is who." if self._kept("who") == "cannot" else \
+            "Press Analyse again to see who is who."
+        self.view.set_who(None if self.video is None else Shown.load(self._who_file(self.video)), why)
 
     def _kept(self, name):
         return self.settings.value(f"video{self.video}/{name}")
@@ -423,6 +436,8 @@ class MainWindow(QMainWindow):
         for team, button in self.swatches.items():
             button.setIcon(look.swatch(self.colours[team], team))
         self.panel.set_teams(self.names, self.colours)
+        self.view.picture.colours = self.colours
+        self.view.picture.update()
         self._refresh_tab()
 
     # The list of moments
@@ -751,6 +766,10 @@ class MainWindow(QMainWindow):
     def _cache(self, video):
         return self.folder / "cache" / f"{video}.npz"
 
+    def _who_file(self, video):
+        """Where who is who of a match is kept: see onball.shown."""
+        return self._cache(video).with_suffix(".who.npz")
+
     def _device(self):
         """The device to use, and the note under which an automatic choice is remembered.
 
@@ -776,7 +795,7 @@ class MainWindow(QMainWindow):
             return
         device, note = self._device()
         work = Analyse(self.project, self.video, self.path, self.models, device, note, self._cache(self.video),
-                       float(self._kept("reached_s") or 0))
+                       self._who_file(self.video), float(self._kept("reached_s") or 0))
         work.ready.connect(self._analysed)
         self._start(work, "Preparing the analysis")
 
@@ -792,6 +811,7 @@ class MainWindow(QMainWindow):
             if result.pitch:
                 self._keep("pitch", json.dumps(result.pitch), video)
             self._keep("running", json.dumps(result.running), video)
+            self._keep("who", "cannot" if result.shown is None and result.done_s else "", video)
             for team, colour in colours.items():
                 if not self.settings.value(f"video{video}/{team}/colour"):
                     self._keep(f"{team}/colour", colour, video)
@@ -799,6 +819,7 @@ class MainWindow(QMainWindow):
             for team in "AB":
                 self.colours[team] = self._kept(f"{team}/colour")
             self._teams_changed()
+            self._show_who()
             self.reload(quiet=self.panel.draft or self.panel.touched)
         news = []
         if not stored:

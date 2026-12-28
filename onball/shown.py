@@ -37,19 +37,19 @@ class Shown:
 
         Boxes with nobody in them are left out. A role that is not known is that of a player: he takes part in the game.
         """
-        rows = [np.zeros((0, 4), np.int16)], [np.zeros(0, np.uint8)], [np.zeros(0, np.int8)], [np.zeros((0, 2), np.int16)]
-        for (_, boxes, *_), (roles, teams, *_), camera in zip(images, said, cameras):
-            real = roles != "nobody"
-            boxes, roles = np.asarray(boxes, float)[real, :4], roles[real]
-            places = on_pitch(camera, np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]])
-            places[boxes[:, 3] > FRAME_H - 4] = np.nan           # the feet are below the picture
-            role = np.zeros(len(roles), np.uint8)
-            for k, name in enumerate(KINDS):
-                role[roles == name] = k
-            for to, values in zip(rows, (np.round(boxes * FINE), role, teams[real], np.nan_to_num(np.round(places * 100), nan=UNKNOWN))):
-                to.append(values.astype(to[0].dtype))
-        return cls(np.array([len(r) for r in rows[1][1:]], np.int32), np.array([_known(c) for c in cameras], bool),
-                   *map(np.concatenate, rows))
+        count = [len(boxes) for _, boxes, *_ in images]
+        boxes = np.concatenate([np.zeros((0, 4)), *(np.asarray(boxes)[:, :4] for _, boxes, *_ in images)])
+        roles, teams = (np.concatenate([np.zeros(0, kind), *(one[k] for one in said)]) for k, kind in ((0, "U8"), (1, int)))
+        feet, places = np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]], np.full((len(boxes), 2), np.nan)
+        for camera, end, n in zip(cameras, np.cumsum(count, dtype=int), count):
+            places[end - n:end] = on_pitch(camera, feet[end - n:end])
+        places[boxes[:, 3] > FRAME_H - 4] = np.nan               # the feet are below the picture
+        role, real = np.zeros(len(roles), np.uint8), roles != "nobody"
+        for k, name in enumerate(KINDS):
+            role[roles == name] = k
+        return cls(np.bincount(np.repeat(np.arange(len(count)), count)[real], minlength=len(count)).astype(np.int32),
+                   np.array([_known(c) for c in cameras], bool), np.round(boxes * FINE).astype(np.int16)[real], role[real],
+                   teams.astype(np.int8)[real], np.nan_to_num(np.round(places * 100), nan=UNKNOWN).astype(np.int16)[real])
 
     def __len__(self):
         return len(self.count)

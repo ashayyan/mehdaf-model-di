@@ -164,14 +164,19 @@ fastest one that gives the right numbers.
    | 0, 4 to 9 | open play, corner, throw-in, free kick, goal kick, penalty, kick-off | W | name the player |
    | Enter | save and go on | Shift+Enter | save, and nothing else happens in these seconds |
    | Space | play | Insert | add an action that the app missed |
+   | E | who is who, on or off | | |
 
-3. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
-4. The small **map** under the list shows where on the pitch the moments happened, in the colours of the teams and with the
+3. **Who is who** draws a box around everybody that the app sees, in the shirt colour of the team, at every moment of the match
+   and while it plays. A double box is a goalkeeper, yellow with an R a referee, white and dashed a player whose team is not known,
+   and thin and grey somebody beside the pitch. One line counts them, and the map shows where they stand. For a match that an
+   earlier version analysed, press **Analyse** again. It takes about 16 MB on the disk for a match.
+4. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
+5. The small **map** under the list shows where on the pitch the moments happened, in the colours of the teams and with the
    far side on top. Click a moment to go to it. Where the ball or the pitch was not found, the app says
    that the place is not known.
-5. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
+6. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
    numbers that are the same player can be joined there.
-6. **Training**, see below.
+7. **Training**, see below.
 
 Pass lengths: short is under 15 m, medium 15 to 30 m, long 30 m or more. A pass worked when a teammate touches the ball
 next. A corner or throw-in is counted as a pass, and also in its own column.

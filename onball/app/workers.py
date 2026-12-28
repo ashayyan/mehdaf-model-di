@@ -184,11 +184,11 @@ class Work(QThread):
 class Analyse(Work):
     ready = Signal(object, bool, dict)           # Analysis, stored or not, {team: shirt colour}
 
-    def __init__(self, project, video, path, models, device, note, cache, reached_s):
+    def __init__(self, project, video, path, models, device, note, cache, who, reached_s):
         super().__init__()
         self.note = note                         # where the choice of an automatic device is remembered
         self.project, self.video, self.path, self.models = project, video, path, models
-        self.device, self.cache, self.reached_s = device, cache, reached_s
+        self.device, self.cache, self.who, self.reached_s = device, cache, who, reached_s
 
     def work(self):
         result = analyse(self.path, self.models, self.device, on_progress=self.progress.emit,
@@ -198,6 +198,7 @@ class Analyse(Work):
         keep = not (self.stopping or result.error) or result.done_s >= max([self.reached_s, *waiting])
         if keep:
             self.project.add_events(self.video, result.events)
+            self._store_who(result)
         colours = {}
         if not self.stopping:
             try:
@@ -205,6 +206,20 @@ class Analyse(Work):
             except Exception:                    # a damaged picture; the moments count without the colours
                 pass
         self.ready.emit(result, keep, colours)
+
+    def _store_who(self, result):
+        """Store who is who. If that fails the moments stay; what an earlier analysis said goes in any case."""
+        try:
+            if result.shown:
+                result.shown.save(self.who)
+                return
+        except OSError as e:
+            problem = f"who is who could not be stored ({e.strerror or e}). Analyse again when there is room on the disk."
+            result.error = f"{result.error}; {problem}" if result.error else problem
+        try:
+            self.who.unlink(missing_ok=True)
+        except OSError:                          # in use
+            pass
 
 
 def team_colours(path, events, models):
