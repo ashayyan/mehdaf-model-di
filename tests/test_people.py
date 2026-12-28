@@ -472,6 +472,30 @@ def test_a_closer_look_tells_what_the_finder_cannot():
     assert role[np.arange(27) != 24].min() > 0.9, role.round(2)
 
 
+def test_a_coach_in_the_clothes_of_the_referee_is_told_from_a_linesman_by_all_that_is_known():
+    """Both stand on the line in black. The finder and the closer look know better than the clothes, but not each on its own."""
+    images, who = match(ONE)
+    put(images, 23, (10, -34.6), 0.8)
+    says = {23: (0.02, 0.02, 0.05, 0.91), 24: (0.02, 0.02, 0.91, 0.05)}
+    sees = seen_as(images, who, 0.6)
+    pitch = [Above()] * ONE
+    blind, _ = shares(images, who, people(sees, pitch))
+    role, team = shares(images, who, people(closer(sees, who, says), pitch))
+    assert blind[23] < 0.1 and role[[23, 24]].min() > 0.95 and team[[23, 24]].min() > 0.95, (blind.round(2), role.round(2))
+    assert role.min() > 0.9, role.round(2)
+
+
+def test_who_is_no_linesman_after_all_may_be_a_player():
+    """He keeps to the line and runs along it as linesmen do, but everything says that he plays."""
+    images, who = match(ONE)
+    for i, image in enumerate(images):
+        put([image], 10, (-20 + 5 * np.sin(0.8 * i / FPS), 33.2 + 0.4 * np.sin(i / 9)), 0.8)
+    sees, pitch = seen_as(images, who, 0.6), [Above()] * ONE
+    blind, _ = shares(images, who, people(sees, pitch))
+    role, team = shares(images, who, people(closer(sees, who, {10: (0.94, 0.02, 0.02, 0.02)}), pitch))
+    assert blind[10] < 0.1 and role[10] > 0.95 and team[10] > 0.95, (blind[10], role[10], team[10])
+
+
 def test_a_closer_look_that_tells_nothing_changes_nothing():
     images, who = match(ONE)
     images, pitch = seen_as(images, who), [Above()] * ONE

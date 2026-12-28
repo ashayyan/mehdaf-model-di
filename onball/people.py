@@ -52,7 +52,9 @@ OUT_SEEN, NEAR_LINE = 0.5, 4.0 # seen as outside this surely, and not farther th
 ROLE_SEEN = 0.7                # seen as keeper or referee this surely he is, in whatever clothes, and as player if they tell nothing
 IN_SEEN = 0.7                  # seen as a player this surely he is none of those beside the pitch, if not BESIDE it
 CLOSER, CLOSER_S = 2.0, 6.0    # weight of a closer look beside what the finder sees, and the seconds before and after it that count
-NAME_S = 4.0                   # everybody is what he was called most often in so many seconds before and after
+AT_LINE = -3.5, 4.0            # between so many metres outside the near or far line coaches and linesmen look alike. There all that is
+LINESMAN = 0.27, 0.48, 0.61, 0.48, 2.12, -1.37      # known counts together, with these weights: see _linesman()
+NAME_S = 2.0                   # everybody is what he was called most often in so many seconds before and after
 NO_LAMP = 0.5                  # seen as a referee this surely he is no lamp, though he may stand in front of one
 TALL = 1.257                   # beside the pitch: what is usually so many times as high as a player is a lamp, a pillar or a tent
                                # (2.2 m if players come out at 1.75 m). Of the real people there about 1 in 150 is
@@ -81,8 +83,10 @@ def people(images, pitch=None, rate=FPS):
     ids, boxes, looks = (np.concatenate([np.reshape(i[k], shape) for i in images])
                          for k, shape in ((0, -1), (1, (-1, 5)), (2, (-1, WIDE))))
     kinds = np.concatenate([i[3] for i in images]) if all(len(i) > 3 for i in images) else None
+    finder, closer = kinds, None
     if kinds is not None and all(len(i) > 4 for i in images):
-        kinds = _closer(kinds, np.concatenate([i[4] for i in images]), _Around(ids, image, CLOSER_S * rate))
+        closer = _look_closer(np.concatenate([i[4] for i in images]), _Around(ids, image, CLOSER_S * rate))
+        kinds = _closer(kinds, closer)
     around = _Around(ids, image, STEADY_S * rate)
     places, size, asked = _places(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))
     half = np.array(size) / 2
@@ -143,6 +147,13 @@ def people(images, pitch=None, rate=FPS):
     linesman = leaves & (along & (walks | holds & (moved > RUNS)) | (eye[:, 2] > OUT_SEEN))
     role[leaves] = "outside"
     role[linesman] = "referee"
+    if closer is not None:
+        off = np.abs(steady[:, 1]) - half[1]
+        doubt = along & (off > AT_LINE[0]) & (off < AT_LINE[1]) & closer.any(1)
+        is_one = _linesman(finder, closer, clothes, long) & (eye[:, 2] > eye[:, 3])      # clothes alone make nobody one
+        role[doubt & ~is_one & (role == "referee")] = "outside"
+        role[doubt & is_one] = "referee"
+        linesman = np.where(doubt, is_one, linesman)
     role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
     role[(clear < SHADOW) & (_hue(looks, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"]) & ~linesman] = "nobody"
     before = role.copy()
@@ -177,16 +188,28 @@ def _seen(kinds, around):
     return out / out.sum(1, keepdims=True)
 
 
-def _closer(kinds, looks, around):
-    """The finder's chances (N, 4) and those of a closer look, (N, 4) with NaN where there was none, put together.
+def _look_closer(looks, around):
+    """What closer looks (N, 4), NaN where there was none, tell of each one over the images around: mean logarithms (N, 4).
 
-    The closer look tells neither keepers from players: for both it counts how likely one of the two is.
+    They tell neither keepers from players: for both it counts how likely one of the two is. Zeros mean that nothing is told.
     """
     looks = np.c_[looks[:, :2].sum(1), looks[:, :2].sum(1), looks[:, 2:]].astype(np.float64)
-    more = np.nan_to_num(around.mean(np.log(np.maximum(looks, FAINTEST))))
-    out = np.log(np.maximum(kinds.astype(np.float64), FAINTEST)) + CLOSER * more
+    return np.nan_to_num(around.mean(np.log(np.maximum(looks, FAINTEST))))
+
+
+def _closer(kinds, closer):
+    """The finder's chances (N, 4) and what closer looks tell, put together."""
+    out = np.log(np.maximum(kinds.astype(np.float64), FAINTEST)) + CLOSER * closer
     out = np.exp(out - out.max(1, keepdims=True))
     return (out / out.sum(1, keepdims=True)).astype(np.float32)
+
+
+def _linesman(finder, closer, clothes, around):
+    """Whether each one at a line is a linesman: how much more a referee than somebody outside, and than a player, he is for the
+    finder and for the closer look, and whether he wears what the referee wears."""
+    seen = around.mean(np.log(np.maximum(finder.astype(np.float64), FAINTEST)))
+    says = [x[:, 2] - x[:, other] for x in (seen, closer) for other in (3, 0)] + [clothes.chances(around)[:, REFEREE]]
+    return np.stack(says, 1) @ np.array(LINESMAN[:-1]) + LINESMAN[-1] > 0
 
 
 def _steady(role, chance, around):
