@@ -60,6 +60,7 @@ def _runtime_problem():
 def _analyse(args):
     from . import engine
     from .export import clock, stats_to_csv, to_csv, to_json
+    from .running import shown
     from .stats import count_events
     if not args.video.is_file():
         return _fail(f"no such file: {args.video}")
@@ -84,9 +85,10 @@ def _analyse(args):
 
     counts, code = count_events(result.events), 0
     prefix = "stopped-" if stop and earlier else ""        # part of a match must not replace a whole one
-    for name, write, content in zip(RESULTS, (to_csv, to_json, stats_to_csv), (result.events, result.events, counts)):
+    writes = ((to_csv, result.events), (to_json, result.events), (stats_to_csv, counts))
+    for name, (write, content) in zip(RESULTS, writes):
         try:
-            write(content, args.out / (prefix + name))
+            write(content, args.out / (prefix + name), *([result.running] if content is counts else []))
         except OSError as e:
             code = _fail(e, 1)
     for team in sorted(counts["teams"], key=lambda t: (t is None, t)):
@@ -94,6 +96,8 @@ def _analyse(args):
         totals = [f"{kind} {row['total']}" for kind, row in kinds.items() if kind != "setpieces"]
         totals += [f"{name.replace('_', ' ')} {n}" for name, n in kinds["setpieces"].items()]
         print(f"Team {team or 'unknown'}: {', '.join(totals)}")
+    for team, row in result.running.items():
+        print(f"Team {team} ran: {', '.join(f'{value} {text}' for text, value in shown(row) if value is not None)}")
     print(f"{len(result.events)} events in {clock(result.done_s)} of video, {clock(result.seconds)} on {result.device}")
     print(f"Results: {args.out}")
     if result.error:

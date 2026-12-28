@@ -163,6 +163,22 @@ fastest one that gives the right numbers.
 Pass lengths: short is under 15 m, medium 15 to 30 m, long 30 m or more. A pass worked when a teammate touches the ball
 next. A corner or throw-in is counted as a pass, and also in its own column.
 
+**What the teams ran** stands on top of the table when the pitch was found: how far a player of the team ran in 90 minutes, on
+average, the highest speed that one of them kept up for a second, fast runs (2 seconds over 15 km/h with 0.8 over 20) and
+sprints (with 1 second over 25). For a match that an earlier version analysed, press **Analyse** again. Good to know:
+
+- Only players in the picture can be measured, so runs and sprints are those that were *seen*. The last line says how many
+  players of the team were followed at a time, on average over the whole film. The distance is their pace, carried over to
+  90 minutes of film, pauses too. It is left open if hardly anything was seen.
+- Compared once with GPS watches (20 minutes of one match, before the filter for jumps was added): distance 4.3% higher than
+  GPS, 4.8% off for one player on average. The GPS data are by Synowiec, Nowak and Kamola,
+  [doi:10.5281/zenodo.14867795](https://doi.org/10.5281/zenodo.14867795), CC BY 4.0.
+- Compared once with the cameras of another company: team distance 2% to 3% higher over a whole match; in its second half,
+  which had no part in choosing the method, 3% fewer fast runs and 20% fewer sprints. When several men sprint side by side,
+  some of it is lost. For this the place of the camera was measured by hand, not found by the app.
+- Both were filmed with cameras that see the whole pitch. With a camera that follows the ball, expect less.
+- There are no numbers for single players yet, because one player can have several names in a match.
+
 ![Counts](docs/images/app-counts.png)
 
 ### Without the app
@@ -171,7 +187,7 @@ next. A corner or throw-in is counted as a pass, and also in its own column.
 onball analyse match.mp4 --out results\match1
 ```
 
-This writes `counts.csv`, `events.csv` and `events.json`. Give every video its own folder. In `events.csv`, `metres along`
+This writes `counts.csv` (with what the teams ran), `events.csv` and `events.json`. Give every video its own folder. In `events.csv`, `metres along`
 and `metres across` count from the centre spot, to the right and away from the camera; they are empty where the ball
 or the pitch was not found.
 

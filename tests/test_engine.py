@@ -194,6 +194,26 @@ def test_with_a_pitch_every_event_has_its_place(setup, with_pitch, tmp_path):
         assert z["features"].shape == (SECONDS * FPS, 6) and z["features"][:, 3:].min() > 0.9
 
 
+def test_what_the_teams_ran_is_measured_where_the_pitch_is_known(setup, with_pitch, monkeypatch):
+    path, models = setup
+    asked = []
+
+    def running(images, cameras, said):
+        asked.append((images, cameras, said))
+        return {"A": {"metres": 7.0}}
+    monkeypatch.setattr(engine, "running", running)
+    assert analyse(path, models, device="cpu").running == {"A": {"metres": 7.0}}
+    (images, cameras, said), = asked
+    assert len(images) == len(cameras) == len(said) == SECONDS * FPS
+    assert cameras[0] is None and cameras[-1] is Above
+    assert all(len(ids) == len(roles) == len(teams) for (ids, *_), (roles, teams, _) in zip(images, said))
+
+
+def test_without_a_pitch_nothing_is_said_about_running(setup):
+    path, models = setup
+    assert analyse(path, models, device="cpu").running == {}
+
+
 def test_the_ground_is_learned_from_pictures_all_over_the_video(setup, with_pitch, monkeypatch):
     path, models = setup
     learned, given = [], []
@@ -217,7 +237,7 @@ def test_a_finder_without_a_pitch_does_not_look_around(setup, monkeypatch):
 
 def test_the_parts_tell_each_other_what_they_know(monkeypatch):
     """The ball path gets the cameras, the pitch the cuts, and only a finder that sees the pitch gets the new boxes."""
-    whole, cuts, cameras, given = [], [], [object() for _ in range(24)], []
+    whole, cuts, cameras, given = [], [], [SimpleNamespace(sure=0.0) for _ in range(24)], []
 
     class Pitch:
         def __init__(self, ground):
