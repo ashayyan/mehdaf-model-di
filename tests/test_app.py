@@ -927,9 +927,9 @@ def test_only_a_player_without_a_team_is_dashed(app):
 
 
 def test_a_letter_says_what_the_colour_does_not(app):
-    def tag(picture, colour):
-        letter = any(away(picture, x, y, colour) < 60 for x in range(97, 103) for y in range(117, 125))
-        return away(picture, 95, 116, "#000000") < 120 and letter
+    def tag(picture, colour):                              # every font has other lines, some too thin for the full colour
+        inside = [(away(picture, x, y, "#000000"), away(picture, x, y, colour)) for x in range(95, 104) for y in range(116, 125)]
+        return any(black < 120 for black, _ in inside) and any(ink < black for black, ink in inside)
     assert tag(pictured((100, 150, "referee", -1)), look.REFEREE)
     assert not tag(pictured((100, 150, "player", 0)), "#cc2233")
     assert tag(pictured((100, 150, "player", 0), colours={"A": None, "B": None}), look.SHIRTS[0])
