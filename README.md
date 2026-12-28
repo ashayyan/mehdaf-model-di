@@ -168,8 +168,9 @@ fastest one that gives the right numbers.
 
 3. **Who is who** draws a box around everybody that the app sees, in the shirt colour of the team, at every moment of the match
    and while it plays. A double box is a goalkeeper, yellow with an R a referee, white and dashed a player whose team is not known,
-   and thin and grey somebody beside the pitch. One line counts them, and the map shows where they stand. For a match that an
-   earlier version analysed, press **Analyse** again. It takes about 16 MB on the disk for a match.
+   and thin and grey somebody beside the pitch. One line counts them, and the map shows where they stand, with a ring
+   around a goalkeeper and a referee as a diamond. For a match that an earlier version analysed, press **Analyse** again.
+   It takes about 16 MB on the disk for a match.
 4. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
 5. The small **map** under the list shows where on the pitch the moments happened, in the colours of the teams and with the
    far side on top. Click a moment to go to it. Where the ball or the pitch was not found, the app says

@@ -47,6 +47,7 @@ cache does; `Shown.load(path)` returns None if the file is missing, broken or fr
   white and dashed. The mark of the ball and of the acting player stay on top. The small pictures below stay clean.
 - One line under the picture: "10 and 9 players, 1 goalkeeper, 2 referees, 6 beside the pitch. Pitch found."
 - On the map: with the button down, everybody whose place is known at this image, in the same colours, on top of faint moments;
+  a keeper with a ring and a referee as a diamond, because a team may play in yellow;
   clicking a moment works as before.
 - A match that was analysed before: the button is off and says "Press Analyse again to see who is who."
 

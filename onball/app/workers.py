@@ -14,6 +14,7 @@ from onball import runtime
 from onball.engine import analyse, holder
 from onball.locate import decode
 from onball.schema import FPS, FRAME_H, FRAME_W
+from onball.shown import Shown
 from onball.teams import shirt_colour
 from onball.video import VideoReader
 
@@ -195,7 +196,8 @@ class Analyse(Work):
                          cancelled=lambda: self.stopping, cache=self.cache)
         # A run that ended early and got less far than an earlier one would throw away moments found then.
         waiting = [e["time_s"] for e in self.project.events(self.video, "candidate")]
-        keep = not (self.stopping or result.error) or result.done_s >= max([self.reached_s, *waiting])
+        named_s = len(Shown.load(self.who) or ()) / FPS          # reached_s is not known if the window was closed meanwhile
+        keep = not (self.stopping or result.error) or result.done_s >= max([self.reached_s, named_s, *waiting])
         if keep:
             self.project.add_events(self.video, result.events)
             self._store_who(result)

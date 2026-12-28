@@ -20,16 +20,18 @@ import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QKeyEvent
+from PySide6.QtGui import QColor, QImage, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from onball.app import look, main_window, train_view, workers
 from onball.app.main_window import MainWindow
+from onball.app.pitch_map import GRASS, Field
+from onball.app.strip import Picture
 from onball.engine import Analysis
 from onball.project import Project
 from onball.schema import FPS, new_event
-from onball.shown import Shown
+from onball.shown import Seen, Shown
 
 from test_shown import camera, film, image
 
@@ -848,6 +850,89 @@ def test_the_ball_stays_on_top_of_the_boxes(named):
     assert drawn(named.view.picture, on_picture(named, 385, 140), look.BALL)
 
 
+LAWN = "#6fae60"
+SHIRTS = {"A": "#cc2233", "B": "#f0f0f0"}
+
+
+def pictured(*people, colours=SHIRTS, player=None):
+    """The large picture, one pixel for each of the 640 x 360, with the people that image() makes. player: the acting one."""
+    grass = QImage(640, 360, QImage.Format.Format_RGB32)
+    grass.fill(QColor(LAWN))
+    picture = Picture()
+    picture.resize(640, 360)
+    picture.colours = colours
+    picture.show_image(grass, player=player, people=film([camera()], image(*people)).at(0))
+    return picture.grab().toImage()
+
+
+def mapped_alone(role=None, team=-1, colours=SHIRTS, events=(), people=True):
+    """The map with one person, whose place is the middle of pixel (80, 50)."""
+    field = Field()
+    field.resize(226, 152)
+    scale = field.at(1, 0).x() - field.at(0, 0).x()
+    place = (80.5 - 113) / scale, (76 - 50.5) / scale
+    field.events = [dict(id=1, team=team, x_m=place[0], y_m=place[1]) for team in events]
+    who = ([role], [team], np.array([place])) if role else ([], [], np.zeros((0, 2)))
+    field.colours, field.people = colours, Seen(np.zeros((0, 4)), *who, True) if people else None
+    return field.grab().toImage()
+
+
+def away(picture, x, y, colour):
+    """How far the pixel is from a colour: 0 is the same, 765 is black from white."""
+    a, b = picture.pixelColor(x, y), QColor(colour)
+    return abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue())
+
+
+@pytest.mark.parametrize("colour", ["#f0f0f0", "#cc2233", "#101018", "#20306a", "#7a1022"])
+def test_a_keeper_has_two_boxes_that_can_be_told_apart(app, colour):
+    for role, lines in (("player", 1), ("keeper", 2)):
+        picture = pictured((100, 150, role, 0), colours={"A": colour, "B": None})
+        side = "".join("#" if away(picture, x, 140, colour) < 200 else " " for x in range(80, 97))
+        assert len(side.split()) == lines, (role, side)
+
+
+def test_a_box_has_an_edge_that_is_dark_around_light_colours_and_light_around_dark_ones(app):
+    light, dark = ([pictured((100, 150, "player", 0), colours={"A": colour, "B": None}).pixelColor(x, 140).lightness()
+                    for x in (91, 92)] for colour in ("#f0f0f0", "#101018"))
+    assert min(light) < QColor(LAWN).lightness() - 30 and max(dark) > QColor(LAWN).lightness() + 25
+
+
+def test_only_a_player_without_a_team_is_dashed(app):
+    for team, gaps in ((1, False), (-1, True)):
+        picture = pictured((100, 150, "player", team))
+        side = [away(picture, 93, y, "#ffffff") for y in range(131, 148)]
+        assert min(side) < 60 and (max(side) > 300) == gaps
+
+
+def test_a_letter_says_what_the_colour_does_not(app):
+    def tag(picture, colour):
+        letter = any(away(picture, x, y, colour) < 60 for x in range(97, 103) for y in range(117, 125))
+        return away(picture, 95, 116, "#000000") < 120 and letter
+    assert tag(pictured((100, 150, "referee", -1)), look.REFEREE)
+    assert not tag(pictured((100, 150, "player", 0)), "#cc2233")
+    assert tag(pictured((100, 150, "player", 0), colours={"A": None, "B": None}), look.SHIRTS[0])
+
+
+def test_who_lies_on_top_where_boxes_cross(app):
+    referee, player = (100, 150, "referee", -1), (105, 140, "player", 0)          # a side of his box is in the letter
+    assert pictured(referee, player) == pictured(player, referee)
+    acting = pictured((100, 150, "player", 0), (95, 165, "player", 1), player=(95, 129.5, 105, 150))
+    assert away(acting, 91, 142, look.ACCENT) < 30
+
+
+def test_the_map_tells_people_apart_without_letters(app):
+    yellow = {"A": look.REFEREE, "B": None}
+    player, keeper, referee = (mapped_alone(role, 0, yellow) for role in ("player", "keeper", "referee"))
+    assert player != referee and all(away(one, 80, 50, look.REFEREE) < 30 for one in (player, keeper, referee))
+    assert min(away(keeper, x, 50, look.REFEREE) for x in (86, 87)) < 150 < away(player, 86, 50, look.REFEREE)
+    assert away(mapped_alone("player", -1), 80, 50, GRASS) < 30
+
+
+def test_moments_are_faint_under_the_people_but_seen(app):
+    strong, faint = (away(mapped_alone(events="A", people=people), 80, 50, GRASS) for people in (False, True))
+    assert 60 < faint < strong / 2
+
+
 def test_one_line_says_who_is_there(named):
     line = named.view.line
     assert line.text() == "2 and 1 players, 1 player of an unknown team, 1 goalkeeper, 1 referee, 1 beside the pitch. " \
@@ -921,6 +1006,31 @@ def test_the_map_shows_everybody_whose_place_is_known(named):
     assert not field.isVisible() and "not known in this match" in named.map.note.text()
 
 
+def test_where_the_pitch_was_never_found_the_map_says_so(named):
+    film([None] * 150, *[image(*CROWD)] * 150).save(named._who_file(named.video))
+    named._show_match()
+    assert named.view.line.text().endswith("1 beside the pitch. Pitch not found.")
+    assert not named.map.field.isVisible() and "not known in this match" in named.map.note.text()
+
+
+def test_the_moments_on_the_map_are_drawn_once_and_again_when_they_change(mapped):
+    crowd().save(mapped._who_file(mapped.video))
+    mapped._show_match()
+    field, seen = mapped.map.field, []
+
+    def renewed():
+        field.grab()
+        seen.append(field.still)
+        return len(seen) > 1 and seen[-1] is not seen[-2]
+    renewed()
+    mapped.view.slider.setValue(61)
+    assert not renewed()
+    for change in (lambda: mapped._select(1), lambda: press(mapped, "X"), lambda: field.resize(field.width() - 9, field.height()),
+                   lambda: press(mapped, "E"), lambda: press(mapped, "E")):
+        change()
+        assert renewed()
+
+
 def test_moments_on_the_map_can_be_clicked_among_the_people(mapped):
     crowd().save(mapped._who_file(mapped.video))
     mapped._show_match()
@@ -957,11 +1067,34 @@ def test_an_analysis_keeps_who_is_who_and_a_shorter_one_changes_nothing(window, 
     slow_engine.finish.clear()
     window.start_analysis()
     assert len(window.view.who) == 150 and window.view.line.text()          # the earlier one stays on screen meanwhile
+    before = window.view.who
+    window.stop_work()
+    wait(lambda: window.work is None)
+    assert window.view.who is before and len(Shown.load(window._who_file(window.video))) == 150
+    slow_engine.done_s, slow_engine.shown = 12.0, crowd(149)
+    assert analysed(window, slow_engine) == "" and len(window.view.who) == 149
+
+
+def test_a_stopped_run_does_not_shorten_what_was_kept_when_the_window_was_closed(window, clip, slow_engine):
+    open_match(window, clip)
+    crowd().save(window._who_file(window.video))           # the window was closed before it could note how far that was
+    slow_engine.done_s, slow_engine.shown = 4.0, crowd(50)
+    window.start_analysis()
     window.stop_work()
     wait(lambda: window.work is None)
     assert len(window.view.who) == len(Shown.load(window._who_file(window.video))) == 150
-    slow_engine.done_s, slow_engine.shown = 12.0, crowd(149)
-    assert analysed(window, slow_engine) == "" and len(window.view.who) == 149
+
+
+def test_nobody_is_told_to_analyse_again_while_that_is_done(ready, slow_engine):
+    line = ready.view.line
+    ready._keep("reached_s", 12.0)                         # by an earlier version of the app
+    ready._show_match()
+    ready.start_analysis()
+    assert line.text() == "After the analysis you see here who is who."
+    slow_engine.error = ValueError("no")
+    slow_engine.finish.set()
+    wait(lambda: ready.work is None)
+    assert line.text() == "Press Analyse again to see who is who."
 
 
 def test_the_match_on_screen_does_not_get_the_people_of_another(window, clip, tmp_path, slow_engine):

@@ -1,6 +1,6 @@
 """A small map of the pitch with the moments of the match, and everybody who is on it now."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from onball.export import clock
@@ -21,6 +21,7 @@ class Field(QWidget):
     def __init__(self):
         super().__init__()
         self.events, self.colours, self.size_m, self.current, self.people = [], {}, SIZE, None, None
+        self.still = None        # the pitch and the moments, drawn; None if they have changed since
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
@@ -48,10 +49,28 @@ class Field(QWidget):
         lines = [f"{clock(e['time_s'])}  {look.ACTIONS[e['type']]}" for e in self.near(event.position())]
         QToolTip.showText(event.globalPosition().toPoint(), "\n".join(lines[:6]), self)
 
+    def renew(self):
+        """Draw everything again, not only the people."""
+        self.still = None
+        self.update()
+
+    def resizeEvent(self, _):
+        self.still = None
+
     def paintEvent(self, _):
+        ratio = self.devicePixelRatioF()
+        if self.still is None or self.still.devicePixelRatio() != ratio:         # for a long match too slow for every image
+            self.still = QPixmap(self.size() * ratio)
+            self.still.setDevicePixelRatio(ratio)
+            self.still.fill(QColor(GRASS))
+            self._draw_still(QPainter(self.still))
         p = QPainter(self)
+        p.drawPixmap(0, 0, self.still)
+        if self.people:
+            self._draw_people(p)
+
+    def _draw_still(self, p):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor(GRASS))
         p.setPen(QPen(QColor(PAINT), 1))
         long, wide = (s / 2 for s in self.size_m)
 
@@ -73,11 +92,10 @@ class Field(QWidget):
             p.setPen(QPen(QColor(look.TEXT if colour.lightnessF() < 0.55 else look.ON_ACCENT), 1))
             p.setBrush(colour if e["team"] else Qt.BrushStyle.NoBrush)           # hollow: the team is not known
             p.drawEllipse(place, DOT, DOT)
-        p.setOpacity(1)
-        if self.people:
-            self._draw_people(p)
+        p.end()
 
     def _draw_people(self, p):
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         for role, team, (x_m, y_m) in zip(self.people.roles, self.people.teams, self.people.places.tolist()):
             if x_m != x_m:                                                       # NaN: not known
                 continue
@@ -85,11 +103,15 @@ class Field(QWidget):
             edge = look.edge(colour)
             p.setPen(QPen(QColor(colour if hollow else edge), 1))
             p.setBrush(Qt.BrushStyle.NoBrush if hollow else QColor(colour))
-            p.drawEllipse(self.at(x_m, y_m), DOT, DOT)
+            place = self.at(x_m, y_m)
+            if role == "referee":                                                # another shape: a team may play in yellow
+                p.drawPolygon([place + QPointF(*tip) * (DOT + 2) for tip in ((0, -1), (1, 0), (0, 1), (-1, 0))])
+            else:
+                p.drawEllipse(place, DOT, DOT)
             if role == "keeper":
                 p.setPen(QPen(QColor(colour if edge == look.DARK else edge), 1.5))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(self.at(x_m, y_m), DOT + 3, DOT + 3)
+                p.drawEllipse(place, DOT + 3, DOT + 3)
 
 
 class PitchMap(QWidget):
@@ -107,8 +129,8 @@ class PitchMap(QWidget):
         column.addWidget(self.field)
         column.addWidget(self.note)
         self.setToolTip("The far side is on top, as in the picture. Click a moment to see it. A hollow dot: the team is "
-                        "not known.\nWith Who is who: everybody at the time of the picture, a goalkeeper with a ring, and the "
-                        "moments faint.")
+                        "not known.\nWith Who is who: everybody at the time of the picture, a goalkeeper with a ring, a "
+                        "referee as a yellow diamond, and the moments faint.")
         self.select(None)
 
     def show_events(self, events, colours, size=None):
@@ -120,8 +142,12 @@ class PitchMap(QWidget):
 
     def show_people(self, people):
         """people: the shown.Seen of the picture on screen, or None to show the moments alone."""
+        switched = (people is None) != (self.field.people is None)
         self.field.people = people
-        self.select(self.chosen)
+        if switched:
+            self.select(self.chosen)
+        elif people:
+            self.field.update()
 
     def select(self, event):
         """Mark the event that is on screen."""
@@ -132,4 +158,4 @@ class PitchMap(QWidget):
                           if not drawn else "This moment: place not known."
                           if event and event["x_m"] is None else "The far side is on top.")
         self.note.setVisible(bool(self.note.text()))
-        self.field.update()
+        self.field.renew()

@@ -112,11 +112,11 @@ class Picture(QWidget):
         for (x0, y0, x1, y1), role, team in sorted(people, key=lambda one: order(one[1])):
             colour = look.of_whom(role, team, self.colours)
             edge = look.edge(colour)
-            wide, more = (1.2, 1.4) if role == "outside" else (1.5, 2)
+            wide, more, apart = (1.2, 1.4, 3) if role == "outside" else (1.5, 2, 3)
             if edge != look.DARK:                      # a dark colour needs more of itself, or it looks as light as its edge
-                wide, more = 2.5, 1.2
+                wide, more, apart = 2.5, 1.2, 5
             box = QRectF(round(x0) - 1.5, round(y0) - 1.5, round(x1 - x0) + 3, round(y1 - y0) + 3)     # on whole pixels: sharp
-            boxes = [box, box.adjusted(-3, -3, 3, 3)] if role == "keeper" else [box]
+            boxes = [box, box.adjusted(-apart, -apart, apart, apart)] if role == "keeper" else [box]
             pen = QPen(QColor(colour), wide)
             if look.no_team(role, team):
                 pen.setDashPattern([3, 2])
@@ -197,7 +197,7 @@ class MomentView(QWidget):
     """Shows clips that a Pictures thread reads."""
     add = Signal()
     ball_marked = Signal(float, object)          # time, (x, y) or None
-    seen = Signal(object)                        # the shown.Seen of the picture on screen, None if it is not wanted or not known
+    seen = Signal(object)                        # the shown.Seen of the picture on screen, None if not wanted or without places
     who_wanted = Signal(bool)                    # the user pressed Who is who
 
     def __init__(self):
@@ -206,6 +206,7 @@ class MomentView(QWidget):
         self.pictures = self.clip = self.moment = self.after = self.sharp = None
         self.index, self.span, self.last, self.jump_to_end = 0, SPANS[0], 0, False
         self.who, self.why, self.wanted = None, "", True      # who is who: a Shown, or why there is none; whether to show it
+        self.placed = False                      # whether the pitch is known anywhere in this match
         self.picture, self.strip = Picture(), Strip()
         self.when = look.mark(QLabel(), soft=True)
         self.back_button = self._button("Back  (Home)", self.back)
@@ -294,6 +295,7 @@ class MomentView(QWidget):
     def set_who(self, who, why=""):
         """who: a shown.Shown of this video, or None and why there is none."""
         self.who, self.why = who, why
+        self.placed = who is not None and bool(who.pitch.any())
         self.who_button.setEnabled(who is not None)
         self.who_button.setChecked(who is not None and self.wanted)
         self._show()
@@ -449,7 +451,7 @@ class MomentView(QWidget):
     def _tell_who(self, people):
         self.line.setText(self.why if self.who is None else "" if people is None else
                           in_words(people) if self.number < len(self.who) else "The analysis did not get this far.")
-        self.seen.emit(people)
+        self.seen.emit(people if self.placed else None)
 
     def _where(self):
         text = f"{clock(self.time_s)} of {clock(self.last / FPS)}"

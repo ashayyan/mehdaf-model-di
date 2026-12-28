@@ -400,7 +400,9 @@ class MainWindow(QMainWindow):
 
     def _show_who(self):
         """Who is who in the match that is open, or why that is not known."""
-        why = "" if self.video is None else "After the analysis you see here who is who." if not self._kept("reached_s") else \
+        busy = isinstance(self.work, Analyse) and self.work.video == self.video
+        why = "" if self.video is None else \
+            "After the analysis you see here who is who." if busy or not self._kept("reached_s") else \
             "The version that analysed this match cannot tell who is who." if self._kept("who") == "cannot" else \
             "Press Analyse again to see who is who."
         self.view.set_who(None if self.video is None else Shown.load(self._who_file(self.video)), why)
@@ -819,7 +821,8 @@ class MainWindow(QMainWindow):
             for team in "AB":
                 self.colours[team] = self._kept(f"{team}/colour")
             self._teams_changed()
-            self._show_who()
+            if stored:
+                self._show_who()
             self.reload(quiet=self.panel.draft or self.panel.touched)
         news = []
         if not stored:
@@ -867,6 +870,8 @@ class MainWindow(QMainWindow):
         work.start(work.Priority.LowPriority)
 
     def _working(self, work):
+        if self.view.who is None:                # what the line says instead depends on the work
+            self._show_who()
         for widget in (self.progress, self.stop_button, self.doing):
             widget.setVisible(work is not None)
         self.progress.setRange(0, 0)
