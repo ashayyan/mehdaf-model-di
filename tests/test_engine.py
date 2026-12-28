@@ -218,6 +218,45 @@ def test_what_the_teams_ran_is_measured_where_the_pitch_is_known(setup, with_pit
     assert all(len(ids) == len(roles) == len(teams) for (ids, *_), (roles, teams, _) in zip(images, said))
 
 
+def test_everybody_is_kept_as_people_named_them(setup, with_pitch, monkeypatch):
+    path, models = setup
+    asked, name = [], engine.people
+
+    def people(images, cameras):
+        said = name(images, cameras)
+        for roles, _, _ in said[::7]:
+            roles[:1] = "nobody"
+        asked.append((images, cameras, said))
+        return said
+    monkeypatch.setattr(engine, "people", people)
+    a = analyse(path, models, device="cpu")
+    (images, cameras, said), = asked
+    assert len(a.shown) == len(said) == SECONDS * FPS
+    for i, ((_, boxes, *_), camera, (roles, teams, _)) in enumerate(zip(images, cameras, said)):
+        seen, real = a.shown.at(i), roles != "nobody"
+        assert seen.roles == [r or "player" for r in roles[real]] and seen.teams == teams[real].tolist()
+        np.testing.assert_allclose(seen.boxes, boxes[real, :4], atol=1 / 32)
+        assert seen.pitch == (camera is not None) == bool(np.isfinite(seen.places).any())
+    assert len(a.shown.at(0).roles) == 3 and len(a.shown.at(1).roles) == 4
+    shot = next(e for e in a.events if e["type"] == "shot")          # the letters of the events are the numbers here
+    seen = a.shown.at(round(shot["time_s"] * FPS))
+    at_ball = holder((shot["x"], shot["y"]), seen.boxes)
+    assert "AB"[seen.teams[at_ball]] == shot["team"]
+    assert seen.places[at_ball] == pytest.approx((shot["x_m"], shot["y_m"]), abs=0.4)
+
+
+def test_a_stopped_run_keeps_whom_it_saw(setup, with_pitch):
+    path, models = setup
+    done = [0]
+    a = analyse(path, models, device="cpu", on_progress=lambda s, _: done.append(s), cancelled=lambda: done[-1] > 7)
+    assert len(a.shown) == round(a.done_s * FPS) and len(a.shown.at(len(a.shown) - 1).roles) == 4
+
+
+def test_without_a_pitch_nobody_is_named(setup):
+    path, models = setup
+    assert analyse(path, models, device="cpu").shown is None
+
+
 def test_without_a_pitch_nothing_is_said_about_running(setup):
     path, models = setup
     assert analyse(path, models, device="cpu").running == {}
