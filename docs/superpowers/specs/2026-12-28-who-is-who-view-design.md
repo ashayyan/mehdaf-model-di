@@ -46,6 +46,9 @@ cache does; `Shown.load(path)` returns None if the file is missing, broken or fr
   keepers with a double box; referees yellow with a small **R**; people beside the pitch thin and grey; players without a team
   white and dashed. The mark of the ball and of the acting player stay on top. The small pictures below stay clean.
 - One line under the picture: "10 and 9 players, 1 goalkeeper, 2 referees, 6 beside the pitch. Pitch found."
+- The colours of the teams come from the analysis: the middle shirt of all players of a team (`Analysis.shirts`). They were taken
+  from the few players at the ball, where an opponent often stands too: white and dark green both became grey. Colours that are
+  near each other are drawn lighter and darker. A new analysis brings new colours, but never in place of one the user chose.
 - On the map: with the button down, everybody whose place is known at this image, in the same colours, on top of faint moments;
   a keeper with a ring and a referee as a diamond, because a team may play in yellow;
   clicking a moment works as before.

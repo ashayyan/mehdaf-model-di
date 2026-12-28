@@ -13,16 +13,15 @@ from PySide6.QtGui import QImage
 from onball import runtime
 from onball.engine import analyse, holder
 from onball.locate import decode
-from onball.schema import FPS, FRAME_H, FRAME_W
+from onball.schema import FPS
 from onball.shown import Shown
-from onball.teams import shirt_colour
 from onball.video import VideoReader
 
 PROJECT = "labels.db"
 MODEL_FILES = ("meta.json", "locator.onnx", "encoder.onnx", "temporal.onnx")
 LARGE, SMALL = (960, 540), (640, 360)      # pictures kept for playing; both have the shape of the analysed ones
-SHIRTS = 9                                  # moments per team that are looked at for the shirt colour
 VIVID = 1.5                                 # small players look paler than their shirts are
+ALIKE = 80                                  # shirts of the two teams nearer than this in Lab are hard to tell apart as thin lines
 
 
 def models_folder():
@@ -201,13 +200,7 @@ class Analyse(Work):
         if keep:
             self.project.add_events(self.video, result.events)
             self._store_who(result)
-        colours = {}
-        if not self.stopping:
-            try:
-                colours = team_colours(self.path, result.events, self.models)
-            except Exception:                    # a damaged picture; the moments count without the colours
-                pass
-        self.ready.emit(result, keep, colours)
+        self.ready.emit(result, keep, team_colours(result.shirts))
 
     def _store_who(self, result):
         """Store who is who. If that fails the moments stay; what an earlier analysis said goes in any case."""
@@ -224,24 +217,16 @@ class Analyse(Work):
             pass
 
 
-def team_colours(path, events, models):
-    """{team: "#rrggbb"}: the middle shirt colour of players that act for the team."""
-    locator, colours = _Locator(models), {}
-    with VideoReader(path) as video:
-        for team in "AB":
-            mine = [e for e in events if e["team"] == team and e["x"] is not None and e["role"] is None]     # keepers dress otherwise
-            shirts = []
-            for e in sorted(mine, key=lambda e: -e["probs"].get("team", 0))[:SHIRTS]:
-                picture = video.at(round(e["time_s"] * FPS) / FPS, (FRAME_W, FRAME_H))
-                box = locator.box(picture, (e["x"], e["y"]))
-                shirt = None if box is None else shirt_colour(picture, box)
-                if shirt is not None:
-                    shirts.append(shirt)
-            if shirts:
-                lab = (np.median(shirts, 0) * (1, VIVID, VIVID)).astype(np.float32).reshape(1, 1, 3)
-                rgb = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)[0, 0] * 255, 0, 255).astype(int)
-                colours[team] = "#{:02x}{:02x}{:02x}".format(*rgb)
-    return colours
+def team_colours(shirts):
+    """{team: "#rrggbb"} for the Lab colours of an analysis. Two that look alike become lighter and darker."""
+    lab = {team: np.multiply(shirt, (1, VIVID, VIVID)) for team, shirt in shirts.items()}
+    if len(lab) == 2:
+        dark, light = sorted(lab.values(), key=lambda one: one[0])
+        missing = max(ALIKE - np.linalg.norm(light - dark), 0)
+        dark[0] = max(dark[0] - missing / 2, 8)
+        light[0] = min(light[0] + missing, 95)
+    rgb = {team: cv2.cvtColor(one.astype(np.float32).reshape(1, 1, 3), cv2.COLOR_LAB2RGB)[0, 0] for team, one in lab.items()}
+    return {team: "#{:02x}{:02x}{:02x}".format(*np.clip(one * 255, 0, 255).astype(int)) for team, one in rgb.items()}
 
 
 class Train(Work):

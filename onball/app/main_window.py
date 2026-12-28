@@ -387,7 +387,7 @@ class MainWindow(QMainWindow):
         self.match_name.setToolTip(str(self.path or ""))
         for team in "AB":
             self.team_edits[team].setText(self._kept(f"{team}/name") or "")
-            self.colours[team] = self._kept(f"{team}/colour")
+            self.colours[team] = self._kept(f"{team}/chosen") or self._kept(f"{team}/colour")
             self.team_edits[team].setEnabled(self.video is not None)
             self.swatches[team].setEnabled(self.video is not None)
         self._teams_changed()
@@ -426,7 +426,7 @@ class MainWindow(QMainWindow):
         now = QColor(self.colours[team] or look.LINE)
         colour = QColorDialog.getColor(now, self, f"Shirt colour of {self.names[team]}")
         if colour.isValid():
-            self._keep(f"{team}/colour", colour.name())
+            self._keep(f"{team}/chosen", colour.name())
             self.colours[team] = colour.name()
             self._teams_changed()
             self.reload_list_texts()
@@ -815,11 +815,10 @@ class MainWindow(QMainWindow):
             self._keep("running", json.dumps(result.running), video)
             self._keep("who", "cannot" if result.shown is None and result.done_s else "", video)
             for team, colour in colours.items():
-                if not self.settings.value(f"video{video}/{team}/colour"):
-                    self._keep(f"{team}/colour", colour, video)
+                self._keep(f"{team}/colour", colour, video)
         if self.video == video:
             for team in "AB":
-                self.colours[team] = self._kept(f"{team}/colour")
+                self.colours[team] = self._kept(f"{team}/chosen") or self._kept(f"{team}/colour")
             self._teams_changed()
             if stored:
                 self._show_who()

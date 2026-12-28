@@ -9,8 +9,7 @@ and Intel graphics cards, and without any.
 
 ![Checking a moment](docs/images/app-check.png)
 
-*The pictures on this page show simulated football. The guesses in the first two are the app's own; those in the third are
-made up.*
+*The pictures on this page show simulated football. The guesses in the training picture are made up, all others are the app's own.*
 
 ## How good is it?
 
@@ -97,8 +96,20 @@ fourth network helps to say who is a player, a referee or somebody from beside t
 | Others wrongly called referee | 10 | 0 |
 
 So it does not find more referees, but it no longer takes coaches for them, and names change 70% less often while a match
-goes on. In 36 pictures of three full Saudi matches these were fully right with it: 542 of 585 players with their team,
-18 of 18 keepers, 55 of 64 referees and 45 of 63 people beside the pitch. Without it there were 540, 18, 55 and 45.
+goes on.
+
+**Five full Saudi matches,** by day and at night, none of them trained on. In twelve pictures of each, everybody was labelled by eye
+and compared with what the app says about the whole match. Fully right means: found, with the right role and the right team.
+
+| | Fully right | From match to match |
+|---|---|---|
+| Players | 888 of 965 (92%) | 88% to 96% |
+| Keepers | 32 of 34 (94%) | 80% to 100% |
+| Referees and linesmen | 99 of 108 (92%) | 71% to 100% |
+| People beside the pitch | 114 of 187 (61%) | 51% to 85% |
+
+Three of the matches were also used to compare versions; the last two were scored once each. The pitch was found in 97% of the
+pictures or more. The weakest match for referees has black shirts at night and two teams in blue.
 
 What still goes wrong most: the ball, players who stand close together (68% of those in a tight group are found), and people
 beside the pitch who get no box. From match to match the people found range from 87% to 97%. In one match with a high, far
@@ -167,10 +178,14 @@ fastest one that gives the right numbers.
    | E | who is who, on or off | | |
 
 3. **Who is who** draws a box around everybody that the app sees, in the shirt colour of the team, at every moment of the match
-   and while it plays. A double box is a goalkeeper, yellow with an R a referee, white and dashed a player whose team is not known,
-   and thin and grey somebody beside the pitch. One line counts them, and the map shows where they stand, with a ring
+   and while it plays. If the two shirts are much alike, the lighter one is drawn lighter and the darker one darker.
+   A double box is a goalkeeper, yellow with an R a referee, white and dashed a player whose team is not known, and thin
+   and grey somebody beside the pitch. One line counts them, and the map shows where they stand, with a ring
    around a goalkeeper and a referee as a diamond. For a match that an earlier version analysed, press **Analyse** again.
    It takes about 16 MB on the disk for a match.
+
+   ![Who is who, in a simulated match](docs/images/app-who.png)
+
 4. If the yellow circle is not on the ball, **click on the ball** in the large picture. Right-click takes it back.
 5. The small **map** under the list shows where on the pitch the moments happened, in the colours of the teams and with the
    far side on top. Click a moment to go to it. Where the ball or the pitch was not found, the app says

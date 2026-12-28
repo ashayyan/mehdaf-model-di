@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import av
+import cv2
 import numpy as np
 import pytest
 from onnx import TensorProto, helper, numpy_helper, save
@@ -250,6 +251,18 @@ def test_a_stopped_run_keeps_whom_it_saw(setup, with_pitch):
     done = [0]
     a = analyse(path, models, device="cpu", on_progress=lambda s, _: done.append(s), cancelled=lambda: done[-1] > 7)
     assert len(a.shown) == round(a.done_s * FPS) and len(a.shown.at(len(a.shown) - 1).roles) == 4
+
+
+@pytest.mark.parametrize("pitch", [False, True])
+def test_the_shirt_colours_of_the_teams_are_those_of_their_players(setup, pitch, request):
+    path, models = setup
+    if pitch:
+        request.getfixturevalue("with_pitch")
+    a = analyse(path, models, device="cpu")
+    first = next(e for e in a.events if e["type"] == "pass")["team"]                   # red, the shot is by blue
+    for team, colour in ((first, RED), ("B" if first == "A" else "A", BLUE)):
+        want = cv2.cvtColor(np.float32([[colour]]) / 255, cv2.COLOR_RGB2LAB)[0, 0]
+        assert np.linalg.norm(want - a.shirts[team]) < 25, team
 
 
 def test_without_a_pitch_nobody_is_named(setup):

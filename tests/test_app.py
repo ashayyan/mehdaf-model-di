@@ -516,7 +516,7 @@ def test_missing_models_are_explained(ready):
 def slow_engine(monkeypatch):
     """Stands in for the engine: finds one pass and works until it is stopped or told to finish."""
     control = types.SimpleNamespace(started=threading.Event(), finish=threading.Event(), done_s=4.0,
-                                    events=[guess("pass", 1.0)], error=None, pitch=None, running={}, shown=None,
+                                    events=[guess("pass", 1.0)], error=None, pitch=None, running={}, shown=None, shirts={},
                                     devices=dict.fromkeys(("locator", "encoder", "temporal"), "cpu"))
 
     def analyse(path, models, device, on_progress, cancelled, cache):
@@ -528,7 +528,7 @@ def slow_engine(monkeypatch):
             raise control.error
         result = Analysis(control.events, control.done_s, control.error, control.devices["locator"], 1.0)
         result.devices, result.pitch, result.running = control.devices, control.pitch, control.running
-        result.shown = control.shown
+        result.shown, result.shirts = control.shown, control.shirts
         return result
     monkeypatch.setattr(workers, "analyse", analyse)
     monkeypatch.setattr(main_window, "missing_models", lambda folder: [])
@@ -649,15 +649,37 @@ def test_a_video_that_breaks_off_does_not_replace_a_longer_analysis(window, clip
     assert analysed(12.0, "m.mp4 is damaged near 3.0 s", guess("save", 1.5))[0] == [1.5]     # as far as before
 
 
-def test_moments_count_even_if_the_shirt_colours_cannot_be_read(window, clip, slow_engine, monkeypatch):
-    def fail(*_):
-        raise RuntimeError("no picture")
-    monkeypatch.setattr(workers, "team_colours", fail)
+def test_colours_of_the_teams_are_kept_apart():
+    """The boxes of who is who tell the teams apart by these colours alone."""
+    def light(name):
+        return QColor(name).lightnessF()
+    white, green = workers.team_colours({"A": (58, 2, -7), "B": (24, -1, 0)}).values()       # white and dark green at dusk
+    assert light(white) > 0.8 and light(green) < 0.15
+    pale, navy = workers.team_colours({"A": (41, -1, -18), "B": (30, 6, -24)}).values()      # both blue
+    assert light(pale) - light(navy) > 0.4 and all(QColor(c).blue() > QColor(c).red() for c in (pale, navy))
+    assert workers.team_colours({"A": (30, 6, -24), "B": (41, -1, -18)}) == {"A": navy, "B": pale}
+    red, blue = workers.team_colours({"A": (45, 40, 25), "B": (35, 10, -40)}).values()       # clear as they are
+    assert QColor(red).red() > 150 > QColor(red).blue() and QColor(blue).blue() > 100 > QColor(blue).red()
+    assert workers.team_colours({}) == {} and list(workers.team_colours({"B": (50, 0, 0)})) == ["B"]
+
+
+def test_a_new_analysis_brings_new_colours_but_not_in_place_of_those_the_user_chose(window, clip, slow_engine, monkeypatch):
     open_match(window, clip)
     slow_engine.finish.set()
-    window.start_analysis()
-    wait(lambda: window.work is None)
-    assert window.moments.rowCount() == 1 and not window.banner_box.isVisible()
+
+    def after(**shirts):
+        slow_engine.shirts = shirts
+        window.start_analysis()
+        wait(lambda: window.work is None)
+        return dict(window.colours)
+    first, second = after(A=(90, 0, 0), B=(20, 0, 0)), after(A=(45, 60, 40), B=(30, 10, -50))
+    assert None not in first.values() and first["A"] != second["A"] and first["B"] != second["B"]
+    assert after() == second                               # nobody was seen clearly this time
+    monkeypatch.setattr(main_window.QColorDialog, "getColor", lambda *_: QColor("#aa00ff"))
+    window._ask_colour("A")
+    assert after(A=(90, 0, 0), B=(20, 0, 0)) == {"A": "#aa00ff", "B": first["B"]}
+    window._show_match()
+    assert window.colours == {"A": "#aa00ff", "B": first["B"]}
 
 
 def test_auto_remembers_the_device_of_every_network(window, clip, slow_engine, monkeypatch, tmp_path):

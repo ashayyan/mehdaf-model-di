@@ -120,7 +120,9 @@ class Picture(QWidget):
             pen = QPen(QColor(colour), wide)
             if look.no_team(role, team):
                 pen.setDashPattern([3, 2])
-            for ink in (QPen(QColor(edge), wide + more), pen):
+            around = QColor(edge)
+            around.setAlphaF(1 if edge == look.DARK else 0.7)          # or thin dark lines look light from afar
+            for ink in (QPen(around, wide + more), pen):
                 p.setPen(ink)
                 p.drawRects(boxes)
             letter = "R" if role == "referee" else "AB"[team] if team >= 0 and not self.colours.get("AB"[team]) else ""

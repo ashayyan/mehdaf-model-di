@@ -20,7 +20,7 @@ from .schema import (CROP, FPS, FRAME_H, FRAME_W, HAS_LENGTH, HAS_RESTART, HAS_S
                      OVER_H, OVER_W, RESTARTS, new_event)
 from .shown import PLACE_SURE, Shown, on_pitch, write_whole
 from .spot import pick
-from .teams import TeamModel
+from .teams import SURE, TeamModel, distinct, shirts_of
 from .tracks import Tracker, is_cut, small
 from .video import VideoReader
 from .who import FAR, RULES, distances, near_ball, who_acts
@@ -45,6 +45,7 @@ class Analysis:
     pitch: tuple | None = None # length and width in metres, None if it was never seen
     running: dict = field(default_factory=dict)    # what each team ran, as from running.running()
     shown: Shown | None = None # everybody in every image, None if the finder does not see the pitch
+    shirts: dict = field(default_factory=dict)     # Lab colour of the shirts of each team whose players were seen clearly
 
 
 def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, cache=None):
@@ -89,7 +90,7 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
         result.events = _events(_answers(temporal, scan.features, scan.ball, meta["temperature"]), scan, meta)
         sizes = [c.size for c in scan.cameras if c is not None and c.sure >= PLACE_SURE]
         result.pitch = tuple(np.median(sizes, 0).round(1).tolist()) if sizes else None
-        result.running, result.shown = scan.running, scan.shown
+        result.running, result.shown, result.shirts = scan.running, scan.shown, scan.wear
     before = _length(Path(cache)) if cache else 0
     # a file that always breaks off at the same place must still get a cache from a new version
     if cache and not (stopped and scan.seen <= before or result.error and scan.seen < before):
@@ -177,6 +178,7 @@ class _Scan:
         self.numbers = {}                              # track -> number of the player
         self.running = {}                              # what each team ran, if the pitch is seen
         self.shown = None                              # everybody in every image, if the pitch is seen
+        self.wear = {}                                 # what each team wears, as from teams.shirts_of()
         self.shirts = [np.zeros((0, 3))]               # None if `near` has the chances of both teams, not shirt colours
 
     def add(self, images, large=None):
@@ -255,8 +257,14 @@ class _Scan:
             self.near.append(near_ball((x, y) if valid else None, boxes, ids, colours))
         if self.pitch:
             self.shirts = None
+            colours = np.concatenate([distinct(looks)[:, :3] for _, _, looks, *_ in self.boxes[::SAMPLE_EVERY]])
+            teams = np.concatenate([np.where(roles == "player", teams, -1) for roles, teams, _ in who[::SAMPLE_EVERY]])
             self.running = running(self.boxes, self.cameras, who)
             self.shown = Shown.of(self.boxes, who, self.cameras)
+        else:
+            colours, chances = self.shirts, TeamModel().fit(self.shirts).all_chances(self.shirts)
+            teams = np.where(chances.max(1) > SURE, chances.argmax(1), -1)
+        self.wear = shirts_of(colours, teams)
 
 
 def holder(ball, boxes):
