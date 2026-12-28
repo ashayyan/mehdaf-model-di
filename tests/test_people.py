@@ -241,6 +241,31 @@ def test_the_only_one_in_odd_clothes_is_not_the_referee_if_he_is_surely_a_player
     assert np.mean(named == "player") > 0.9, np.unique(named, return_counts=True)
 
 
+def seeing(images, rest, **some):
+    """The same images from a finder that sees these roles: `rest` for all but person_5=..., and so on."""
+    some = {int(name.split("_")[1]): chances for name, chances in some.items()}
+    share = np.float32([some.get(i, rest) for i in range(27)])
+    return [(*i, share[i[0] % 1000]) for i in images]
+
+
+PLAYS = 0.94, 0.02, 0.02, 0.02
+
+
+def test_two_in_odd_clothes_are_not_the_one_referee_even_if_one_is_not_surely_a_player():
+    images, _ = match(ONE)
+    for number, _, looks in images:
+        looks[np.isin(number % 1000, [5, 6]), :6] += np.subtract((70, 40, -40, 65, 35, -35), KITS["a"])
+    images = seeing(only(images, [i for i in range(27) if i != 22]), PLAYS, person_6=(0.6, 0.05, 0.3, 0.05))
+    said = people(images, [Above()] * ONE)
+    assert {r for i in (5, 6) for r, _ in called(images, said, i)} == {"player"}
+
+
+def test_the_only_one_in_odd_clothes_is_the_referee_if_he_is_not_surely_a_player():
+    images, _ = match(ONE)
+    images = seeing(images, PLAYS, person_22=(0.8, 0.03, 0.14, 0.03))
+    assert called(images, people(images, [Above()] * ONE), 22) == {("referee", -1)}
+
+
 def test_something_bright_at_a_goalpost_is_not_the_keeper():
     """Behind the net lies an orange bag, and it is the deepest of all; the finder is not sure of it."""
     images, who = match(ONE)
@@ -320,6 +345,50 @@ def test_a_team_in_the_colour_of_the_grass_is_a_team():
     images = standing_out(images, [*range(10, 20), 25])
     role, team = shares(images, who, people(images, [Above()] * ONE))
     assert role[:23].min() > 0.9 and team[:23].min() > 0.9, (role.round(2), team.round(2))
+
+
+def only(images, wanted):
+    """The same images without all others."""
+    return [tuple(x[np.isin(i[0] % 1000, wanted)] for x in i) for i in images]
+
+
+def called(images, said, person):
+    """All that a person is called in these images, with the team."""
+    return {(str(r[k]), int(t[k])) for (ids, *_), (r, t, _) in zip(images, said) for k in np.flatnonzero(ids % 1000 == person)}
+
+
+def test_who_is_hard_to_see_in_a_team_in_the_colour_of_the_grass_is_no_shadow():
+    images, _ = match(ONE)
+    for number, _, looks in images:
+        looks[number % 1000 // 10 == 1, :6] += np.subtract(GREEN, KITS["b"])
+    put(images, 12, (12, 10), 0.54)
+    images = standing_out(images, range(10, 20))
+    said = people(images, [Above()] * ONE)
+    team = {t for i in range(10, 20) if i != 12 for _, t in called(images, said, i)}
+    assert len(team) == 1 and called(images, said, 12) == {("player", *team)}
+
+
+def test_a_keeper_and_a_referee_in_the_colour_of_the_grass_are_no_team():
+    """Few others are in the picture, so that they are many of all."""
+    images, _ = match(ONE)
+    for number, _, looks in images:
+        looks[np.isin(number % 1000, [20, 22]), :6] = GREEN
+    images = standing_out(only(images, [*range(6), 10, 11, 20, 22]), [20, 22])
+    said = people(images, [Above()] * ONE)
+    assert called(images, said, 20) == {("keeper", 0)}
+    assert [called(images, said, i) for i in (0, 1, 10, 11)] == [{("player", 0)}] * 2 + [{("player", 1)}] * 2
+
+
+def test_boxes_that_now_and_then_show_only_grass_are_no_team():
+    images, who = match(ONE)
+    rng = np.random.default_rng(0)
+    blurred = []
+    for ids, boxes, looks in images:
+        out = rng.random(len(ids)) < 0.18
+        looks[out, :6] = GREEN + rng.normal(0, 3, (out.sum(), 6))
+        blurred.append((ids, boxes, np.c_[looks, np.where(out, 0.1, 0.9), np.where(out, 0.1, 0.9)]))
+    role, team = shares(blurred, who, people(blurred, [Above()] * ONE))
+    assert role[:22].min() > 0.9 and team[:22].min() > 0.9, (role.round(2), team.round(2))
 
 
 def test_few_clothes_in_the_colour_of_the_grass_tell_nothing():
@@ -588,6 +657,29 @@ def test_a_closer_look_does_not_take_a_whole_team_for_referees():
             22: (0.02, 0.02, 0.94, 0.02)}
     role, team = shares(images, who, people(closer(sees, who, says), pitch))
     assert role[:23].min() > 0.9 and team[:23].min() > 0.9, (role.round(2), team.round(2))
+
+
+REFEREES = 0.02, 0.02, 0.94, 0.02
+
+
+def test_a_closer_look_at_the_referee_counts_though_he_wears_the_kit_of_a_team_it_is_wrong_about():
+    images, who = match(ONE)
+    for number, _, looks in images:
+        looks[number % 1000 == 22, :6] += np.subtract(KITS["b"], KITS["ref"])
+    images = seeing(images, (0.9, 0.03, 0.04, 0.03), person_22=(0.4, 0.05, 0.5, 0.05))
+    for wrong in ((0.45, 0.02, 0.5, 0.03), (0.12, 0.02, 0.84, 0.02)):
+        says = {**{i: PLAYS for i in range(10)}, **{i: wrong for i in range(10, 20)}, 22: REFEREES}
+        seen = closer(images, who, says)
+        said = people(seen, [Above()] * ONE)
+        assert called(seen, said, 22) == {("referee", -1)} and {r for r, _ in called(seen, said, 12)} == {"player"}
+
+
+def test_a_closer_look_at_the_referee_counts_where_he_is_taken_for_the_other_team():
+    """Only one team is in the picture for as long as this lasts, and the finder cannot tell."""
+    images, who = match(ONE)
+    images = seeing(only(images, [0, 1, 2, 22]), PLAYS, person_22=(0.45, 0.05, 0.45, 0.05))
+    seen = closer(images, who, {**{i: PLAYS for i in range(3)}, 22: REFEREES})
+    assert called(seen, people(seen, [Above()] * ONE), 22) == {("referee", -1)}
 
 
 def test_a_closer_look_that_tells_nothing_changes_nothing():
