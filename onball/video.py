@@ -232,32 +232,49 @@ class VideoReader:
         if self.duration_s - end_s > MISSING_S and not self._jumped:
             self.error = f"{self.path.name} can only be read up to {end_s:.1f} s of {self.duration_s:.1f} s"
 
-    def _pick(self, source, times, size):
-        """Yield (time, picture on screen) for each of the rising times until the video ends."""
+    def _pick(self, source, times, size, large=None):
+        """Yield (time, picture on screen) for each of the rising times until the video ends.
+
+        large(time) gives the size of one more picture for that time, or None. Then a third value holds that picture. It may
+        also give a function that tells that size from the (width, height) which the video has at that time.
+        """
         times = iter(times)
         time = next(times, None)
         if time is None:
             return
-        scale, shown, end = VideoReformatter(), None, 0.0
+        scale, large_scale, shown, end = VideoReformatter(), VideoReformatter(), None, 0.0
+
+        def result():
+            if large is None:
+                return time, self._fit(shown, size, scale)
+            more = large(time)
+            if callable(more):
+                more = more(*self._shape(shown))
+            return time, self._fit(shown, size, scale), more and self._fit(shown, more, large_scale)
         for start, stop, picture in source.read(time, self._damaged):
             while shown is not None and start > time + SAME_TIME_S:
-                yield time, self._fit(shown, size, scale)
+                yield result()
                 time = next(times, None)
                 if time is None:
                     return
             shown, end = picture, stop
         self._ended(end)
         while shown is not None and time is not None and time < end - SAME_TIME_S:
-            yield time, self._fit(shown, size, scale)
+            yield result()
             time = next(times, None)
 
-    def frames(self, rate=FPS, size=(FRAME_W, FRAME_H), start_s=0.0, end_s=None):
-        """Yield (time_s, picture) at every k / rate from start_s up to, not including, end_s."""
+    def frames(self, rate=FPS, size=(FRAME_W, FRAME_H), start_s=0.0, end_s=None, closer=None):
+        """Yield (time_s, picture) at every k / rate from start_s up to, not including, end_s.
+
+        closer=(n, size) adds a third value: where k is a multiple of n the same picture in that size, else None. size may
+        be a function of the (width, height) of the video: recordings of TV can change in the middle.
+        """
         source = _Decoder(self.path)
         try:
             first = max(ceil(start_s * rate - 1e-6), 0)
             steps = count(first) if end_s is None else range(first, ceil(end_s * rate - 1e-6))
-            yield from self._pick(source, (k / rate for k in steps), size)
+            large = closer and (lambda time: None if round(time * rate) % closer[0] else closer[1])
+            yield from self._pick(source, (k / rate for k in steps), size, large)
         finally:
             source.close()
 

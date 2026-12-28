@@ -10,6 +10,7 @@ from zipfile import BadZipFile
 import cv2
 import numpy as np
 
+from .closer import LOOK_EVERY, CloserLook, size_for
 from .ground import LOOKS, learn
 from .locate import BallPath, crops, decode
 from .people import Known, people
@@ -24,6 +25,7 @@ from .tracks import Tracker, is_cut, small
 from .video import VideoReader
 from .who import FAR, RULES, distances, near_ball, who_acts
 
+APP_MODELS = Path(__file__).resolve().parents[1] / "models"      # those that come with the app
 BATCH = 8                      # images through the image networks at once
 WINDOW, CONTEXT = 256, 64      # images per run of the temporal network; the outer ones only give context
 REACH = 1.0                    # largest distance from ball to feet, in body heights; enough for a header
@@ -64,16 +66,20 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
                         overview=(BATCH, 3, OVER_H, OVER_W))
         temporal = _load(models / "temporal.onnx", devices["temporal"],
                          sequence=(1, WINDOW, meta["feature_dim"] + 4))
+        closer = closer_file(models)                   # always on the processor: few and small
+        closer = CloserLook(load(closer, "cpu")) if closer else None
         ground = look_around(path, locator, cancelled)
-        scan, pictures, stopped = _Scan(locator, encoder, meta["feature_dim"], ground), video.frames(size=(width, height)), False
+        scan, stopped = _Scan(locator, encoder, meta["feature_dim"], ground, closer), False
+        more = {"closer": (LOOK_EVERY, size_for)} if closer else {}
+        pictures = video.frames(size=(width, height), **more)
         while True:
             stopped = bool(cancelled and cancelled())
             if stopped:
                 break
-            images = [image for _, image in islice(pictures, BATCH)]
+            images = list(islice(pictures, BATCH))
             if not images:
                 break
-            scan.add(images)
+            scan.add(*map(list, zip(*(more for _, *more in images))))
             if on_progress:
                 on_progress(scan.seen / FPS, video.duration_s)
         pictures.close()
@@ -137,6 +143,14 @@ def _tensor(images):
     return out
 
 
+def closer_file(models):
+    """The network for the closer look. A folder that somebody trained with an earlier version has none: then it is that of the app."""
+    for folder in (Path(models), APP_MODELS):
+        if (folder / "closer.onnx").is_file():
+            return folder / "closer.onnx"
+    return None
+
+
 class _Scan:
     """First pass over the images. Keeps a short window of images and a few numbers for each one already read.
 
@@ -144,8 +158,9 @@ class _Scan:
     pitch and boxes with nobody in them are not among those who may act.
     """
 
-    def __init__(self, locator, encoder, dim, ground=None):
+    def __init__(self, locator, encoder, dim, ground=None, closer=None):
         self.ground = ground                           # as from look_around()
+        self.closer = closer                           # a CloserLook, or None
         self.locator, self.encoder, self.tracker = locator, encoder, Tracker()
         self.sure = {}                                 # of everybody by number: how clearly his last usual box was seen
         self.seen = 0
@@ -156,19 +171,20 @@ class _Scan:
         self.features = [np.zeros((0, dim), np.float16)]
         self.ball = [np.zeros((0, 4))]
         self.cameras = []                              # per image: what turns pixels into metres, or None
-        self.boxes = []                                # per image: ids, boxes, colours or, with a pitch, looks, and kinds if seen
+        self.boxes = []                                # per image: ids, boxes, colours or, with a pitch, looks, and kinds if seen,
+                                                       # then with a CloserLook what that saw, NaN where it did not look
         self.holder, self.near = [], []                # per image: the track at the ball or -1, and who is near it
         self.feet, self.keepers = [], []               # per image: lowest pixel of the one at the ball, tracks of keepers
         self.numbers = {}                              # track -> number of the player
         self.running = {}                              # what each team ran, if the pitch is seen
         self.shirts = [np.zeros((0, 3))]               # None if `near` has the chances of both teams, not shirt colours
 
-    def add(self, images):
-        """images: the next ones, in the size that the finder reads."""
+    def add(self, images, large=None):
+        """images: the next ones, in the size that the finder reads. large: for each the same picture for a closer look, or None."""
         ball, player, box, *heats = self.locator({"image": _tensor(images)})
         images = [resized(image) for image in images]
         found, cuts = decode(ball, player, box, *heats, whole=bool(heats), second=bool(heats)), []
-        for image, f in zip(images, found):
+        for image, big, f in zip(images, large or [None] * len(images), found):
             view = small(image)
             cuts.append(is_cut(self.last, view))
             if cuts[-1]:
@@ -183,6 +199,9 @@ class _Scan:
                     boxes[i, 4] = self.sure[ids[i]]
                 self.sure[ids[i]] = boxes[i, 4]
             self.boxes.append(tuple(x[real] for x in (ids, boxes, seen, *([f["kinds"]] if "kinds" in f else []))))
+            if self.closer and "kinds" in f:
+                n = int(real.sum())
+                self.boxes[-1] += (np.full((n, 4), np.nan, np.float32) if big is None else self.closer(big, boxes[real]),)
             if self.seen % SAMPLE_EVERY == 0:
                 self.shirts.append(colours[real])
             self.seen += 1

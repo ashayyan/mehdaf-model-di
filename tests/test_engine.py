@@ -4,6 +4,7 @@ import subprocess
 import sys
 import weakref
 from fractions import Fraction
+from pathlib import Path
 from types import SimpleNamespace
 
 import av
@@ -13,7 +14,9 @@ from onnx import TensorProto, helper, numpy_helper, save
 from onnx import load as onnx_load
 
 from onball import engine
+from onball.closer import LOOK_EVERY
 from onball.engine import analyse, holder, sequence
+from onball.people import people
 from onball.pitch import EVERY, POINTS
 from onball.schema import ACTIONS, FPS, RESTARTS
 from onball.who import near_ball
@@ -94,6 +97,12 @@ def draw(k):
         image[:40, :40, channel] = 255 * max(0, 1 - 0.3 * near)
     image[:40, :40, 2] = 0
     return image
+
+
+@pytest.fixture(autouse=True)
+def only_models_of_the_test(monkeypatch, tmp_path):
+    """Without this the closer look of the app would join the small networks that are made here."""
+    monkeypatch.setattr(engine, "APP_MODELS", tmp_path / "none")
 
 
 @pytest.fixture(scope="module")
@@ -581,3 +590,65 @@ def test_a_finder_may_ask_for_larger_pictures(setup, tmp_path, monkeypatch):
     same = lambda a: [(e["type"], e["time_s"], e["team"], e["player"]) for e in a.events]
     assert same(large) == same(usual)
     np.testing.assert_allclose([(e["x"], e["y"]) for e in large.events], [(e["x"], e["y"]) for e in usual.events], atol=3)
+
+
+@pytest.fixture
+def with_roles(setup, tmp_path):
+    """A finder that sees the pitch and roles, in ONNX, and a net for the closer look that takes everybody for a referee."""
+    models = tmp_path / "models"
+    shutil.copytree(setup[1], models)
+    n = helper.make_node
+    save_net(models / "closer.onnx", {"person": ["n", 3, 96, 64]}, {"kind": ["n", 4]},
+             [n("ReduceMean", ["person"], ["red"], axes=[2, 3], keepdims=0), n("MatMul", ["red", "none"], ["zero"]),
+              n("Add", ["zero", "say"], ["kind"])], none=np.zeros((3, 4), np.float32), say=f32([[0, 0, 5, 0]]))
+    return setup[0], models
+
+
+def test_the_engine_takes_a_closer_look_at_everybody_twice_a_second(with_roles, with_pitch, monkeypatch):
+    path, models = with_roles
+    given, decode, looks = [], engine.decode, []
+
+    def roles(*a, **k):
+        return [{**f, "kinds": np.full((len(f["players"]), 4), 0.25, np.float32)} for f in decode(*a, **k)]
+    closer = engine.CloserLook.__call__
+    monkeypatch.setattr(engine, "decode", roles)
+    monkeypatch.setattr(engine.CloserLook, "__call__", lambda self, image, boxes: looks.append(
+        (image.shape, [tuple(image[int((b[1] + b[3]) / 2) * image.shape[1] // 640 - 10, int((b[0] + b[2]) / 2) * image.shape[1] // 640])
+                       for b in boxes if b[3] > 60])) or closer(self, image, boxes))
+    monkeypatch.setattr(engine, "people", lambda images, cameras: given.extend(images) or people(images, cameras))
+    assert analyse(path, models, device="cpu").error is None
+    assert len(given) == SECONDS * FPS and len(looks) == -(-len(given) // LOOK_EVERY)
+    for t, (ids, boxes, _, kinds, more) in enumerate(given):
+        assert more.shape == kinds.shape == (len(ids), 4)
+        assert np.isnan(more).all() if t % LOOK_EVERY else (len(ids) and more.argmax(1) == 2).all()
+    assert all(shape == (360, 640, 3) for shape, _ in looks)
+    for colour in (c for _, seen in looks for c in seen):              # the picture and the boxes are of the same moment
+        assert min(np.abs(np.subtract(colour, kit, dtype=float)).max() for kit in (RED, BLUE)) < 60, colour
+
+
+def test_models_from_before_the_closer_look_still_work(setup, with_pitch, monkeypatch):
+    given = []
+    monkeypatch.setattr(engine, "people", lambda images, cameras: given.extend(images) or people(images, cameras))
+    path, models = setup
+    assert not (models / "closer.onnx").exists() and analyse(path, models, device="cpu").events
+    assert {len(i) for i in given} == {3}
+
+
+def test_a_folder_without_a_closer_look_gets_that_of_the_app(tmp_path, monkeypatch):
+    """Models that somebody trained with an earlier version, and those trained from them."""
+    assert engine.closer_file(tmp_path) is None
+    app = Path(engine.__file__).resolve().parents[1] / "models"
+    monkeypatch.setattr(engine, "APP_MODELS", app)
+    assert engine.closer_file(tmp_path) == app / "closer.onnx"
+    (tmp_path / "closer.onnx").touch()
+    assert engine.closer_file(tmp_path) == tmp_path / "closer.onnx"
+
+
+def test_the_closer_look_comes_with_the_app():
+    """Without it the app would still run, but take more referees for players: nobody would notice."""
+    root = Path(engine.__file__).parents[1]
+    assert (root / "models" / "closer.onnx").is_file()
+    assert '"closer.onnx"' in (root / "packaging" / "onball.spec").read_text(encoding="utf-8")
+    net = engine.CloserLook(engine.load(root / "models" / "closer.onnx", "cpu"))
+    chances = net(np.full((360, 640, 3), 90, np.uint8), np.array([(100, 100, 116, 140, 0.8)] * 3))
+    assert chances.shape == (3, 4) and chances.sum(1) == pytest.approx(1)

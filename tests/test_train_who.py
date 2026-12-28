@@ -3,7 +3,7 @@ import pytest
 
 pytest.importorskip("torch")
 from onball.who import STEPS, near_ball, who_acts  # noqa: E402
-from training.train_who import actor, check, choices, fit_links, fit_weights, found_events  # noqa: E402
+from training.train_who import actor, check, choices, fit_links, fit_weights, found_events, scan_folder  # noqa: E402
 
 
 class Kits:
@@ -58,3 +58,14 @@ def test_the_check_finds_out_which_letter_is_which_team_and_counts_mistakes():
         chances = [(i, c, np.where(s[:, :1] < 60, (0.9, 0.05), (0.05, 0.9))) for i, c, s in near]
         # with a pitch the engine keeps the chances of both teams in place of shirts
         assert check([({"near": chances, "shirts": None}, found)], rules) == [(1.0, 0.75), (0.0, 0.0)]
+
+
+def test_scans_made_with_another_closer_look_are_not_used_again(tmp_path):
+    for name in ("locator", "encoder", "temporal"):
+        (tmp_path / f"{name}.onnx").write_bytes(b"net")
+    (tmp_path / "meta.json").write_text("{}")
+    folders = {scan_folder(tmp_path / "work", tmp_path)}
+    for net in (b"one", b"other"):
+        (tmp_path / "closer.onnx").write_bytes(net)
+        folders.add(scan_folder(tmp_path / "work", tmp_path))
+    assert len(folders) == 3

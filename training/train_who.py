@@ -59,8 +59,8 @@ def scan_folder(work, models):
     meta = {k: v for k, v in json.loads((models / "meta.json").read_text()).items() if k != "who"}
     made_by = hashlib.sha1(json.dumps(meta, sort_keys=True).encode())
     code = Path(engine.__file__).parent
-    for f in (*(models / f"{n}.onnx" for n in ("locator", "encoder", "temporal")),
-              *(code / f"{n}.py" for n in ("engine", "locate", "tracks", "teams", "people", "pitch", "spot", "who"))):
+    for f in (*(models / f"{n}.onnx" for n in ("locator", "encoder", "temporal")), *filter(None, [engine.closer_file(models)]),
+              *(code / f"{n}.py" for n in ("engine", "locate", "tracks", "teams", "people", "pitch", "spot", "who", "closer"))):
         made_by.update(f.read_bytes())
     folder = work / f"who_{made_by.hexdigest()[:12]}"
     folder.mkdir(parents=True, exist_ok=True)

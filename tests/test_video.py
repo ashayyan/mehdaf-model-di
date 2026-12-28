@@ -401,3 +401,25 @@ def test_files_without_video_are_refused_by_name(tmp_path):
             VideoReader(path)
     with pytest.raises(FileNotFoundError, match="gone.mp4"):
         VideoReader(tmp_path / "gone.mp4")
+
+
+def test_every_few_pictures_a_larger_one_comes_along(tmp_path):
+    with VideoReader(make_clip(tmp_path / "a.mp4", steady(25, 60), width=960, height=540)) as video:
+        got = list(video.frames(size=(320, 180), closer=(6, (960, 540))))
+        assert video.error is None and len(got) == 30
+        assert [number(p) for _, p, _ in got] == list(range(0, 60, 2))
+        assert all(p.shape == (180, 320, 3) for _, p, _ in got)
+        large = {k: p for k, (_, _, p) in enumerate(got) if p is not None}
+        assert list(large) == [0, 6, 12, 18, 24] and [number(p) for p in large.values()] == [0, 12, 24, 36, 48]
+        assert all(p.shape == (540, 960, 3) for p in large.values())
+        later = list(video.frames(size=(320, 180), start_s=0.4, end_s=1.2, closer=(6, (960, 540))))
+        assert [k for k, (_, _, p) in enumerate(later) if p is not None] == [1, 7]       # counted from the start of the video
+
+
+def test_the_larger_picture_is_as_sharp_as_the_recording_is_at_that_time(tmp_path):
+    first = make_clip(tmp_path / "1.ts", steady(25, 25)).read_bytes()
+    second = make_clip(tmp_path / "2.ts", steady(25, 25), width=2 * W, height=2 * H, first=1.0).read_bytes()
+    (tmp_path / "a.ts").write_bytes(first + second)
+    with VideoReader(tmp_path / "a.ts") as video:
+        got = [p.shape for *_, p in video.frames(size=(320, 180), closer=(6, lambda width, height: (width, height))) if p is not None]
+        assert got[0] == (H, W, 3) and got[-1] == (2 * H, 2 * W, 3), got
