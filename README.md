@@ -87,6 +87,19 @@ them once. People and ball were marked by a stronger, slower network and correct
 | Those found that are wrongly called players | 12% | 4% |
 | Pictures in which the pitch is found and less than 1 m off | 96% | 97% |
 
+**The closer look** came after these tables. Twice a second everybody is cut out as sharp as the video shows them, and a small
+fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches, once more:
+
+| | Without it | With it |
+|---|---|---|
+| Referees and linesmen with the right name (of 156) | 141 | 140 |
+| People beside the pitch with the right name (of 134) | 92 | 102 |
+| Others wrongly called referee | 10 | 0 |
+
+So it does not find more referees, but it no longer takes coaches for them, and names change 70% less often while a match
+goes on. In 36 pictures of three full Saudi matches these were fully right with it: 542 of 585 players with their team,
+18 of 18 keepers, 55 of 64 referees and 45 of 63 people beside the pitch. Without it there were 540, 18, 55 and 45.
+
 What still goes wrong most: the ball, players who stand close together (68% of those in a tight group are found), and people
 beside the pitch who get no box. From match to match the people found range from 87% to 97%. In one match with a high, far
 camera no keeper was found at all in the five pictures that show one, and in another the pitch was right in only 70% of the
@@ -240,11 +253,12 @@ video, 12.5 pictures a second
   -> camera    pixels to metres, from these points and the white lines
   -> looker    a sharp part around the ball, and a small overview
   -> timeline  several seconds before and after: what happened, when, how far, did it work
-  -> team by the clothes; keepers, referees and people beside the pitch by where they stand; player by following
+  -> closer    twice a second a sharp look at each person: player, referee or from beside the pitch
+  -> team by the clothes; keepers, referees and people beside the pitch by where they stand too; player by following
   -> counts
 ```
 
-Three small networks do the work. They are plain ONNX files and run through DirectML, CUDA or on the processor. The
+Four small networks do the work. They are plain ONNX files and run through DirectML, CUDA or on the processor. The
 [design](docs/superpowers/specs/2026-12-22-onball-decision-model-design.md) explains the choices.
 
 | Folder | Contents |
