@@ -135,9 +135,10 @@ those from the processor before it uses the card.
 
 ## Start on Windows
 
-**The app, ready to run.** Open the newest run on the [build page](../../actions/workflows/build.yml), download
-`OnBall-windows` at the bottom, unzip it and start `OnBall.exe`. You must be signed in to GitHub. Windows may warn that
-the publisher is unknown, because the app is not signed. This version can do everything except training.
+**The app, ready to run.** Download `OnBall-windows.zip` from the [newest release](../../releases/latest), unzip it and start
+`OnBall.exe`. Windows may warn that the publisher is unknown, because the app is not signed. This version can do everything
+except training. Newer states between two releases are on the [build page](../../actions/workflows/build.yml), at the bottom
+of each run, for those who are signed in to GitHub.
 
 **From the source, which can also train.** Install [Python 3.12](https://www.python.org/downloads/) and
 [Git](https://git-scm.com/downloads/win). Then open **Command Prompt** (`cmd`, not PowerShell, which may refuse the

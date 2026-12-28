@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -48,6 +50,8 @@ jobs:
   windows-app:
     runs-on: windows-latest
     timeout-minutes: 30
+    permissions:
+      contents: write    # to add the app to a release
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -79,3 +83,13 @@ jobs:
           name: OnBall-windows
           path: dist
           if-no-files-found: error
+      - name: Add the app to the release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          Compress-Archive -Path dist/OnBall -DestinationPath OnBall-windows.zip
+          gh release upload $env:TAG OnBall-windows.zip --clobber
+          exit $LASTEXITCODE
