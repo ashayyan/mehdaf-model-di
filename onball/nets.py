@@ -1,9 +1,10 @@
-"""The three networks. Only training needs this file; the finished product runs their ONNX exports."""
+"""The networks. Only training needs this file; the finished product runs their ONNX exports."""
 import timm
 import torch
 import torch.nn.functional as F
 from torch import nn
 
+from .closer import CROP as PERSON
 from .pitch import EVERY, POINTS
 from .schema import ACTIONS, FRAME_H, FRAME_W, KINDS, LENGTHS, RESTARTS
 
@@ -269,3 +270,35 @@ class Temporal(nn.Module):
         action, offset, length, success, target, restart = self.head(
             self.norm(self.blocks(self.enter(sequence)))).split(self.sizes, -1)
         return action, offset.squeeze(-1), length, success.squeeze(-1), target.squeeze(-1), restart
+
+
+class _Wide(nn.Module):
+    """Three times as wide inside, one filter for each channel."""
+
+    def __init__(self, cin, cout, step=1):
+        super().__init__()
+        wide, self.same = 3 * cin, cin == cout and step == 1
+        self.body = nn.Sequential(nn.Conv2d(cin, wide, 1, bias=False), nn.BatchNorm2d(wide), nn.ReLU(),
+                                  nn.Conv2d(wide, wide, 3, step, 1, groups=wide, bias=False), nn.BatchNorm2d(wide), nn.ReLU(),
+                                  nn.Conv2d(wide, cout, 1, bias=False), nn.BatchNorm2d(cout))
+
+    def forward(self, x):
+        return x + self.body(x) if self.same else self.body(x)
+
+
+class Closer(nn.Module):
+    """How much one person looks like each of schema.KINDS, from a picture as closer.cut() gives it, blue first."""
+    inputs, outputs, example = ("person",), ("kind",), ((1, 3, *PERSON),)
+    ROWS = 6                   # head, chest, belt, legs, socks and ground are told apart
+
+    def __init__(self, width=24):
+        super().__init__()
+        w = width
+        self.stem = nn.Sequential(nn.Conv2d(3, w, 3, 2, 1, bias=False), nn.BatchNorm2d(w), nn.ReLU())
+        self.body = nn.Sequential(_Wide(w, w), _Wide(w, 2 * w, 2), _Wide(2 * w, 2 * w), _Wide(2 * w, 3 * w, 2), _Wide(3 * w, 3 * w),
+                                  _Wide(3 * w, 3 * w), _Wide(3 * w, 5 * w, 2), _Wide(5 * w, 5 * w))
+        self.head = nn.Sequential(nn.Dropout(0.3), nn.Linear(5 * w * self.ROWS, len(KINDS)))
+
+    def forward(self, person):
+        x = self.body(self.stem((person - 0.45) / 0.25))
+        return self.head(F.adaptive_avg_pool2d(x, (self.ROWS, 1)).flatten(1))

@@ -51,11 +51,15 @@ FAINTEST = 0.02                # it is never surer than this that somebody is no
 OUT_SEEN, NEAR_LINE = 0.5, 4.0 # seen as outside this surely, and not farther than this inside the lines (metres), he is
 ROLE_SEEN = 0.7                # seen as keeper or referee this surely he is, in whatever clothes, and as player if they tell nothing
 IN_SEEN = 0.7                  # seen as a player this surely he is none of those beside the pitch, if not BESIDE it
+CLOSER, CLOSER_S = 2.0, 6.0    # weight of a closer look beside what the finder sees, and the seconds before and after it that count
+NAME_S = 4.0                   # everybody is what he was called most often in so many seconds before and after
+NO_LAMP = 0.5                  # seen as a referee this surely he is no lamp, though he may stand in front of one
 TALL = 1.257                   # beside the pitch: what is usually so many times as high as a player is a lamp, a pillar or a tent
                                # (2.2 m if players come out at 1.75 m). Of the real people there about 1 in 150 is
 PART = 100000                  # boxes that are worked on at once, to need less memory
 A, B, KEEPER_A, KEEPER_B, REFEREE, OTHER = range(6)
 ROLES = np.array(["player", "player", "keeper", "keeper", "referee", ""], "U8")
+NAMES = np.array(["player", "keeper", "referee", "outside", "nobody", ""], "U8")
 SHARES = np.array([0.4, 0.4, 0.1, 0.1, 0.05, 0.05], np.float32)
 
 
@@ -63,7 +67,8 @@ def people(images, pitch=None, rate=FPS):
     """Name everybody in every image.
 
     images: (ids, boxes (K, 5), looks (K, WIDE)) of each image; ids and looks are those of tracks.Tracker. From a finder that
-        sees roles also how likely each one is what schema.KINDS names (K, 4).
+        sees roles also how likely each one is what schema.KINDS names (K, 4), and after that maybe the same from
+        closer.CloserLook, NaN for whom it did not look at.
     pitch: for each image an object with to_metres(pixels) -> (k, 2), sure and size, or None where the pitch is not known.
         If it also has heights(boxes) -> (k,), things beside the pitch that are too high for people are told from them.
     Returns for each image (roles (K,), teams (K,), chances (K, 2)). Roles are player, keeper, referee, outside, nobody, or ""
@@ -76,6 +81,8 @@ def people(images, pitch=None, rate=FPS):
     ids, boxes, looks = (np.concatenate([np.reshape(i[k], shape) for i in images])
                          for k, shape in ((0, -1), (1, (-1, 5)), (2, (-1, WIDE))))
     kinds = np.concatenate([i[3] for i in images]) if all(len(i) > 3 for i in images) else None
+    if kinds is not None and all(len(i) > 4 for i in images):
+        kinds = _closer(kinds, np.concatenate([i[4] for i in images]), _Around(ids, image, CLOSER_S * rate))
     around = _Around(ids, image, STEADY_S * rate)
     places, size, asked = _places(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))
     half = np.array(size) / 2
@@ -138,11 +145,14 @@ def people(images, pitch=None, rate=FPS):
     role[linesman] = "referee"
     role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
     role[(clear < SHADOW) & (_hue(looks, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"]) & ~linesman] = "nobody"
+    before = role.copy()
     tall = around.mean(_heights(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))[:, None])[:, 0]
     players = tall[(role == "player") & np.isfinite(tall)]
     if len(players) >= FEW:
         role[np.isin(role, ["referee", "outside"]) & (out > 0) & (tall > TALL * np.median(players))] = "nobody"
     role[around.seen(asked & ~known) > around.seen(asked & known)] = "nobody"           # a light, a roof: no ground under it
+    role[(role == "nobody") & (before == "referee") & (eye[:, 2] > NO_LAMP)] = "referee"
+    role, chance = _steady(role, chance, _Around(ids, image, NAME_S * rate))
     deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
     guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
     role[guess], chance[guess] = "keeper", deepest[guess] * SURE * (clothes.model.centres is not None)
@@ -165,6 +175,26 @@ def _seen(kinds, around):
     out = around.mean(np.log(np.maximum(kinds, FAINTEST)))
     out = np.exp(out - out.max(1, keepdims=True))
     return out / out.sum(1, keepdims=True)
+
+
+def _closer(kinds, looks, around):
+    """The finder's chances (N, 4) and those of a closer look, (N, 4) with NaN where there was none, put together.
+
+    The closer look tells neither keepers from players: for both it counts how likely one of the two is.
+    """
+    looks = np.c_[looks[:, :2].sum(1), looks[:, :2].sum(1), looks[:, 2:]].astype(np.float64)
+    more = np.nan_to_num(around.mean(np.log(np.maximum(looks, FAINTEST))))
+    out = np.log(np.maximum(kinds.astype(np.float64), FAINTEST)) + CLOSER * more
+    out = np.exp(out - out.max(1, keepdims=True))
+    return (out / out.sum(1, keepdims=True)).astype(np.float32)
+
+
+def _steady(role, chance, around):
+    """Roles (N,) without those that somebody has only for a moment, and the chances (N, 2) of the teams that go with them."""
+    votes = np.stack([around.seen(role == name) for name in NAMES], 1) + 0.5 * (role[:, None] == NAMES)
+    most = NAMES[votes.argmax(1)]
+    usual = np.nan_to_num(around.mean(np.where((role == "player")[:, None], chance, np.nan)))
+    return most, np.where(((most == "player") & (role != "player"))[:, None], usual, chance)
 
 
 def _keeps_out(around, places, half):

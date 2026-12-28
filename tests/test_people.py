@@ -447,3 +447,67 @@ def test_who_has_ground_under_him_most_of_the_time_or_feet_below_the_picture_is_
             return np.where(np.asarray(xy)[:, 1:] > FRAME_H - 4, np.nan, super().to_metres(xy))
     role, _ = shares(images, who, people(images, [Low()] * ONE))
     assert role[1] > 0.9, role.round(2)
+
+
+def closer(images, who, says, every=6):
+    """The same images with what a closer look at everybody says in one image of so many: {person: chances of schema.KINDS}."""
+    share = np.full((len(who), 4), 0.25, np.float32)
+    for i, chances in says.items():
+        share[i] = chances
+    return [(*rest, share[rest[0] % 1000] if t % every == 0 else np.full((len(rest[0]), 4), np.nan, np.float32))
+            for t, rest in enumerate(images)]
+
+
+def test_a_closer_look_tells_what_the_finder_cannot():
+    images, who = match(ONE)
+    images = seen_as(images, who, 0.25)
+    looks = np.array([KITS[k] for k, *_ in who])
+    looks[24] = KITS["b"]                                             # a linesman in black, at night, is as blue as team b
+    for ids, _, seen, _ in images:
+        seen[ids == 24, :6] = looks[24]
+    pitch = [Above()] * ONE
+    blind, _ = shares(images, who, people(images, pitch))
+    role, team = shares(images, who, people(closer(images, who, {24: (0.02, 0.02, 0.94, 0.02)}), pitch))
+    assert blind[24] < 0.1 and role[24] > 0.95 and team[24] > 0.95
+    assert role[np.arange(27) != 24].min() > 0.9, role.round(2)
+
+
+def test_a_closer_look_that_tells_nothing_changes_nothing():
+    images, who = match(ONE)
+    images, pitch = seen_as(images, who), [Above()] * ONE
+    plain = people(images, pitch)
+    for says in ({}, {k: (np.nan,) * 4 for k in range(27)}):
+        for x, y in zip(plain, people(closer(images, who, says), pitch)):
+            assert (x[0] == y[0]).all() and (x[1] == y[1]).all()
+
+
+def test_a_closer_look_does_not_tell_keepers_from_players():
+    """It was never good at that: gloves are small, and the goal is not in its picture."""
+    images, who = match(ONE)
+    images, pitch = seen_as(images, who, 0.6), [Above()] * ONE
+    says = {**dict.fromkeys(range(20), (0.05, 0.9, 0.02, 0.03)), 20: (0.9, 0.05, 0.02, 0.03), 21: (0.9, 0.05, 0.02, 0.03)}
+    role, _ = shares(images, who, people(closer(images, who, says), pitch))
+    assert role[:22].min() > 0.95, role.round(2)
+
+
+def test_nobody_changes_the_name_for_a_moment():
+    images, who = match(ONE)
+    images = seen_as(images, who, 0.9)
+    pitch, middle = [Above()] * ONE, slice(100, 125)
+    for t in range(100, 125):                                         # for two seconds the referee looks like one of team a,
+        ids, _, seen, kinds = images[t]                               # and one of team a like a referee
+        seen[ids == 22, :6], seen[ids == 3, :6] = KITS["a"], KITS["ref"]
+        kinds[ids == 22] = 0.94, 0.02, 0.02, 0.02
+    said = people(images, pitch)
+    role, team = shares(images[middle], who, said[middle])
+    letters = shares(images, who, said)[1]
+    assert role[22] == role[3] == 1 and team[22] == 1 and letters[3] == 1, (role.round(2), letters.round(2))
+
+
+def test_who_is_surely_a_referee_is_no_lamp():
+    images, who = match(ONE)
+    grown(images, 24, 1.5), grown(images, 25, 1.5)                    # a linesman in front of a lamp, and the lamp
+    who[25] = ("lamp", "nobody", -1)
+    sure = seen_as(images, who, 0.7)
+    role, _ = shares(sure, who, people(sure, [Measured()] * ONE))
+    assert role[24] > 0.95 and role[25] > 0.95, role.round(2)

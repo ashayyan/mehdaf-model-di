@@ -8,7 +8,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 
 ROOT = Path(SPECPATH).parent
 BUILD = Path(workpath)
-MODELS = [ROOT / "models" / name for name in ("meta.json", "locator.onnx", "encoder.onnx", "temporal.onnx")]
+MODELS = [ROOT / "models" / name for name in ("meta.json", "locator.onnx", "encoder.onnx", "temporal.onnx", "closer.onnx")]
 if missing := [str(path) for path in MODELS if not path.is_file()]:
     raise SystemExit(f"missing model files: {', '.join(missing)}")
 
