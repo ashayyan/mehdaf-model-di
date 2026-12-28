@@ -16,8 +16,9 @@ DARK = np.array([16 * LIGHT, 0, 0])            # added to Lab, less light is a p
 SMALLEST = 0.2         # a team has at least this part of all shirts
 SURE = 0.6
 
-# What look() gives: Lab of the shirt, of the shorts and of the ground, and how small the player is.
-WIDE = 10
+# What look() gives: Lab of the shirt, of the shorts and of the ground, and how small the player is; then which part of the
+# shirt and of the shorts stands out from the ground. TeamModel takes the first WIDE of these.
+WIDE, WHOLE = 10, 12
 SHIRT, SHORTS = (0.22, 0.5), (0.5, 0.68)       # from the top of the box down, in box heights
 SMALL = 300                                    # pixels; divided by the height of the box
 DUSK = 0.02            # added to linear red, green and blue before the logarithm: below it a camera shows only noise
@@ -60,20 +61,20 @@ def _around(image, box):
 
 
 def _clothes(around, top, columns, box, part, ground):
-    """Mean colour of what is not ground between two heights of the box, or None if too little of it is visible."""
+    """Mean colour of what is not ground between two heights of the box, and which part of all that is; or None if nothing is
+    visible. If hardly anything stands out, what does so most tells the colour."""
     y0, h = float(box[1]), float(box[3]) - float(box[1])
     clothes = around[max(round(y0 + part[0] * h) - top, 0):max(round(y0 + part[1] * h) - top, 0), columns[1]:columns[2]]
     if min(clothes.shape[:2]) < 2:
         return None
-    clothes = clothes.reshape(-1, 3)
+    clothes, stands_out = clothes.reshape(-1, 3), 1.0
     if ground is not None:
         # Pixels on the edge of the player are half ground, so only the clearest ones count.
         off = np.linalg.norm(clothes - ground, axis=1)
-        clear = int((off > GROUND_NEAR).sum())
-        if clear < MIN_SHARE * len(off):
-            return None
+        stands_out = (off > GROUND_NEAR).mean()
+        clear = max(stands_out, MIN_SHARE) * len(off)
         clothes = clothes[np.argsort(-off)[:max(round(CLEAREST * clear), 1)]]
-    return clothes.mean(0)
+    return clothes.mean(0), stands_out
 
 
 def _ground(around, columns):
@@ -88,22 +89,31 @@ def _ground(around, columns):
 def shirt_colour(image, box):
     """Mean Lab colour of the shirt in the upper middle of the box, or None if too little of it is visible."""
     found = _around(image, box)
-    return None if found is None else _clothes(*found, box, SHIRT, _ground(found[0], found[2]))
+    seen = None if found is None else _clothes(*found, box, SHIRT, _ground(found[0], found[2]))
+    return None if seen is None or seen[1] < MIN_SHARE else seen[0]
 
 
 def look(image, box):
-    """Shirt, shorts and ground (Lab each) and smallness of a player: (WIDE,), NaN for what is not visible."""
-    out, found = np.full(WIDE, np.nan), _around(image, box)
+    """What a player wears (WHOLE,), NaN for what is not visible."""
+    out, found = np.full(WHOLE, np.nan), _around(image, box)
     if found is None:
         return out
     ground = _ground(found[0], found[2])
-    for at, part in ((0, SHIRT), (3, SHORTS)):
-        colour = _clothes(*found, box, part, ground)
-        if colour is not None:
-            out[at:at + 3] = colour
+    for k, part in enumerate((SHIRT, SHORTS)):
+        seen = _clothes(*found, box, part, ground)
+        if seen is not None:
+            out[3 * k:3 * k + 3], out[WIDE + k] = seen
     if ground is not None:
         out[6:9] = ground
     out[9] = SMALL / max(float(box[3]) - float(box[1]), 5)
+    return out
+
+
+def distinct(looks):
+    """The looks (N, WIDE) without the clothes that hardly stand out from the ground: NaN, because they tell little."""
+    out = np.array(looks[:, :WIDE])
+    for k, stands_out in enumerate(looks[:, WIDE:].T):
+        out[stands_out < MIN_SHARE, 3 * k:3 * k + 3] = np.nan
     return out
 
 

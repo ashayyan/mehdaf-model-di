@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from onball.teams import EVEN_OUT, WIDE, TeamModel, look, shirt_colour
+from onball.teams import EVEN_OUT, MIN_SHARE, WHOLE, WIDE, TeamModel, distinct, look, shirt_colour
 
 GRASS = (60, 120, 50)
 
@@ -129,12 +129,19 @@ def test_no_colours_means_unknown():
 def test_look_gives_shirt_shorts_ground_and_size():
     image, box = scene((200, 30, 40))
     seen = look(image, box)
-    assert seen.shape == (WIDE,) and np.allclose(seen[:3], shirt_colour(image, box))
+    assert seen.shape == (WHOLE,) and np.allclose(seen[:3], shirt_colour(image, box))
     assert np.linalg.norm(seen[3:6] - lab((240, 240, 240))) < 12 and np.linalg.norm(seen[6:9] - lab(GRASS)) < 5
-    assert seen[9] == 10
-    bare = look(*scene((200, 30, 40), shorts=GRASS))
-    assert np.isfinite(bare[:3]).all() and np.isnan(bare[3:6]).all()
+    assert seen[9] == 10 and seen[10:].min() > 0.5
     assert np.isnan(look(image, [500, 500, 520, 540])[:9]).all()
+
+
+def test_clothes_in_the_colour_of_the_grass_are_seen_but_known_to_hardly_stand_out():
+    seen = look(*scene((200, 30, 40), shorts=(56, 112, 48)))
+    assert np.linalg.norm(seen[3:6] - lab((56, 112, 48))) < 12
+    assert seen[10] > 0.9 and seen[11] < MIN_SHARE
+    told = distinct(np.stack([seen, look(*scene((200, 30, 40)))]))
+    assert told.shape == (2, WIDE) and np.isnan(told[0, 3:6]).all() and np.isfinite(told[1]).all()
+    assert np.array_equal(told[0, [0, 1, 2, 6, 7, 8, 9]], seen[[0, 1, 2, 6, 7, 8, 9]])
 
 
 def looks(shirt, shorts, n, rng, light):

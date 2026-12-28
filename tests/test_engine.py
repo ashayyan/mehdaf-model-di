@@ -328,7 +328,7 @@ def test_a_referee_never_acts_and_keepers_are_named(setup, with_pitch, monkeypat
         assert len(images) == len(cameras) == SECONDS * FPS
         out = []
         for ids, boxes, looks in images:
-            assert looks.shape == (len(ids), 10)
+            assert looks.shape == (len(ids), 12)
             left = boxes[:, 0] < 320                 # the red one at the ball is the referee, the blue one a keeper
             low = boxes[:, 3] > 150
             role = np.where(low & left, "referee", np.where(low, "keeper", "player"))
