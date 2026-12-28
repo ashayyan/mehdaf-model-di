@@ -126,7 +126,7 @@ def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypa
     monkeypatch.setattr(people_exam, "load", None)                 # the second time it is only read
     for seen, found in (first, whole("v.mp4", "l.onnx", tmp_path / "s.npz")):
         assert len(seen) == len(found) == 19 and [c is None for c in found] == [True] * 4 + [False] * 15
-        assert {int(i) for ids, *_ in seen for i in ids} == {0} and seen[3][1].shape == (1, 5) and seen[3][2].shape == (1, 10)
+        assert {int(i) for ids, *_ in seen for i in ids} == {0} and seen[3][1].shape == (1, 5) and seen[3][2].shape == (1, 12)
         assert found[5].sure == 0.5 and found[5].size == (105, 68)
         if closer:                                                 # as in the app, every sixth picture
             assert [np.isfinite(s[4]).all() for s in seen] == [k % 6 == 0 for k in range(19)]

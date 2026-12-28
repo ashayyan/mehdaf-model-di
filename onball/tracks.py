@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 from .schema import FPS
-from .teams import LIGHT, WIDE, look
+from .teams import LIGHT, WHOLE, distinct, look
 
 KEEP = int(2 * FPS)            # images a lost player is remembered
 REACH, SPREAD, FAR = 1.0, 0.12, 2.5    # search distance in body heights: at once, extra per lost image, at most
@@ -24,7 +24,7 @@ class Tracker:
     what teams.look() saw in this image alone. Second boxes that are of nobody have only what this image shows."""
 
     def __init__(self):
-        self.tracks, self.next_id, self.colours, self.looks = [], 0, np.zeros((0, 3)), np.zeros((0, WIDE))
+        self.tracks, self.next_id, self.colours, self.looks = [], 0, np.zeros((0, 3)), np.zeros((0, WHOLE))
 
     def reset(self):
         """Forget everybody: after a camera cut positions mean nothing. Numbers are never used again."""
@@ -37,8 +37,8 @@ class Tracker:
         now and has no other box, or else it gets the id -1 and means nothing."""
         boxes = np.asarray(boxes, float)[:, :4] if len(boxes) else np.zeros((0, 4))
         centres, heights = (boxes[:, :2] + boxes[:, 2:]) / 2, np.maximum(boxes[:, 3] - boxes[:, 1], 1)
-        self.looks = np.array([look(image, b) for b in boxes], float).reshape(-1, WIDE)
-        colours = self.looks[:, :3]
+        self.looks = np.array([look(image, b) for b in boxes], float).reshape(-1, WHOLE)
+        colours = distinct(self.looks)[:, :3]
         for t in self.tracks:
             t.centre, t.lost = t.centre + t.move, t.lost + 1
         second = np.zeros(len(boxes), bool) if second is None else np.asarray(second, bool)

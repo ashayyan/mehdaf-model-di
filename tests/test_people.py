@@ -230,6 +230,17 @@ def test_a_player_whose_shirt_is_a_bit_off_is_not_the_referee():
         assert role[22] > 0.45 and role[:20].min() > 0.9, (seed, role.round(2))
 
 
+def test_the_only_one_in_odd_clothes_is_not_the_referee_if_he_is_surely_a_player():
+    """The sun is on one of team a, and the real referee is out of sight."""
+    images, who = match(ONE)
+    for number, _, looks in images:
+        looks[number % 1000 == 5, :6] += np.subtract((70, 40, -40, 65, 35, -35), KITS["a"])
+    images = [(i[i % 1000 != 22], b[i % 1000 != 22], x[i % 1000 != 22]) for i, b, x in images]
+    sees = [(i, b, x, np.tile(np.float32([0.94, 0.02, 0.02, 0.02]), (len(i), 1))) for i, b, x in images]
+    named = np.concatenate([r[i % 1000 == 5] for (i, *_), (r, *_) in zip(images, people(sees, [Above()] * ONE))])
+    assert np.mean(named == "player") > 0.9, np.unique(named, return_counts=True)
+
+
 def test_something_bright_at_a_goalpost_is_not_the_keeper():
     """Behind the net lies an orange bag, and it is the deepest of all; the finder is not sure of it."""
     images, who = match(ONE)
@@ -291,6 +302,34 @@ def test_shadows_do_not_teach_the_clothes():
     said = [(r[:27], t[:27], c[:27]) for r, t, c in said]
     role, team = shares(images, who, said)
     assert role[:20].min() > 0.9 and team[:20].min() > 0.9, (role.round(2), team.round(2))
+
+
+GREEN = 38, -30, 26, 40, -31, 27                  # a shirt and shorts on this grass, which is 45, -35, 30
+
+
+def standing_out(images, hidden):
+    """The same images from a look that knows which part of the clothes stands out: hardly any of those of `hidden`."""
+    return [(i, b, np.c_[x, np.tile(np.where(np.isin(i % 1000, hidden), 0.1, 0.9)[:, None], 2)]) for i, b, x in images]
+
+
+def test_a_team_in_the_colour_of_the_grass_is_a_team():
+    images, who = match(ONE)
+    for number, _, looks in images:
+        looks[number % 1000 // 10 == 1, :6] += np.subtract(GREEN, KITS["b"])
+        looks[number % 1000 == 26, :6] = looks[number % 1000 == 11, :6]
+    images = standing_out(images, [*range(10, 20), 25])
+    role, team = shares(images, who, people(images, [Above()] * ONE))
+    assert role[:23].min() > 0.9 and team[:23].min() > 0.9, (role.round(2), team.round(2))
+
+
+def test_few_clothes_in_the_colour_of_the_grass_tell_nothing():
+    images, _ = match(ONE)
+    unknown = [(i, b, x.copy()) for i, b, x in images]
+    for (number, _, looks), (_, _, blank) in zip(images, unknown):
+        looks[number % 1000 == 12, :6] = GREEN
+        blank[number % 1000 == 12, :6] = np.nan
+    for x, y in zip(people(standing_out(images, [12]), [Above()] * ONE), people(unknown, [Above()] * ONE)):
+        assert all(np.array_equal(a, b) for a, b in zip(x, y))
 
 
 def test_a_faint_box_in_the_colour_of_the_grass_is_nobody():
@@ -538,6 +577,17 @@ def test_who_is_no_linesman_after_all_may_be_a_player():
     blind, _ = shares(images, who, people(sees, pitch))
     role, team = shares(images, who, people(closer(sees, who, {10: (0.94, 0.02, 0.02, 0.02)}), pitch))
     assert blind[10] < 0.1 and role[10] > 0.95 and team[10] > 0.95, (blind[10], role[10], team[10])
+
+
+def test_a_closer_look_does_not_take_a_whole_team_for_referees():
+    """It judges everybody alone, and a shirt may look to it as that of a referee did elsewhere. The finder knows better."""
+    images, who = match(ONE)
+    pitch = [Above()] * ONE
+    sees = [(i, b, x, np.where((i % 1000 == 22)[:, None], (0.02, 0.02, 0.94, 0.02), (0.7, 0.05, 0.2, 0.05))) for i, b, x in images]
+    says = {**{k: (0.12, 0.02, 0.84, 0.02) for k in range(10)}, **{k: (0.94, 0.02, 0.02, 0.02) for k in range(10, 20)},
+            22: (0.02, 0.02, 0.94, 0.02)}
+    role, team = shares(images, who, people(closer(sees, who, says), pitch))
+    assert role[:23].min() > 0.9 and team[:23].min() > 0.9, (role.round(2), team.round(2))
 
 
 def test_a_closer_look_that_tells_nothing_changes_nothing():
