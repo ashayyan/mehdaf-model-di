@@ -25,6 +25,7 @@ from .tracks import Tracker, is_cut, small
 from .video import VideoReader
 from .who import FAR, RULES, distances, near_ball, who_acts
 
+APP_MODELS = Path(__file__).resolve().parents[1] / "models"      # those that come with the app
 BATCH = 8                      # images through the image networks at once
 WINDOW, CONTEXT = 256, 64      # images per run of the temporal network; the outer ones only give context
 REACH = 1.0                    # largest distance from ball to feet, in body heights; enough for a header
@@ -65,11 +66,11 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
                         overview=(BATCH, 3, OVER_H, OVER_W))
         temporal = _load(models / "temporal.onnx", devices["temporal"],
                          sequence=(1, WINDOW, meta["feature_dim"] + 4))
-        closer = models / "closer.onnx"                # versions from before it do without; always on the processor: few and small
-        closer = CloserLook(load(closer, "cpu")) if closer.is_file() else None
+        closer = closer_file(models)                   # always on the processor: few and small
+        closer = CloserLook(load(closer, "cpu")) if closer else None
         ground = look_around(path, locator, cancelled)
         scan, stopped = _Scan(locator, encoder, meta["feature_dim"], ground, closer), False
-        more = {"closer": (LOOK_EVERY, size_for(video.width, video.height))} if closer else {}
+        more = {"closer": (LOOK_EVERY, size_for)} if closer else {}
         pictures = video.frames(size=(width, height), **more)
         while True:
             stopped = bool(cancelled and cancelled())
@@ -140,6 +141,14 @@ def _tensor(images):
         for c in range(3):
             np.multiply(image[..., c], np.float32(1 / 255), out=planes[c])
     return out
+
+
+def closer_file(models):
+    """The network for the closer look. A folder that somebody trained with an earlier version has none: then it is that of the app."""
+    for folder in (Path(models), APP_MODELS):
+        if (folder / "closer.onnx").is_file():
+            return folder / "closer.onnx"
+    return None
 
 
 class _Scan:

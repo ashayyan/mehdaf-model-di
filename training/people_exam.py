@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from onball import engine, locate, pitch, teams, tracks
+from onball import closer, engine, locate, pitch, teams, tracks
 from onball.locate import decode
 from onball.people import people
 from onball.runtime import load
@@ -37,7 +37,7 @@ BENCH = 7.0                              # people who sit behind the far line ge
 FAINT, POST = 0.55, 0.65                 # the finder is less sure than this of most things that are no players; goalposts
 OFF = 1.0                                # metres: error of the stand-in camera, along and across
 KINDS = "player", "keeper", "referee", "outside", "thing"
-SEEN = "ids", "boxes", "looks", "kinds"  # what the engine keeps of each image
+SEEN = "ids", "boxes", "looks", "kinds", "closer"  # what the engine keeps of each image
 
 
 def pieces(n):
@@ -165,14 +165,18 @@ class Camera:
 
 
 def whole(video, locator, store):
-    """The engine's own way through a whole half: (ids, boxes, looks, kinds if seen) and the camera or None of each image."""
+    """The engine's own way through a whole half: (ids, boxes, looks, kinds and closer look if seen) and the camera or None of each
+    image. The closer look is that from the folder of the locator, or that of the app."""
     if not store.exists():
         net = load(locator, "cpu", threads=1)
-        scan = engine._Scan(net, lambda x: [np.zeros((len(x["crop"]), 1))], 1, engine.look_around(video, net))
+        look = engine.closer_file(Path(locator).parent)
+        look = closer.CloserLook(load(look, "cpu", threads=1)) if look else None
+        scan = engine._Scan(net, lambda x: [np.zeros((len(x["crop"]), 1))], 1, engine.look_around(video, net), look)
         with VideoReader(video) as v:
-            frames = v.frames(size=net.picture)
-            while images := [image for _, image in islice(frames, engine.BATCH)]:
-                scan.add(images)
+            more = {"closer": (closer.LOOK_EVERY, closer.size_for)} if look else {}
+            frames = v.frames(size=net.picture, **more)
+            while images := [each for _, *each in islice(frames, engine.BATCH)]:
+                scan.add(*map(list, zip(*images)))
         scan._follow(scan.pitch.finish() if scan.pitch else [])
         seen = {name: np.concatenate(each) for name, each in zip(SEEN, zip(*scan.boxes))}
         found = np.array([np.full(13, np.nan) if c is None else [*c.x, c.sure] for c in scan.cameras])
@@ -230,8 +234,9 @@ def table(rows):
 
 def exam_whole(scene, video, locator, work):
     """What people() says in one image of LOOK of a whole half: (truth, answers)."""
-    code = hashlib.sha1(b"".join(Path(m.__file__).read_bytes() for m in (engine, locate, pitch, teams, tracks)))
-    code.update(Path(locator).read_bytes())
+    code = hashlib.sha1(b"".join(Path(m.__file__).read_bytes() for m in (closer, engine, locate, pitch, teams, tracks)))
+    for net in filter(None, (Path(locator), engine.closer_file(Path(locator).parent))):
+        code.update(net.read_bytes())
     seen, found = whole(video, locator, work / f"whole_{video.stem[-4:]}_{code.hexdigest()[:10]}.npz")
     some = range(0, min(len(seen), len(scene.window)), LOOK)
     said = people(seen, found)

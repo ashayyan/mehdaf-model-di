@@ -235,7 +235,8 @@ class VideoReader:
     def _pick(self, source, times, size, large=None):
         """Yield (time, picture on screen) for each of the rising times until the video ends.
 
-        large(time) gives the size of one more picture for that time, or None. Then a third value holds that picture.
+        large(time) gives the size of one more picture for that time, or None. Then a third value holds that picture. It may
+        also give a function that tells that size from the (width, height) which the video has at that time.
         """
         times = iter(times)
         time = next(times, None)
@@ -247,6 +248,8 @@ class VideoReader:
             if large is None:
                 return time, self._fit(shown, size, scale)
             more = large(time)
+            if callable(more):
+                more = more(*self._shape(shown))
             return time, self._fit(shown, size, scale), more and self._fit(shown, more, large_scale)
         for start, stop, picture in source.read(time, self._damaged):
             while shown is not None and start > time + SAME_TIME_S:
@@ -263,7 +266,8 @@ class VideoReader:
     def frames(self, rate=FPS, size=(FRAME_W, FRAME_H), start_s=0.0, end_s=None, closer=None):
         """Yield (time_s, picture) at every k / rate from start_s up to, not including, end_s.
 
-        closer=(n, size) adds a third value: where k is a multiple of n the same picture in that size, else None.
+        closer=(n, size) adds a third value: where k is a multiple of n the same picture in that size, else None. size may
+        be a function of the (width, height) of the video: recordings of TV can change in the middle.
         """
         source = _Decoder(self.path)
         try:

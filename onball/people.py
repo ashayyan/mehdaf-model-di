@@ -150,8 +150,9 @@ def people(images, pitch=None, rate=FPS):
     if closer is not None:
         off = np.abs(steady[:, 1]) - half[1]
         doubt = along & (off > AT_LINE[0]) & (off < AT_LINE[1]) & closer.any(1)
-        is_one = _linesman(finder, closer, clothes, long) & (eye[:, 2] > eye[:, 3])      # clothes alone make nobody one
-        role[doubt & ~is_one & (role == "referee")] = "outside"
+        is_one = _linesman(finder, closer, clothes, long) & (eye[:, 2] == eye.max(1))    # clothes alone make nobody one
+        is_none = doubt & ~is_one & (role == "referee") & ~((eye[:, 2] > ROLE_SEEN) & (out < 0))
+        role[is_none] = np.where((eye[:, 0] > IN_SEEN) & (out < BESIDE), "player", "outside")[is_none]
         role[doubt & is_one] = "referee"
         linesman = np.where(doubt, is_one, linesman)
     role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
@@ -161,8 +162,8 @@ def people(images, pitch=None, rate=FPS):
     players = tall[(role == "player") & np.isfinite(tall)]
     if len(players) >= FEW:
         role[np.isin(role, ["referee", "outside"]) & (out > 0) & (tall > TALL * np.median(players))] = "nobody"
-    role[around.seen(asked & ~known) > around.seen(asked & known)] = "nobody"           # a light, a roof: no ground under it
     role[(role == "nobody") & (before == "referee") & (eye[:, 2] > NO_LAMP)] = "referee"
+    role[around.seen(asked & ~known) > around.seen(asked & known)] = "nobody"           # a light, a roof: no ground under it
     role, chance = _steady(role, chance, _Around(ids, image, NAME_S * rate))
     deepest = _deepest(there & np.isin(role, ["", "keeper"]), depth, image, around)
     guess = (role == "") & deepest.any(1)                              # in unknown clothes, but where a keeper is
@@ -216,8 +217,10 @@ def _steady(role, chance, around):
     """Roles (N,) without those that somebody has only for a moment, and the chances (N, 2) of the teams that go with them."""
     votes = np.stack([around.seen(role == name) for name in NAMES], 1) + 0.5 * (role[:, None] == NAMES)
     most = NAMES[votes.argmax(1)]
-    usual = np.nan_to_num(around.mean(np.where((role == "player")[:, None], chance, np.nan)))
-    return most, np.where(((most == "player") & (role != "player"))[:, None], usual, chance)
+    for name in ("player", "keeper"):
+        usual = np.nan_to_num(around.mean(np.where((role == name)[:, None], chance, np.nan)))
+        chance = np.where(((most == name) & (role != name))[:, None], usual, chance)
+    return most, chance
 
 
 def _keeps_out(around, places, half):

@@ -485,6 +485,50 @@ def test_a_coach_in_the_clothes_of_the_referee_is_told_from_a_linesman_by_all_th
     assert role.min() > 0.9, role.round(2)
 
 
+def named(i, place, sees, says, wears=None, pitch=Above, least=0.95):
+    """What person i is called, and his team as it is called for all, where both the finder and the closer look give these chances."""
+    images, who = match(ONE)
+    put(images, i, place, 0.8)
+    if wears is not None:
+        for ids, _, looks in images:
+            looks[ids % 1000 == i, :6] = wears
+    images = [(*rest, np.where((rest[0] == i)[:, None], np.float32(sees), kinds)) for *rest, kinds in seen_as(images, who, 0.6)]
+    if says is not None:
+        images = closer(images, who, {**{k: (np.nan,) * 4 for k in range(27)}, i: says})
+    said = [(r[ids == i][0], t[ids == i][0]) for (ids, *_), (r, t, _) in zip(images, people(images, [pitch()] * ONE))]
+    names, times = np.unique([f"{r} {t}" for r, t in said], return_counts=True)
+    assert times.max() >= least * ONE, dict(zip(names, times))
+    return names[times.argmax()]
+
+
+def test_at_the_line_nobody_becomes_a_referee_who_is_likelier_a_player_or_a_keeper():
+    sees, says = (0.70, 0.01, 0.28, 0.01), (0.60, 0.01, 0.36, 0.03)     # a full back in the shirt of his team
+    for y in (-31, 31):
+        assert named(3, (10, y), sees, says) == named(3, (10, y), sees, None) != "referee -1"
+    sees, says = (0.02, 0.60, 0.30, 0.08), (0.25, 0.25, 0.42, 0.08)     # a keeper far out of his goal
+    assert named(20, (-45, -31), sees, says) == named(20, (-45, -31), sees, None) != "referee -1"
+
+
+def test_at_the_line_nobody_is_put_outside_who_is_surely_a_player_or_the_referee():
+    for sees in ((0.90, 0.02, 0.05, 0.03), (0.75, 0.02, 0.20, 0.03)):   # his shirt is as dark as the referee's
+        assert named(3, (10, -32.5), sees, sees, KITS["ref"]) == "player -1"
+    sees, says = (0.23, 0.23, 0.31, 0.23), (0.20, 0.03, 0.57, 0.20)     # nothing is known of his clothes
+    assert named(22, (0, -31), sees, says, np.nan) == "referee -1"
+
+
+def test_no_light_is_a_referee_however_sure_the_finder_is():
+    assert named(24, (0, -70), (0.05, 0.05, 0.80, 0.10), None, pitch=Horizon) == "nobody -1"
+
+
+def test_a_keeper_keeps_his_team_when_he_looks_like_another_for_a_moment():
+    images, who = match(ONE)
+    images = seen_as(images, who, 0.6)
+    for ids, _, seen, kinds in images[100:120]:
+        seen[ids == 21, :6], kinds[ids == 21] = KITS["ref"], (0.01, 0.01, 0.97, 0.01)
+    role, team = shares(images, who, people(images, [Above()] * ONE))
+    assert role[21] > 0.98 and team[21] > 0.98, (role[21], team[21])
+
+
 def test_who_is_no_linesman_after_all_may_be_a_player():
     """He keeps to the line and runs along it as linesmen do, but everything says that he plays."""
     images, who = match(ONE)

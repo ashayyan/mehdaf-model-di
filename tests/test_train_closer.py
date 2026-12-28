@@ -34,8 +34,8 @@ def test_the_network_gives_four_numbers_for_each_person_in_onnx_too(tmp_path):
 
 
 def test_it_learns_who_is_who_and_is_checked_on_other_clips(tmp_path, capsys):
-    data, out = tmp_path / "data", tmp_path / "out"
-    data.mkdir(), out.mkdir()
+    data, out = tmp_path / "data", tmp_path / "new" / "out"
+    data.mkdir()                                                      # out is made by the training
     for k in range(3):
         crops(data, f"clip{k}", 160, k)
     crops(data, "held", 60, 9)

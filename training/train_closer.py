@@ -108,6 +108,7 @@ def main(argv=None):
     held = [f for f in files if f.stem in a.held]
     if {f.stem for f in held} != set(a.held):
         ap.error(f"not in {a.data}: {', '.join(sorted(set(a.held) - {f.stem for f in held}))}")
+    a.out.mkdir(parents=True, exist_ok=True)                           # before the work, not when it is done
     files = [f for f in files if f not in held]
     crops, kinds = read(files)
     test = read(held)

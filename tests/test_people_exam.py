@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import numpy as np
+import pytest
 
 from onball.pitch import EVERY, POINTS, Camera
 from training import people_exam
@@ -66,7 +69,8 @@ def test_the_count_does_not_depend_on_which_team_is_called_a():
     assert table({"0850": c, "0851": c}).splitlines()[-1].split()[2:5] == ["10", "60.0", "20.0"]
 
 
-def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypatch):
+@pytest.mark.parametrize("closer", (False, True))
+def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypatch, closer):
     class Video:
         def __init__(self, path):
             pass
@@ -77,8 +81,12 @@ def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypa
         def __exit__(self, *_):
             pass
 
-        def frames(self, size):
-            return ((k / 12.5, np.full((360, 640, 3), (60, 120, 50), np.uint8)) for k in range(19))
+        def frames(self, size, closer=None):
+            small, large = np.full((360, 640, 3), (60, 120, 50), np.uint8), np.zeros((720, 1280, 3), np.uint8)
+            if closer:
+                assert closer[1](1280, 720) == (1280, 720)
+                return ((k / 12.5, small, None if k % closer[0] else large) for k in range(19))
+            return ((k / 12.5, small) for k in range(19))
 
     class Pitch:
         """Knows the camera from the second look on, and three images late."""
@@ -101,9 +109,16 @@ def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypa
         n = len(x["image"])
         player, box = np.zeros((n, 1, 45, 80), np.float32), np.full((n, 4, 45, 80), 20, np.float32)
         player[:, 0, 10, 10] = 0.9
-        return [np.zeros((n, 1, 90, 160), np.float32), player, box, np.zeros((-(-n // EVERY), POINTS, 45, 80), np.float32)]
+        kinds = [np.zeros((n, 4, 45, 80), np.float32)] if closer else []
+        return [np.zeros((n, 1, 90, 160), np.float32), player, box, np.zeros((-(-n // EVERY), POINTS, 45, 80), np.float32), *kinds]
     net.picture = 640, 360
-    monkeypatch.setattr(people_exam, "load", lambda *a, **k: net)
+    if closer:
+        (tmp_path / "closer.onnx").touch()
+
+    def look(x):
+        return [np.tile(np.float32([0, 0, 1, 0]), (len(x["person"]), 1))]
+    monkeypatch.setattr(people_exam, "load", lambda path, *a, **k: look if Path(path).name == "closer.onnx" else net)
+    monkeypatch.setattr(people_exam.engine, "closer_file", lambda models: tmp_path / "closer.onnx" if closer else None)
     monkeypatch.setattr(people_exam, "VideoReader", Video)
     monkeypatch.setattr(people_exam.engine, "PitchPath", Pitch)
     monkeypatch.setattr(people_exam.engine, "look_around", lambda video, locator: "ground of " + video)
@@ -113,3 +128,5 @@ def test_a_whole_half_goes_through_the_engine_without_a_break(tmp_path, monkeypa
         assert len(seen) == len(found) == 19 and [c is None for c in found] == [True] * 4 + [False] * 15
         assert {int(i) for ids, *_ in seen for i in ids} == {0} and seen[3][1].shape == (1, 5) and seen[3][2].shape == (1, 10)
         assert found[5].sure == 0.5 and found[5].size == (105, 68)
+        if closer:                                                 # as in the app, every sixth picture
+            assert [np.isfinite(s[4]).all() for s in seen] == [k % 6 == 0 for k in range(19)]

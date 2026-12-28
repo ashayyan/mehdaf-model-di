@@ -99,6 +99,12 @@ def draw(k):
     return image
 
 
+@pytest.fixture(autouse=True)
+def only_models_of_the_test(monkeypatch, tmp_path):
+    """Without this the closer look of the app would join the small networks that are made here."""
+    monkeypatch.setattr(engine, "APP_MODELS", tmp_path / "none")
+
+
 @pytest.fixture(scope="module")
 def setup(tmp_path_factory):
     folder = tmp_path_factory.mktemp("مباراة 1")
@@ -626,6 +632,16 @@ def test_models_from_before_the_closer_look_still_work(setup, with_pitch, monkey
     path, models = setup
     assert not (models / "closer.onnx").exists() and analyse(path, models, device="cpu").events
     assert {len(i) for i in given} == {3}
+
+
+def test_a_folder_without_a_closer_look_gets_that_of_the_app(tmp_path, monkeypatch):
+    """Models that somebody trained with an earlier version, and those trained from them."""
+    assert engine.closer_file(tmp_path) is None
+    app = Path(engine.__file__).resolve().parents[1] / "models"
+    monkeypatch.setattr(engine, "APP_MODELS", app)
+    assert engine.closer_file(tmp_path) == app / "closer.onnx"
+    (tmp_path / "closer.onnx").touch()
+    assert engine.closer_file(tmp_path) == tmp_path / "closer.onnx"
 
 
 def test_the_closer_look_comes_with_the_app():

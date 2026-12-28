@@ -414,3 +414,12 @@ def test_every_few_pictures_a_larger_one_comes_along(tmp_path):
         assert all(p.shape == (540, 960, 3) for p in large.values())
         later = list(video.frames(size=(320, 180), start_s=0.4, end_s=1.2, closer=(6, (960, 540))))
         assert [k for k, (_, _, p) in enumerate(later) if p is not None] == [1, 7]       # counted from the start of the video
+
+
+def test_the_larger_picture_is_as_sharp_as_the_recording_is_at_that_time(tmp_path):
+    first = make_clip(tmp_path / "1.ts", steady(25, 25)).read_bytes()
+    second = make_clip(tmp_path / "2.ts", steady(25, 25), width=2 * W, height=2 * H, first=1.0).read_bytes()
+    (tmp_path / "a.ts").write_bytes(first + second)
+    with VideoReader(tmp_path / "a.ts") as video:
+        got = [p.shape for *_, p in video.frames(size=(320, 180), closer=(6, lambda width, height: (width, height))) if p is not None]
+        assert got[0] == (H, W, 3) and got[-1] == (2 * H, 2 * W, 3), got
