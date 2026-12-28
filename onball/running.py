@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .schema import FPS
+from .schema import FPS, FRAME_H
 
 SURE = 0.4                      # a camera less sure than this gives no places
 SMOOTH_S = 0.4                  # the boxes shake: a straight line is fitted to the places around each moment, this wide
@@ -19,6 +19,7 @@ PIECE = 12                      # images between two such moments, at least; abo
 BESIDE = 1.5                    # metres outside the lines at which a player still takes part
 EASY, FAST, SPRINT = 15, 20, 25 # km/h
 RUN_S, FAST_S, SPRINT_S = 2.0, 0.8, 1.0      # a run is so long over EASY; a fast one so long over FAST, a sprint over SPRINT
+ENOUGH = 10                     # minutes of all players of a team together, for a distance in 90 minutes
 TEAMS = "AB"
 
 
@@ -78,7 +79,7 @@ def running(images, cameras, said):
     None. said: for each image (roles, teams, ...) as from people(); only who has a team counts.
     Returns {"A": numbers, "B": numbers}, without a team of which nothing was measured. The numbers are
         minutes: all its players together were measured for so long; metres: what they ran in that time
-        seen: how many of them were measured at a time, on average, while the pitch was known
+        seen: how many of them were measured at a time, on average over the whole film
         top_speed: the highest one that somebody kept up for a second, in km/h; single moments are mostly errors
         fast_runs, and the sprints among them.
     """
@@ -89,7 +90,9 @@ def running(images, cameras, said):
         if len(boxes):
             ids.append(images[i][0])
             image.append(np.full(len(boxes), i))
-            places.append(cameras[i].to_metres(np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]]))
+            feet = np.c_[(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]]
+            feet[feet[:, 1] > FRAME_H - 4] = np.nan            # they are below the picture
+            places.append(cameras[i].to_metres(feet))
             teams.append(said[i][1])
     if not ids:
         return {}
@@ -107,7 +110,7 @@ def running(images, cameras, said):
             row = out.setdefault(TEAMS[team], dict(minutes=0.0, metres=0.0, seen=0.0, top_speed=0.0, fast_runs=0, sprints=0))
             _count(row, s.speed[a:b])
     for row in out.values():
-        row["seen"] = row["minutes"] * 60 * FPS / len(known)
+        row["seen"] = row["minutes"] * 60 * FPS / len(images)
     return dict(sorted(out.items()))
 
 
@@ -123,7 +126,8 @@ def _count(row, speed):
 
 
 def shown(row):
-    """[(text, value)] of what running() says of a team, as people read it."""
-    return [("km per player in 90 minutes", round(row["metres"] / row["minutes"] * 90 / 1000, 1)),
+    """[(text, value)] of what running() says of a team, as people read it. None: too little was seen to say it."""
+    km = round(row["metres"] / row["minutes"] * 90 / 1000, 1) if row["minutes"] >= ENOUGH else None
+    return [("km per player in 90 minutes", km),
             ("top km/h held for a second", round(row["top_speed"], 1)), ("fast runs seen", row["fast_runs"]),
             ("sprints seen", row["sprints"]), ("players followed at a time", round(row["seen"], 1))]

@@ -151,8 +151,8 @@ class StatsView(QWidget):
                   soft=self.which.currentIndex() == 1)
         self._fill_teams(counts["teams"])
         self._fill_players(counts["players"])
-        for button in self.save_buttons:
-            button.setEnabled(bool(self.events))
+        for button, any_of_it in zip(self.save_buttons, (self.events or self.running, self.events, self.events)):
+            button.setEnabled(bool(any_of_it))
         self._selected()
 
     def _fill_teams(self, teams):
@@ -162,7 +162,7 @@ class StatsView(QWidget):
                 for text, action, key in TEAM_ROWS]
         rows = [r for r in rows if "not known" not in r[0] or any(r[3])]
         ran = {self.names[t]: dict(shown(row)) for t, row in self.running.items()}
-        rows = [(text, None, "total", [ran.get(c, {}).get(text, "–") for c in columns])
+        rows = [(text, None, "total", ["–" if (v := ran.get(c, {}).get(text)) is None else str(v) for c in columns])
                 for text in next(iter(ran.values()), ())] + rows              # first: seen without scrolling
         self.teams.setColumnCount(1 + len(columns))
         self.teams.setHorizontalHeaderLabels(["", *(c or "Team not\nknown" for c in columns)])
@@ -172,6 +172,7 @@ class StatsView(QWidget):
             self.teams.setItem(r, 0, _cell(text if main else f"      {text}", main))
             for c, value in enumerate(values, 1):
                 self.teams.setItem(r, c, _cell(value, main))
+                self.teams.item(r, c).setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         header = self.teams.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)

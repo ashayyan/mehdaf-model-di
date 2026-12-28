@@ -97,7 +97,7 @@ def _analyse(args):
         totals += [f"{name.replace('_', ' ')} {n}" for name, n in kinds["setpieces"].items()]
         print(f"Team {team or 'unknown'}: {', '.join(totals)}")
     for team, row in result.running.items():
-        print(f"Team {team} ran: {', '.join(f'{value} {text}' for text, value in shown(row))}")
+        print(f"Team {team} ran: {', '.join(f'{value} {text}' for text, value in shown(row) if value is not None)}")
     print(f"{len(result.events)} events in {clock(result.done_s)} of video, {clock(result.seconds)} on {result.device}")
     print(f"Results: {args.out}")
     if result.error:

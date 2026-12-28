@@ -237,7 +237,7 @@ def test_a_finder_without_a_pitch_does_not_look_around(setup, monkeypatch):
 
 def test_the_parts_tell_each_other_what_they_know(monkeypatch):
     """The ball path gets the cameras, the pitch the cuts, and only a finder that sees the pitch gets the new boxes."""
-    whole, cuts, cameras, given = [], [], [object() for _ in range(24)], []
+    whole, cuts, cameras, given = [], [], [SimpleNamespace(sure=0.0) for _ in range(24)], []
 
     class Pitch:
         def __init__(self, ground):

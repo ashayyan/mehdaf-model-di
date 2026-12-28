@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from onball.running import running, shown, smooth, stretches
-from onball.schema import FPS
+from onball.schema import FPS, FRAME_H
 
 SIZE = (105.0, 68.0)
 
@@ -91,6 +91,24 @@ def test_too_short_at_high_speed_is_no_run():
     assert running(images, cameras, said)["A"]["fast_runs"] == 0
 
 
+def test_a_fast_run_lasts_two_seconds_and_a_sprint_one():
+    short, dash = ramp(24, 0.9, base=5, rise_s=0.6), ramp(27, 0.3, rise_s=2.5)
+    images, cameras, said = film({1: (0, "player", ahead(short)), 2: (1, "player", ahead(dash))})
+    found = running(images, cameras, said)
+    assert found["A"]["fast_runs"] == 0                    # over 20 for long enough, but over 15 for less than 2 s
+    assert (found["B"]["fast_runs"], found["B"]["sprints"]) == (1, 0)
+
+
+def test_the_moments_around_a_jump_are_not_measured():
+    """One that is too hard to be true although not too fast, and one that is too fast although not too hard."""
+    turn = np.r_[np.full(60, 20.0), np.full(60, -20.0)]
+    images, cameras, said = film({1: (0, "player", ahead(turn))})
+    assert running(images, cameras, said)["A"]["minutes"] * 60 * FPS == pytest.approx(120 - 11 - 7, abs=4)
+    images, cameras, said = film({1: (0, "player", ahead(ramp(40, 1.0, rise_s=3)))})
+    found = running(images, cameras, said)["A"]
+    assert found["sprints"] <= 2 and found["top_speed"] < 37.8
+
+
 def test_a_number_that_jumps_to_somebody_else_is_no_sprint():
     places = np.r_[ahead(np.full(100, 6.0)), ahead(np.full(100, 6.0), (-20, 9))]
     images, cameras, said = film({1: (0, "player", places)})
@@ -104,12 +122,12 @@ def test_a_number_that_jumps_to_somebody_else_is_no_sprint():
 def test_a_short_gap_is_bridged_and_a_long_one_is_not():
     short, long = ahead(np.full(200, 9.0)), ahead(np.full(200, 9.0))
     short[100:104] = np.nan
-    long[100:130] = np.nan
+    long[100:110] = np.nan
     one, _, _ = film({1: (0, "player", short)})
     pieces = stretches(np.ones(196, int), np.r_[0:100, 104:200], short[np.isfinite(short[:, 0])])
     assert [(p.first, len(p.speed)) for p in pieces] == [(0, 200)]
     images, cameras, said = film({1: (0, "player", long)})
-    assert running(images, cameras, said)["A"]["minutes"] == pytest.approx(170 / FPS / 60, abs=0.001)
+    assert running(images, cameras, said)["A"]["minutes"] == pytest.approx(190 / FPS / 60, abs=0.001)
 
 
 def test_nothing_is_measured_where_the_pitch_is_not_known():
@@ -119,8 +137,36 @@ def test_nothing_is_measured_where_the_pitch_is_not_known():
     cameras = [Above()] * 100 + [None] * 50 + [Doubtful()] * 50
     found = running(images, cameras, said)["A"]
     assert found["minutes"] == pytest.approx(100 / FPS / 60, abs=0.001)
-    assert found["seen"] == pytest.approx(1.0, abs=0.01)                         # of the images with a pitch
+    assert found["seen"] == pytest.approx(0.5, abs=0.01)                         # of the whole film: half of it is missing
     assert running(images, [None] * 200, said) == {}
+
+
+@pytest.mark.parametrize("sure, measured", [(0.35, False), (0.45, True)])
+def test_how_sure_a_camera_must_be(sure, measured):
+    images, cameras, said = film({1: (0, "player", ahead(np.full(100, 9.0)))})
+    cameras[0].sure = sure
+    assert bool(running(images, cameras[:1] * 100, said)) == measured
+
+
+def test_a_place_that_the_camera_does_not_know_is_left_out():
+    images, _, said = film({1: (0, "player", ahead(np.full(200, 9.0)))})
+
+    class Sky(Above):
+        def to_metres(self, xy):
+            return np.full((len(xy), 2), np.nan)
+    found = running(images, [Above()] * 100 + [Sky()] * 100, said)["A"]
+    assert found["minutes"] == pytest.approx(100 / FPS / 60, abs=0.001)
+    assert found["metres"] == pytest.approx(100 / FPS * 2.5, rel=0.01)
+
+
+def test_the_feet_count_and_not_when_they_are_below_the_picture():
+    images, cameras, said = film({1: (0, "player", np.tile([20.0, 10.0], (200, 1)))})
+    for t, (_, boxes) in enumerate(images):
+        boxes[:, 1] += 20 * np.sin(t / 5)                  # he lifts his arms, or the box shakes at its top
+    assert running(images, cameras, said)["A"]["metres"] < 0.1
+    for _, boxes in images[100:]:
+        boxes[:, [1, 3]] += FRAME_H - 3 - boxes[:, 3:4]
+    assert running(images, cameras, said)["A"]["minutes"] == pytest.approx(100 / FPS / 60, abs=0.001)
 
 
 def test_the_team_is_what_the_man_is_called_most_of_the_time():
@@ -143,3 +189,9 @@ def test_what_is_shown_of_a_team():
     row = dict(minutes=200.0, metres=22000.0, seen=7.26, top_speed=31.44, fast_runs=12, sprints=3)
     assert shown(row) == [("km per player in 90 minutes", 9.9), ("top km/h held for a second", 31.4), ("fast runs seen", 12),
                           ("sprints seen", 3), ("players followed at a time", 7.3)]
+
+
+def test_little_that_was_measured_gives_no_distance():
+    row = dict(minutes=9.0, metres=900.0, seen=0.1, top_speed=20.0, fast_runs=1, sprints=0)
+    assert shown(row)[0] == ("km per player in 90 minutes", None)
+    assert shown(dict(row, minutes=11.0, metres=1100.0))[0][1] == 9.0

@@ -89,6 +89,8 @@ def test_what_a_team_ran_stands_under_its_totals(tmp_path):
                          ("A", "all", "running: top km/h held for a second", "31.0")]
     assert ("A", "10", "pass", "1") in table and ("B", "all", "running: sprints seen", "3") in table     # B did nothing else
     assert len(table) == 2 + 5 + 5
+    stats_to_csv(count_events([]), tmp_path / "d.csv", {"A": dict(ran, minutes=1.0)})
+    assert rows(tmp_path / "d.csv")[0]["total"] == ""      # too little for a distance
 
 
 @pytest.mark.parametrize("kept, first", [

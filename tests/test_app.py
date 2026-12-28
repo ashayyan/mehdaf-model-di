@@ -816,12 +816,14 @@ def test_what_the_teams_ran_is_kept_and_shown(ready, slow_engine, tmp_path):
     ready.tabs.setCurrentWidget(ready.stats)
     assert not any("km" in text for text in shown())       # no analysis yet
     ran = dict(minutes=200.0, metres=22000.0, seen=7.0, top_speed=31.4, fast_runs=12, sprints=3)
-    slow_engine.running = {"A": ran}
+    slow_engine.events, slow_engine.running = [], {"A": dict(ran, metres=20000.0)}
     ready.start_analysis()
     slow_engine.finish.set()
     wait(lambda: ready.work is None)
     assert list(shown())[0] == "km per player in 90 minutes" and "Passes" in shown()        # seen without scrolling
-    assert shown()["km per player in 90 minutes"][:2] == ["9.9", "–"] and shown()["sprints seen"][:2] == ["3", "–"]
+    assert shown()["km per player in 90 minutes"][:2] == ["9.0", "–"] and shown()["sprints seen"][:2] == ["3", "–"]
+    assert ready.stats.save_buttons[0].isEnabled() and not ready.stats.save_buttons[1].isEnabled()      # nothing else was found
+    assert ready.stats.teams.item(0, 2).textAlignment() == ready.stats.teams.item(0, 1).textAlignment()
     ready.team_edits["A"].setText("Al Hilal")
     ready.team_edits["A"].editingFinished.emit()
     ready._refresh_tab()
