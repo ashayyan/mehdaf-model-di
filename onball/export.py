@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from onball.project import confidence, to_plain
+from onball.running import shown
 from onball.schema import HAS_LENGTH, HAS_SUCCESS, HAS_TARGET
 
 EVENT_COLUMNS = ("time", "seconds", "team", "player", "action", "length", "successful", "on target", "outcome",
@@ -85,11 +86,17 @@ def _count_rows(team, player, counts):
         yield team, player, f"restart: {name}", total, *[None] * len(COUNT_COLUMNS[4:])
 
 
-def stats_to_csv(counts, path):
-    """Write count_events(...): each team's totals (player "all"), then its players. Blank means not counted."""
+def stats_to_csv(counts, path, running=None):
+    """Write count_events(...): each team's totals (player "all"), then its players. Blank means not counted.
+
+    running: {team: numbers} as from running.running(); they stand below the totals of the team.
+    """
+    running = running or {}
     rows = []
-    for team in sorted(counts["teams"], key=_order):
-        rows += _count_rows(team or "unknown", "all", counts["teams"][team])
+    for team in sorted({*counts["teams"], *running}, key=_order):
+        rows += _count_rows(team or "unknown", "all", counts["teams"].get(team, {"setpieces": {}}))
+        rows += [(team, "all", f"running: {text}", value, *[None] * len(COUNT_COLUMNS[4:]))
+                 for text, value in (shown(running[team]) if team in running else ())]
         for owner, player in sorted(counts["players"], key=lambda k: _order(k[1])):
             if owner == team:
                 rows += _count_rows(team or "unknown", player or "unknown", counts["players"][owner, player])

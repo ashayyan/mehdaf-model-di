@@ -67,6 +67,14 @@ def test_analyse_writes_events_and_counts(match, models, tmp_path, capsys):
     assert f"Team {events[0]['team'] or 'unknown'}: pass 1" in printed.out and not printed.err
 
 
+def test_what_the_teams_ran_is_printed_and_written(monkeypatch, match, models, tmp_path, capsys):
+    ran = dict(minutes=200.0, metres=22000.0, seen=7.0, top_speed=31.4, fast_runs=12, sprints=3)
+    stub(monkeypatch, found(running={"A": ran}))
+    assert main(["analyse", str(match), "--out", str(tmp_path / "o"), "--models", str(models)]) == 0
+    assert "Team A ran: 9.9 km per player in 90 minutes, 31.4 top km/h held for a second, 12 fast runs seen" in capsys.readouterr().out
+    assert any(r["counted"] == "running: sprints seen" and r["total"] == "3" for r in rows(tmp_path / "o" / "counts.csv"))
+
+
 def test_missing_video_exits_2_with_the_path(tmp_path, models, capsys):
     path, out = tmp_path / "no such مباراة.mp4", tmp_path / "out"
     assert main(["analyse", str(path), "--out", str(out), "--models", str(models)]) == 2

@@ -14,6 +14,7 @@ from .ground import LOOKS, learn
 from .locate import BallPath, crops, decode
 from .people import Known, people
 from .pitch import PitchPath
+from .running import running
 from .runtime import available, best, load, picture_size
 from .schema import (CROP, FPS, FRAME_H, FRAME_W, HAS_LENGTH, HAS_RESTART, HAS_SUCCESS, HAS_TARGET, LENGTHS,
                      OVER_H, OVER_W, RESTARTS, new_event)
@@ -42,6 +43,7 @@ class Analysis:
     seconds: float = 0.0       # time it took
     devices: dict = field(default_factory=dict)    # what each network ran on: locator, encoder, temporal
     pitch: tuple | None = None # length and width in metres, None if it was never seen
+    running: dict = field(default_factory=dict)    # what each team ran, as from running.running()
 
 
 def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, cache=None):
@@ -82,6 +84,7 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
         result.events = _events(_answers(temporal, scan.features, scan.ball, meta["temperature"]), scan, meta)
         sizes = [c.size for c in scan.cameras if c is not None and c.sure >= PLACE_SURE]
         result.pitch = tuple(np.median(sizes, 0).round(1).tolist()) if sizes else None
+        result.running = scan.running
     before = _length(Path(cache)) if cache else 0
     # a file that always breaks off at the same place must still get a cache from a new version
     if cache and not (stopped and scan.seen <= before or result.error and scan.seen < before):
@@ -157,6 +160,7 @@ class _Scan:
         self.holder, self.near = [], []                # per image: the track at the ball or -1, and who is near it
         self.feet, self.keepers = [], []               # per image: lowest pixel of the one at the ball, tracks of keepers
         self.numbers = {}                              # track -> number of the player
+        self.running = {}                              # what each team ran, if the pitch is seen
         self.shirts = [np.zeros((0, 3))]               # None if `near` has the chances of both teams, not shirt colours
 
     def add(self, images):
@@ -232,6 +236,7 @@ class _Scan:
             self.near.append(near_ball((x, y) if valid else None, boxes, ids, colours))
         if self.pitch:
             self.shirts = None
+            self.running = running(self.boxes, self.cameras, who)
 
 
 def holder(ball, boxes):

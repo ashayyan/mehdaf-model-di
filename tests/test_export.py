@@ -81,6 +81,16 @@ def test_counts_table(tmp_path):
                                                           ("unknown", "all"), ("unknown", "unknown")]
 
 
+def test_what_a_team_ran_stands_under_its_totals(tmp_path):
+    ran = dict(minutes=200.0, metres=22000.0, seen=7.0, top_speed=31.0, fast_runs=12, sprints=3)
+    stats_to_csv(count_events([new_event("pass", 1, team="A", player="10")]), tmp_path / "c.csv", {"A": ran, "B": ran})
+    table = [(r["team"], r["player"], r["counted"], r["total"]) for r in rows(tmp_path / "c.csv")]
+    assert table[:3] == [("A", "all", "pass", "1"), ("A", "all", "running: km per player in 90 minutes", "9.9"),
+                         ("A", "all", "running: top km/h held for a second", "31.0")]
+    assert ("A", "10", "pass", "1") in table and ("B", "all", "running: sprints seen", "3") in table     # B did nothing else
+    assert len(table) == 2 + 5 + 5
+
+
 @pytest.mark.parametrize("kept, first", [
     ({"sList": ";", "sDecimal": ","}, "0:02.5;2,5;;10;pass;;;;;;0,5;model;;30,1;-4,0"),
     ({"sList": ",", "sDecimal": "."}, "0:02.5,2.5,,10,pass,,,,,,0.5,model,,30.1,-4.0"),

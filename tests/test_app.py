@@ -511,7 +511,7 @@ def test_missing_models_are_explained(ready):
 def slow_engine(monkeypatch):
     """Stands in for the engine: finds one pass and works until it is stopped or told to finish."""
     control = types.SimpleNamespace(started=threading.Event(), finish=threading.Event(), done_s=4.0,
-                                    events=[guess("pass", 1.0)], error=None, pitch=None,
+                                    events=[guess("pass", 1.0)], error=None, pitch=None, running={},
                                     devices=dict.fromkeys(("locator", "encoder", "temporal"), "cpu"))
 
     def analyse(path, models, device, on_progress, cancelled, cache):
@@ -522,7 +522,7 @@ def slow_engine(monkeypatch):
         if isinstance(control.error, Exception):
             raise control.error
         result = Analysis(control.events, control.done_s, control.error, control.devices["locator"], 1.0)
-        result.devices, result.pitch = control.devices, control.pitch
+        result.devices, result.pitch, result.running = control.devices, control.pitch, control.running
         return result
     monkeypatch.setattr(workers, "analyse", analyse)
     monkeypatch.setattr(main_window, "missing_models", lambda folder: [])
@@ -806,6 +806,27 @@ def test_counts_leave_out_rejected_and_use_team_names(ready, tmp_path):
     assert "الهلال" in counts and "shot" not in counts
     assert not ready.stats.write("counts", tmp_path / "no folder" / "x.csv")
     assert ready.banner.isVisible()
+
+
+def test_what_the_teams_ran_is_kept_and_shown(ready, slow_engine, tmp_path):
+    def shown():
+        table = ready.stats.teams
+        return {table.item(r, 0).text().strip(): [table.item(r, c).text() for c in range(1, table.columnCount())]
+                for r in range(table.rowCount())}
+    ready.tabs.setCurrentWidget(ready.stats)
+    assert not any("km" in text for text in shown())       # no analysis yet
+    ran = dict(minutes=200.0, metres=22000.0, seen=7.0, top_speed=31.4, fast_runs=12, sprints=3)
+    slow_engine.running = {"A": ran}
+    ready.start_analysis()
+    slow_engine.finish.set()
+    wait(lambda: ready.work is None)
+    assert list(shown())[0] == "km per player in 90 minutes" and "Passes" in shown()        # seen without scrolling
+    assert shown()["km per player in 90 minutes"][:2] == ["9.9", "–"] and shown()["sprints seen"][:2] == ["3", "–"]
+    ready.team_edits["A"].setText("Al Hilal")
+    ready.team_edits["A"].editingFinished.emit()
+    ready._refresh_tab()
+    assert ready.stats.write("counts", tmp_path / "c.csv")
+    assert "Al Hilal,all,running: fast runs seen,12" in (tmp_path / "c.csv").read_text("utf-8-sig")
 
 
 def test_players_can_be_renamed_together(ready):

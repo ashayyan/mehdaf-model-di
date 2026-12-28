@@ -726,7 +726,8 @@ class MainWindow(QMainWindow):
     def _refresh_tab(self):
         if self.tabs.currentWidget() is self.stats:
             events = [e for e in self.project.events(self.video) if e["status"] != "rejected"] if self.video else []
-            self.stats.show_events(events, self.names, self.path.parent if self.path else Path.home())
+            running = json.loads(self._kept("running") or "{}")
+            self.stats.show_events(events, self.names, self.path.parent if self.path else Path.home(), running)
         elif self.tabs.currentWidget() is self.training:
             videos = [v["id"] for v in self.project.videos()]
             answers = [len(self.project.events(v, "confirmed")) for v in videos]
@@ -790,6 +791,7 @@ class MainWindow(QMainWindow):
             self._keep("reached_s", result.done_s, video)
             if result.pitch:
                 self._keep("pitch", json.dumps(result.pitch), video)
+            self._keep("running", json.dumps(result.running), video)
             for team, colour in colours.items():
                 if not self.settings.value(f"video{video}/{team}/colour"):
                     self._keep(f"{team}/colour", colour, video)

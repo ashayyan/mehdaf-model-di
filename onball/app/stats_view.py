@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxL
                                QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from onball.export import stats_to_csv, to_csv, to_json
+from onball.running import shown
 from onball.stats import count_events
 
 from . import look
@@ -77,6 +78,7 @@ class StatsView(QWidget):
     def __init__(self):
         super().__init__()
         self.events, self.names, self.folder = [], {"A": "Team A", "B": "Team B"}, Path.home()
+        self.running = {}
         self.which = QComboBox()
         self.which.addItems(["Everything found, without what you rejected", "Only the moments you checked"])
         self.which.currentIndexChanged.connect(self.refresh)
@@ -129,9 +131,10 @@ class StatsView(QWidget):
         column.addLayout(both, 1)
         self.refresh()
 
-    def show_events(self, events, names, folder):
-        """events without the rejected ones; names = {"A": text, "B": text}; folder to offer for saving."""
-        self.events, self.names, self.folder = events, names, Path(folder)
+    def show_events(self, events, names, folder, running=None):
+        """events without the rejected ones; names = {"A": text, "B": text}; folder to offer for saving; running as from
+        running.running()."""
+        self.events, self.names, self.folder, self.running = events, names, Path(folder), running or {}
         self.refresh()
 
     def chosen(self):
@@ -158,6 +161,9 @@ class StatsView(QWidget):
         rows = [(text, action, key, [_value(teams.get(c, nothing), action, key) for c in columns])
                 for text, action, key in TEAM_ROWS]
         rows = [r for r in rows if "not known" not in r[0] or any(r[3])]
+        ran = {self.names[t]: dict(shown(row)) for t, row in self.running.items()}
+        rows = [(text, None, "total", [ran.get(c, {}).get(text, "–") for c in columns])
+                for text in next(iter(ran.values()), ())] + rows              # first: seen without scrolling
         self.teams.setColumnCount(1 + len(columns))
         self.teams.setHorizontalHeaderLabels(["", *(c or "Team not\nknown" for c in columns)])
         self.teams.setRowCount(len(rows))
@@ -206,7 +212,7 @@ class StatsView(QWidget):
         """Save what is shown. False if the file could not be written."""
         try:
             if kind == "counts":
-                stats_to_csv(count_events(self.chosen()), path)
+                stats_to_csv(count_events(self.chosen()), path, {self.names[t]: row for t, row in self.running.items()})
             else:
                 (to_csv if kind == "moments" else to_json)(self.chosen(), path)
         except OSError as e:
