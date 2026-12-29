@@ -526,6 +526,23 @@ class Horizon(Above):
         return np.where(out[:, 1:] < -60, np.nan, out)
 
 
+def test_the_referee_on_the_centre_circle_is_no_painted_line_though_the_finder_is_not_sure_of_him():
+    """In black on bright turf he gets a weak box. What is as weak there and not seen as a referee is still a bend of the line."""
+    images, _ = match(ONE)
+    put(images, 22, (9, 0), 0.5), put(images, 26, (-9, 0), 0.5)
+    images = seeing(images, PLAYS, person_22=(0.02, 0.02, 0.94, 0.02))
+    said = people(images, [Above()] * ONE)
+    assert called(images, said, 22) == {("referee", -1)}
+    assert called(images, said, 26) == {("nobody", -1)}
+
+
+def test_a_goalpost_is_nobody_even_if_it_is_seen_as_a_referee():
+    images, _ = match(ONE)
+    put(images, 26, (51.5, 3.66), 0.45)
+    images = seeing(images, PLAYS, person_22=(0.02, 0.02, 0.94, 0.02), person_26=(0.02, 0.02, 0.94, 0.02))
+    assert called(images, people(images, [Above()] * ONE), 26) == {("nobody", -1)}
+
+
 def test_what_has_no_ground_under_it_is_nobody_whatever_the_finder_sees():
     """A light on a roof, in the colours of a keeper. The finder sees a keeper there, but above the horizon nobody stands."""
     images, who = match(ONE)

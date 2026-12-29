@@ -60,7 +60,8 @@ USUAL, WRONG = -3.0, 1.0       # logarithms: to the finder the usual one in the 
 AT_LINE = -3.5, 4.0            # between so many metres outside the near or far line coaches and linesmen look alike. There all that is
 LINESMAN = 0.27, 0.48, 0.61, 0.48, 2.12, -1.37      # known counts together, with these weights: see _linesman()
 NAME_S = 2.0                   # everybody is what he was called most often in so many seconds before and after
-NO_LAMP = 0.5                  # seen as a referee this surely he is no lamp, though he may stand in front of one
+NO_LAMP = 0.5                  # seen as a referee this surely he is no lamp, though he may stand in front of one, and no
+                               # bend of a line, though the finder may be unsure of a man in black on bright turf
 TALL = 1.257                   # beside the pitch: what is usually so many times as high as a player is a lamp, a pillar or a tent
                                # (2.2 m if players come out at 1.75 m). Of the real people there about 1 in 150 is
 PART = 100000                  # boxes that are worked on at once, to need less memory
@@ -168,7 +169,8 @@ def people(images, pitch=None, rate=FPS):
         role[is_none] = np.where((eye[:, 0] > IN_SEEN) & (out < BESIDE), "player", "outside")[is_none]
         role[doubt & is_one] = "referee"
         linesman = np.where(doubt, is_one, linesman)
-    role[thing & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
+    man = bend & (role == "referee") & (eye[:, 2] > NO_LAMP)
+    role[thing & ~man & (bend | (role != "keeper") | (sure < NO_KEEPER))] = "nobody"
     role[(clear < SHADOW) & (_hue(plain, long) < GRASSY) & ~np.isin(role, ["keeper", "outside"]) & ~linesman] = "nobody"
     before = role.copy()
     tall = around.mean(_heights(boxes, np.cumsum(count)[:-1], pitch or [None] * len(images))[:, None])[:, 0]

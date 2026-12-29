@@ -49,17 +49,16 @@ matches, 0.32.
 | Players that get a box (300 pictures of each) | 93% | 97% |
 | Players put in the right team | 99% | 98% |
 | Keepers known as keepers | 97% | 99% |
-| Referee known as the referee | 96% | 70% |
-| People beside the pitch wrongly put in a team | 7% | 3% |
-| People beside the pitch called referee, linesmen included | 42% | 21% |
+| Referee known as the referee | 96% | 69% |
+| People beside the pitch wrongly put in a team | 9% | 4% |
+| People beside the pitch called referee, linesmen included | 6% | 3% |
 | Pictures in which the pitch is not found | under 1% | 4% |
 | A player's place on the map is typically off by | 0.2 to 0.3 m | 0.4 m |
 
 In the second match the picture leans by about 25 degrees when the camera looks at a goal. That is where the pitch is
-lost. The referee of that match is the other weak point: three times in ten the referee is put in a team. New in this
-version: coaches and substitutes in dark clothes and helpers in bibs who stand near the line are often called referees
-(version 6: 7% in both matches). Some of those counted are real linesmen, whom the published places do not name. No action
-is counted for a team because of this. The ball could not be measured here, because its place is not published for these matches.
+lost. The referee of that match is the other weak point: three times in ten the referee is put in a team. Some of
+those called referee beside the pitch are real linesmen, whom the published places do not name. The ball could not be measured
+here, because its place is not published for these matches.
 
 **Saudi matches (SAFF+).** One clip from each of eleven matches that were kept aside: night, low sun, hard light, a worn
 brown pitch, a referee in a dark shirt. Nothing was trained on them or adjusted to them, and this version was tested on
@@ -86,8 +85,9 @@ them once. People and ball were marked by a stronger, slower network and correct
 | Those found that are wrongly called players | 12% | 4% |
 | Pictures in which the pitch is found and less than 1 m off | 96% | 97% |
 
-**The closer look** came after these tables. Twice a second everybody is cut out as sharp as the video shows them, and a small
-fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches, once more:
+**The closer look** came after these two tables. Twice a second everybody is cut out as sharp as the video shows them, and a
+small fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches,
+once more:
 
 | | Without it | With it |
 |---|---|---|
@@ -228,10 +228,9 @@ or the pitch was not found.
 
 ## Training
 
-The version that comes with the app has seen simulated football and a few real matches from one data set. **Your own
-matches are what makes it good.** Check
-one whole match first, then train, then check the next one: each time there is less to correct. Four to seven matches
-are a sensible first goal.
+The version that comes with the app learned the actions from simulated football and a few real matches from one data set.
+**Your own matches are what makes it good.** Check one whole match first, then train, then check the next one: each time there
+is less to correct. Four to seven matches are a sensible first goal.
 
 Training needs the source version and PyTorch, in the same `.venv`:
 
