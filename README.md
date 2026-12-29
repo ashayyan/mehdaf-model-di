@@ -63,8 +63,9 @@ version: coaches and substitutes in dark clothes and helpers in bibs who stand n
 is counted for a team because of this. The ball could not be measured here, because its place is not published for these matches.
 
 **Saudi matches (SAFF+).** One clip from each of ten matches that were kept aside. Nothing was trained on them or adjusted
-to them, and both versions were tested on them once, with everything else in the app the same. Everybody was labelled by eye.
-Right means: found, and with the right role:
+to them, and both versions were tested on them once, with everything else in the app the same. A stronger, slower network
+proposed the boxes, they were corrected by eye, and who is who was labelled by eye. Right means: found, and with the right
+role:
 
 | | Version 7 | This version (9) |
 |---|---|---|
@@ -123,8 +124,8 @@ and compared with what the app says about the whole match. Fully right means: fo
 | People beside the pitch | 125 of 187 (67%) | 58% to 85% | 114 (61%) |
 
 This version was scored once on each match. By a rule written before, the five matches also decided whether it may replace
-version 7. Most of what it gained beside the pitch comes from one of them. The pitch was found in 96% of the pictures or more.
-The weakest match for referees has black shirts at night and two teams in blue.
+version 7. All it gained beside the pitch comes from one of them; in the other four together it was 2 worse. The pitch was
+found in 96% of the pictures or more. The weakest match for referees has black shirts at night and two teams in blue.
 
 What still goes wrong most (measured with version 7): the ball, players who stand close together (68% of those in a tight
 group are found), and people beside the pitch who get no box. From match to match the people found range from 87% to 97%. In
@@ -220,12 +221,12 @@ sprints (with 1 second over 25). For a match that an earlier version analysed, p
 - Only players in the picture can be measured, so runs and sprints are those that were *seen*. The last line says how many
   players of the team were followed at a time, on average over the whole film. The distance is their pace, carried over to
   90 minutes of film, pauses too. It is left open if hardly anything was seen.
-- Compared once with GPS watches (20 minutes of one match, before the filter for jumps was added): distance 4.3% higher than
-  GPS, 4.8% off for one player on average. The GPS data are by Synowiec, Nowak and Kamola,
+- Compared once with GPS watches (version 7, 20 minutes of one match, before the filter for jumps was added): distance 4.3%
+  higher than GPS, 4.8% off for one player on average. The GPS data are by Synowiec, Nowak and Kamola,
   [doi:10.5281/zenodo.14867795](https://doi.org/10.5281/zenodo.14867795), CC BY 4.0.
-- Compared once with the cameras of another company: team distance 2% to 3% higher over a whole match; in its second half,
-  which had no part in choosing the method, 3% fewer fast runs and 20% fewer sprints. When several men sprint side by side,
-  some of it is lost. For this the place of the camera was measured by hand, not found by the app.
+- Compared once with the cameras of another company (version 7 too): team distance 2% to 3% higher over a whole match; in
+  its second half, which had no part in choosing the method, 3% fewer fast runs and 20% fewer sprints. When several men
+  sprint side by side, some of it is lost. For this the place of the camera was measured by hand, not found by the app.
 - Both were filmed with cameras that see the whole pitch. With a camera that follows the ball, expect less.
 - There are no numbers for single players yet, because one player can have several names in a match.
 
@@ -243,10 +244,9 @@ or the pitch was not found.
 
 ## Training
 
-The version that comes with the app has seen simulated football and a few real matches from one data set. **Your own
-matches are what makes it good.** Check
-one whole match first, then train, then check the next one: each time there is less to correct. Four to seven matches
-are a sensible first goal.
+The version that comes with the app learned the actions from simulated football and a few real matches from one data set.
+**Your own matches are what makes it good.** Check one whole match first, then train, then check the next one: each time
+there is less to correct. Four to seven matches are a sensible first goal.
 
 Training needs the source version and PyTorch, in the same `.venv`:
 
@@ -264,6 +264,8 @@ Then `python -m pip install -e ".[app,train]"` and start `onball-app` again.
   works on any PC.
 - **Full training** also learns how your matches look. It is made for a graphics card and can take hours without one.
   Mark the ball in 20 pictures or more first, best where the circle was wrong. Afterwards analyse your matches again.
+- **After a new version of the app** analyse your matches again before you train. What you confirmed stays, but only matches
+  that the new version has analysed count for training.
 
 The app compares the new version with the old one on moments that it kept out of the training, and you choose which to
 keep.
@@ -312,5 +314,5 @@ on videos that you may use.
 
 The networks learned from [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-v2) (Atom Scott and others,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Its videos were cut to a moving view and its labels were
-corrected and converted for this. The finder also learned from 4,092 still pictures of 73 Saudi clips that the
+corrected and converted for this. The finder also learned from 6,592 still pictures of 123 Saudi clips that the
 owner of this project provided. Those pictures are not part of this repository.
