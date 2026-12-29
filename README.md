@@ -22,26 +22,25 @@ second). Earlier versions were measured on them too:
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 78% | 73% | 1282 |
-| Carry | 51% | 55% | 326 |
-| Interception | 27% | 11% | 128 |
-| Tackle | 26% | 20% | 92 |
-| Clearance | 12% | 10% | 33 |
-| Shot | 7% | 7% | 29 |
+| Pass | 79% | 73% | 1282 |
+| Carry | 52% | 55% | 326 |
+| Interception | 30% | 12% | 128 |
+| Tackle | 27% | 20% | 92 |
+| Clearance | 12% | 9% | 33 |
+| Shot | 10% | 9% | 29 |
 | Block | 0% | 0% | 33 |
 | Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 95% | 91% | 65% |
-| Short, medium or long | 67% | 70% | 51% |
-| Did it work | 93% | 85% | 85% |
-| Corner, throw-in, free kick or open play | 97% | 96% | 93% |
+| Which team | 95% | 90% | 64% |
+| Short, medium or long | 67% | 71% | 51% |
+| Did it work | 93% | 84% | 85% |
+| Corner, throw-in, free kick or open play | 97% | 96% | 94% |
 
 The last two are hardly better than always giving the most common answer. Asked for the right action within half a
-second, the model scores 0.55 (F1), as version 7 did; version 6 scored 0.53, and the first one, which had only seen
-simulated matches, 0.32. Only the network that finds people, ball and pitch is new in version 9. With it a few actions less
-are found (63% of all instead of 65%), and the team is right a little more often.
+second, the model scores 0.55 (F1); the version before it scored 0.53, and the first one, which had only seen simulated
+matches, 0.32.
 
 **Who is who, and where.** The same two matches, one picture in ten of all 100 minutes:
 
@@ -50,43 +49,29 @@ are found (63% of all instead of 65%), and the team is right a little more often
 | Players that get a box (300 pictures of each) | 93% | 97% |
 | Players put in the right team | 99% | 98% |
 | Keepers known as keepers | 97% | 99% |
-| Referee known as the referee | 96% | 70% |
-| People beside the pitch wrongly put in a team | 7% | 3% |
-| People beside the pitch called referee, linesmen included | 42% | 21% |
+| Referee known as the referee | 96% | 69% |
+| People beside the pitch wrongly put in a team | 9% | 4% |
+| People beside the pitch called referee, linesmen included | 6% | 3% |
 | Pictures in which the pitch is not found | under 1% | 4% |
 | A player's place on the map is typically off by | 0.2 to 0.3 m | 0.4 m |
 
 In the second match the picture leans by about 25 degrees when the camera looks at a goal. That is where the pitch is
-lost. The referee of that match is the other weak point: three times in ten the referee is put in a team. New in this
-version: coaches and substitutes in dark clothes and helpers in bibs who stand near the line are often called referees
-(version 6: 7% in both matches). Some of those counted are real linesmen, whom the published places do not name. No action
-is counted for a team because of this. The ball could not be measured here, because its place is not published for these matches.
+lost. The referee of that match is the other weak point: three times in ten the referee is put in a team. Some of
+those called referee beside the pitch are real linesmen, whom the published places do not name. The ball could not be measured
+here, because its place is not published for these matches.
 
-**Saudi matches (SAFF+).** One clip from each of ten matches that were kept aside. Nothing was trained on them or adjusted
-to them, and both versions were tested on them once, with everything else in the app the same. A stronger, slower network
-proposed the boxes, they were corrected by eye, and who is who was labelled by eye. Right means: found, and with the right
-role:
+**Saudi matches (SAFF+).** One clip from each of eleven matches that were kept aside: night, low sun, hard light, a worn
+brown pitch, a referee in a dark shirt. Nothing was trained on them or adjusted to them, and this version was tested on
+them once. People and ball were marked by a stronger, slower network and corrected by eye:
 
-| | Version 7 | This version (9) |
-|---|---|---|
-| Players | 1247 of 1350 (92%) | 1258 (93%) |
-| Keepers | 51 of 60 (85%) | 52 (87%) |
-| Referees and linesmen | 130 of 144 (90%) | 131 (91%) |
-| People beside the pitch | 141 of 234 (60%) | 152 (65%) |
-| Pictures in which the pitch is found and less than 1 m off | 92% | 97% |
-
-Version 7 was compared with version 6 in more detail, on one clip from each of eleven other matches: night, low sun, hard
-light, a worn brown pitch, a referee in a dark shirt. Version 9 was not tested on these. People and ball were marked by a
-stronger, slower network and corrected by eye:
-
-| Still pictures | Version 6 | Version 7 |
+| Still pictures | Version 6 | This version |
 |---|---|---|
 | People that get a box, those beside the pitch included | 91% | 93% |
 | The smallest of them | 77% | 82% |
 | Boxes around nobody, for each picture | 1.8 | 0.9 |
 | The first guess for the ball is right | 66% | 73% |
 
-| The same matches, as played | Version 6 | Version 7 |
+| The same matches, as played | Version 6 | This version |
 |---|---|---|
 | Players that are found (of 1,362) | 94% | 95% |
 | Those found that are put in the right team | 98% | 99% |
@@ -101,8 +86,7 @@ stronger, slower network and corrected by eye:
 | Pictures in which the pitch is found and less than 1 m off | 96% | 97% |
 
 **The closer look** came after these tables. Twice a second everybody is cut out as sharp as the video shows them, and a small
-fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches, once more
-with version 7:
+fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches, once more:
 
 | | Without it | With it |
 |---|---|---|
@@ -116,21 +100,20 @@ goes on.
 **Five full Saudi matches,** by day and at night, none of them trained on. In twelve pictures of each, everybody was labelled by eye
 and compared with what the app says about the whole match. Fully right means: found, with the right role and the right team.
 
-| | Fully right | From match to match | Version 7 |
-|---|---|---|---|
-| Players | 898 of 965 (93%) | 90% to 96% | 888 (92%) |
-| Keepers | 32 of 34 (94%) | 80% to 100% | 32 |
-| Referees and linesmen | 99 of 108 (92%) | 67% to 100% | 99 |
-| People beside the pitch | 125 of 187 (67%) | 58% to 85% | 114 (61%) |
+| | Fully right | From match to match |
+|---|---|---|
+| Players | 888 of 965 (92%) | 88% to 96% |
+| Keepers | 32 of 34 (94%) | 80% to 100% |
+| Referees and linesmen | 99 of 108 (92%) | 71% to 100% |
+| People beside the pitch | 114 of 187 (61%) | 51% to 85% |
 
-This version was scored once on each match. By a rule written before, the five matches also decided whether it may replace
-version 7. All it gained beside the pitch comes from one of them; in the other four together it was 2 worse. The pitch was
-found in 96% of the pictures or more. The weakest match for referees has black shirts at night and two teams in blue.
+Three of the matches were also used to compare versions; the last two were scored once each. The pitch was found in 97% of the
+pictures or more. The weakest match for referees has black shirts at night and two teams in blue.
 
-What still goes wrong most (measured with version 7): the ball, players who stand close together (68% of those in a tight
-group are found), and people beside the pitch who get no box. From match to match the people found range from 87% to 97%. In
-one match with a high, far camera no keeper was found at all in the five pictures that show one, and in another the pitch
-was right in only 70% of the pictures. Rain and fog were not tested. The actions were not measured on Saudi matches yet.
+What still goes wrong most: the ball, players who stand close together (68% of those in a tight group are found), and people
+beside the pitch who get no box. From match to match the people found range from 87% to 97%. In one match with a high, far
+camera no keeper was found at all in the five pictures that show one, and in another the pitch was right in only 70% of the
+pictures. Rain and fog were not tested. The actions were not measured on Saudi matches yet.
 
 Three limits of these measurements:
 
@@ -139,14 +122,14 @@ Three limits of these measurements:
 - The actions were not measured in other stadiums, with other cameras or shirts. Expect less there. The app takes it that
   one camera stays in one place; a broadcast that cuts between cameras does not suit it yet.
 - It learned the actions from six real matches of the same data set, and two more set its limits. That is little: shots and
-  saves are rare in them. Only the part that finds people, ball and pitch also learned from 123 short Saudi clips.
+  saves are rare in them. Only the part that finds people, ball and pitch also learned from 73 short Saudi clips.
 
 On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.64 within half a second, a little
 less than the version before (0.65) and the first one (0.67), which had only learned from such matches.
 
 Speed: on 4 processor cores without a graphics card it works only a little faster than a Saudi clip in full HD plays, so
-90 minutes take about 80. Version 6 needed 36 for the same: since version 7 the finder looks at pictures with more than twice
-as many points. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
+90 minutes take about 80. Version 6 needed 36 for the same: the new version looks at pictures with more than twice as many
+points. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
 those from the processor before it uses the card.
 
 ## Start on Windows
@@ -221,12 +204,12 @@ sprints (with 1 second over 25). For a match that an earlier version analysed, p
 - Only players in the picture can be measured, so runs and sprints are those that were *seen*. The last line says how many
   players of the team were followed at a time, on average over the whole film. The distance is their pace, carried over to
   90 minutes of film, pauses too. It is left open if hardly anything was seen.
-- Compared once with GPS watches (version 7, 20 minutes of one match, before the filter for jumps was added): distance 4.3%
-  higher than GPS, 4.8% off for one player on average. The GPS data are by Synowiec, Nowak and Kamola,
+- Compared once with GPS watches (20 minutes of one match, before the filter for jumps was added): distance 4.3% higher than
+  GPS, 4.8% off for one player on average. The GPS data are by Synowiec, Nowak and Kamola,
   [doi:10.5281/zenodo.14867795](https://doi.org/10.5281/zenodo.14867795), CC BY 4.0.
-- Compared once with the cameras of another company (version 7 too): team distance 2% to 3% higher over a whole match; in
-  its second half, which had no part in choosing the method, 3% fewer fast runs and 20% fewer sprints. When several men
-  sprint side by side, some of it is lost. For this the place of the camera was measured by hand, not found by the app.
+- Compared once with the cameras of another company: team distance 2% to 3% higher over a whole match; in its second half,
+  which had no part in choosing the method, 3% fewer fast runs and 20% fewer sprints. When several men sprint side by side,
+  some of it is lost. For this the place of the camera was measured by hand, not found by the app.
 - Both were filmed with cameras that see the whole pitch. With a camera that follows the ball, expect less.
 - There are no numbers for single players yet, because one player can have several names in a match.
 
@@ -245,8 +228,8 @@ or the pitch was not found.
 ## Training
 
 The version that comes with the app learned the actions from simulated football and a few real matches from one data set.
-**Your own matches are what makes it good.** Check one whole match first, then train, then check the next one: each time
-there is less to correct. Four to seven matches are a sensible first goal.
+**Your own matches are what makes it good.** Check one whole match first, then train, then check the next one: each time there
+is less to correct. Four to seven matches are a sensible first goal.
 
 Training needs the source version and PyTorch, in the same `.venv`:
 
@@ -264,8 +247,6 @@ Then `python -m pip install -e ".[app,train]"` and start `onball-app` again.
   works on any PC.
 - **Full training** also learns how your matches look. It is made for a graphics card and can take hours without one.
   Mark the ball in 20 pictures or more first, best where the circle was wrong. Afterwards analyse your matches again.
-- **After a new version of the app** analyse your matches again before you train. What you confirmed stays, but only matches
-  that the new version has analysed count for training.
 
 The app compares the new version with the old one on moments that it kept out of the training, and you choose which to
 keep.
@@ -314,5 +295,5 @@ on videos that you may use.
 
 The networks learned from [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-v2) (Atom Scott and others,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Its videos were cut to a moving view and its labels were
-corrected and converted for this. The finder also learned from 6,592 still pictures of 123 Saudi clips that the
+corrected and converted for this. The finder also learned from 4,092 still pictures of 73 Saudi clips that the
 owner of this project provided. Those pictures are not part of this repository.

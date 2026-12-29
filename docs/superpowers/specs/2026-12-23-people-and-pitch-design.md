@@ -236,11 +236,13 @@ the heat of the ball was turned; how far to turn it was not chosen on them:
 | People outside called referee (linesmen among them) | 6.6, 6.5% | 41.9, 20.6% |
 | Simulated matches, F1 within 0.5 s / 1 s | 0.652 / 0.682 | 0.635 / 0.661 |
 
-## Version 9: 50 more Saudi clips for the finder
+## Version 9: 50 more Saudi clips for the finder, tried and not used
 
-Only the finder is new. Version 8 (36 more clips, role labels from the matches from Japan) named people worse and was not used,
+The app keeps version 7. Version 9 was better on Saudi film and failed the last check, on the people of 0950-0953.
+
+Only the finder was new. Version 8 (36 more clips, role labels from the matches from Japan) named people worse and was not used,
 but it was the start for version 9: 14 newer clips, 60 minutes for each of two runs, each without half of the new clips, and
-15% of the windows laid on a referee or somebody beside the pitch. The shipped weights are the mean of both runs. Every rule
+15% of the windows laid on a referee or somebody beside the pitch. Its weights are the mean of both runs. Every rule
 below was written before the numbers it judges were seen.
 
 - **On the half that each run had not seen** it failed its rule: 1,641 of 1,725 players found (1,644 asked for, as many as
@@ -248,8 +250,9 @@ below was written before the numbers it judges were seen.
   had to be clearly better on clips that nothing had seen.
 - **Ten clips kept aside, once:** 1,593 of 1,788 people with the right role instead of 1,569 (8 more were asked for); 458 boxes
   around nobody instead of 558; the pitch less than 1 m off in 96.8% of the pictures instead of 91.8%.
-- **Five full matches, once:** see the README. Players 898 instead of 888 of 965, beside the pitch 125 instead of 114 of 187,
-  keepers and referees the same, false players 2 instead of 1.
+- **Five full matches, once:** players 898 instead of 888 of 965, beside the pitch 125 instead of 114 of 187,
+  keepers and referees the same, false players 2 instead of 1. The whole gain beside the pitch comes from one match; in the
+  other four together it was 2 worse.
 - **The ball failed its rule at first:** on 0850-0853 95.0% right and 2.6% wrong instead of 96.5% and 2.4%; 1.0 point less
   was allowed. Version 9 was ruled out for the app. Two repairs failed too: mixing the weights with those of version 7, and
   training the part for the ball alone. Afterwards the cause was found in the turn of the heat. `ball_heat.best()` takes no
@@ -257,10 +260,28 @@ below was written before the numbers it judges were seen.
   turn of version 7 (1.3 times, plus 2) version 9 has 96.3% right and 3.0% wrong there. That was seen after the test and on
   the film used for choosing, so it proved nothing. A new rule with the same limits was written for 40 other minutes of
   these halves, which neither had been measured on, and both ran once with that one turn (11,278 images with a sure label):
-  right 95.5% (version 7: 95.3%), wrong 4.2% (4.0%). So version 9 has the turn of version 7.
+  right 95.5% (version 7: 95.3%), wrong 4.2% (4.0%). So version 9 got the turn of version 7.
 - **Actions,** 0950-0953, both versions once with the same code: F1 within 0.5 s 0.552 (version 7: 0.553), within 1 s 0.595
   (0.602), passes found 77.5% (78.7%), right team 91.5% (90.4%). At most 0.010, 2 points (passes) and 1 point (team) less
   were allowed.
+- **Four simulated matches:** F1 within 0.5 s 0.629 (version 7: 0.635), within 1 s 0.658 (0.661).
+- **People of 0950-0953: failed.** At most 5 points less were allowed for referees and keepers, 2 for the teams of players.
+  In 0950 and 0951 the referee wears black on bright turf in the sun. Version 9 is less sure of the referee there (0.50
+  instead of 0.70 for the usual box) and misses the referee in 5% to 6% of the pictures. By the usual count the referee was
+  right in 75% and 74%, version 7 with the same code 96% and 95%.
+- **One cause was a rule of ours:** a box on the centre circle or an arc that is less sure than others counted as a bend of
+  the painted line. All 56 such boxes looked at in 0950 and 0951 were people. On ten Saudi practice clips the rule still
+  removes shadows and letters of the broadcaster, so it stays, but not where the finder clearly sees a referee: of 85 boxes
+  that this brings back on practice film 84 are the referee, one is a shadow. For version 7 it changes 485 of 8.6 million
+  boxes in the five full matches.
+- **With that change, once, on the same people** (those that version 7 finds; who is missed counts as wrong): referee 77%,
+  88%, 77%, 63% in the four halves instead of 96%, 96%, 78%, 63%; keepers 90% instead of 97% in 0950. Counting only those
+  that version 7 finds favours version 7, but by the usual count it fails as well (78% and 83% in the first two). No second
+  repair was tried on these matches.
+- **For the next finder:** pictures of people in black on bright turf in strong sun, and this check before the long ones.
+
+The same check with version 7 and the code of today, instead of the code of version 7: beside the pitch 6% and 3% are called
+referee (42% and 21%), and 9% and 4% are put in a team (7% and 3%).
 
 ## Not in this work
 
