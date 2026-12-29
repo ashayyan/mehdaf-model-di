@@ -85,8 +85,9 @@ them once. People and ball were marked by a stronger, slower network and correct
 | Those found that are wrongly called players | 12% | 4% |
 | Pictures in which the pitch is found and less than 1 m off | 96% | 97% |
 
-**The closer look** came after these tables. Twice a second everybody is cut out as sharp as the video shows them, and a small
-fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches, once more:
+**The closer look** came after these two tables. Twice a second everybody is cut out as sharp as the video shows them, and a
+small fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches,
+once more:
 
 | | Without it | With it |
 |---|---|---|

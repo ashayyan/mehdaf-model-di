@@ -271,14 +271,21 @@ below was written before the numbers it judges were seen.
   right in 75% and 74%, version 7 with the same code 96% and 95%.
 - **One cause was a rule of ours:** a box on the centre circle or an arc that is less sure than others counted as a bend of
   the painted line. All 56 such boxes looked at in 0950 and 0951 were people. On ten Saudi practice clips the rule still
-  removes shadows and letters of the broadcaster, so it stays, but not where the finder clearly sees a referee: of 85 boxes
-  that this brings back on practice film 84 are the referee, one is a shadow. For version 7 it changes 485 of 8.6 million
-  boxes in the five full matches.
-- **With that change, once, on the same people** (those that version 7 finds; who is missed counts as wrong): referee 77%,
-  88%, 77%, 63% in the four halves instead of 96%, 96%, 78%, 63%; keepers 90% instead of 97% in 0950. Counting only those
-  that version 7 finds favours version 7, but by the usual count it fails as well (78% and 83% in the first two). No second
+  removes shadows and letters of the broadcaster, so it stays, but it now spares whom the finder and the closer look
+  together see as the referee. Goalposts and shadows are judged as before.
+- **What that brings back:** with version 9, of 85 boxes looked at on practice film, 84 are the referee, all in three halves
+  from Japan; the only one in the Saudi clips is a shadow. With version 7, 52 boxes in 0950-0953; of the 22 looked at 21 are
+  the referee and one is a player. In the five full Saudi matches 71 of 8.6 million boxes change, and all scores stay the
+  same.
+- **With that change, on the same people** (those that version 7 finds; who is missed counts as wrong): referee 77%, 88%,
+  77%, 63% in the four halves instead of 96%, 96%, 78%, 63%; keepers 90% instead of 97% in 0950. Counting only those that
+  version 7 finds favours version 7, but by the usual count it fails as well (78% and 83% in the first two). No second
   repair was tried on these matches.
-- **For the next finder:** pictures of people in black on bright turf in strong sun, and this check before the long ones.
+- **Beside the pitch the fall is the largest,** though the rule did not ask for it: version 9 misses 68%, 64%, 28% and 19%
+  of those that version 7 finds, mostly dim people before a dark fence, and gives 22%, 21%, 51% and 59% the right role
+  instead of 92%, 84%, 83% and 87%. So the gain beside the pitch on Saudi film does not hold everywhere.
+- **For the next finder:** pictures of people in black on bright turf in strong sun, and of dim people before dark fences;
+  and this check before the long ones.
 
 The same check with version 7 and the code of today, instead of the code of version 7: beside the pitch 6% and 3% are called
 referee (42% and 21%), and 9% and 4% are put in a team (7% and 3%).
