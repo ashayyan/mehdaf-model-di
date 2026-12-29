@@ -22,25 +22,26 @@ second). Earlier versions were measured on them too:
 
 | Action | Found | Reported ones that are right | Number in the matches |
 |---|---|---|---|
-| Pass | 79% | 73% | 1282 |
-| Carry | 52% | 55% | 326 |
-| Interception | 30% | 12% | 128 |
-| Tackle | 27% | 20% | 92 |
-| Clearance | 12% | 9% | 33 |
-| Shot | 10% | 9% | 29 |
+| Pass | 78% | 73% | 1282 |
+| Carry | 51% | 55% | 326 |
+| Interception | 27% | 11% | 128 |
+| Tackle | 26% | 20% | 92 |
+| Clearance | 12% | 10% | 33 |
+| Shot | 7% | 7% | 29 |
 | Block | 0% | 0% | 33 |
 | Save | 0% | 0% | 10 |
 
 | Question about an action it found | Answered | Right, if answered | Always giving the most common answer |
 |---|---|---|---|
-| Which team | 95% | 90% | 64% |
-| Short, medium or long | 67% | 71% | 51% |
-| Did it work | 93% | 84% | 85% |
-| Corner, throw-in, free kick or open play | 97% | 96% | 94% |
+| Which team | 95% | 91% | 65% |
+| Short, medium or long | 67% | 70% | 51% |
+| Did it work | 93% | 85% | 85% |
+| Corner, throw-in, free kick or open play | 97% | 96% | 93% |
 
 The last two are hardly better than always giving the most common answer. Asked for the right action within half a
-second, the model scores 0.55 (F1); the version before it scored 0.53, and the first one, which had only seen simulated
-matches, 0.32.
+second, the model scores 0.55 (F1), as version 7 did; version 6 scored 0.53, and the first one, which had only seen
+simulated matches, 0.32. Only the network that finds people, ball and pitch is new in version 9. With it a few actions less
+are found (63% of all instead of 65%), and the team is right a little more often.
 
 **Who is who, and where.** The same two matches, one picture in ten of all 100 minutes:
 
@@ -61,18 +62,30 @@ version: coaches and substitutes in dark clothes and helpers in bibs who stand n
 (version 6: 7% in both matches). Some of those counted are real linesmen, whom the published places do not name. No action
 is counted for a team because of this. The ball could not be measured here, because its place is not published for these matches.
 
-**Saudi matches (SAFF+).** One clip from each of eleven matches that were kept aside: night, low sun, hard light, a worn
-brown pitch, a referee in a dark shirt. Nothing was trained on them or adjusted to them, and this version was tested on
-them once. People and ball were marked by a stronger, slower network and corrected by eye:
+**Saudi matches (SAFF+).** One clip from each of ten matches that were kept aside. Nothing was trained on them or adjusted
+to them, and both versions were tested on them once, with everything else in the app the same. Everybody was labelled by eye.
+Right means: found, and with the right role:
 
-| Still pictures | Version 6 | This version |
+| | Version 7 | This version (9) |
+|---|---|---|
+| Players | 1247 of 1350 (92%) | 1258 (93%) |
+| Keepers | 51 of 60 (85%) | 52 (87%) |
+| Referees and linesmen | 130 of 144 (90%) | 131 (91%) |
+| People beside the pitch | 141 of 234 (60%) | 152 (65%) |
+| Pictures in which the pitch is found and less than 1 m off | 92% | 97% |
+
+Version 7 was compared with version 6 in more detail, on one clip from each of eleven other matches: night, low sun, hard
+light, a worn brown pitch, a referee in a dark shirt. Version 9 was not tested on these. People and ball were marked by a
+stronger, slower network and corrected by eye:
+
+| Still pictures | Version 6 | Version 7 |
 |---|---|---|
 | People that get a box, those beside the pitch included | 91% | 93% |
 | The smallest of them | 77% | 82% |
 | Boxes around nobody, for each picture | 1.8 | 0.9 |
 | The first guess for the ball is right | 66% | 73% |
 
-| The same matches, as played | Version 6 | This version |
+| The same matches, as played | Version 6 | Version 7 |
 |---|---|---|
 | Players that are found (of 1,362) | 94% | 95% |
 | Those found that are put in the right team | 98% | 99% |
@@ -87,7 +100,8 @@ them once. People and ball were marked by a stronger, slower network and correct
 | Pictures in which the pitch is found and less than 1 m off | 96% | 97% |
 
 **The closer look** came after these tables. Twice a second everybody is cut out as sharp as the video shows them, and a small
-fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches, once more:
+fourth network helps to say who is a player, a referee or somebody from beside the pitch. The same eleven matches, once more
+with version 7:
 
 | | Without it | With it |
 |---|---|---|
@@ -101,20 +115,21 @@ goes on.
 **Five full Saudi matches,** by day and at night, none of them trained on. In twelve pictures of each, everybody was labelled by eye
 and compared with what the app says about the whole match. Fully right means: found, with the right role and the right team.
 
-| | Fully right | From match to match |
-|---|---|---|
-| Players | 888 of 965 (92%) | 88% to 96% |
-| Keepers | 32 of 34 (94%) | 80% to 100% |
-| Referees and linesmen | 99 of 108 (92%) | 71% to 100% |
-| People beside the pitch | 114 of 187 (61%) | 51% to 85% |
+| | Fully right | From match to match | Version 7 |
+|---|---|---|---|
+| Players | 898 of 965 (93%) | 90% to 96% | 888 (92%) |
+| Keepers | 32 of 34 (94%) | 80% to 100% | 32 |
+| Referees and linesmen | 99 of 108 (92%) | 67% to 100% | 99 |
+| People beside the pitch | 125 of 187 (67%) | 58% to 85% | 114 (61%) |
 
-Three of the matches were also used to compare versions; the last two were scored once each. The pitch was found in 97% of the
-pictures or more. The weakest match for referees has black shirts at night and two teams in blue.
+This version was scored once on each match. By a rule written before, the five matches also decided whether it may replace
+version 7. Most of what it gained beside the pitch comes from one of them. The pitch was found in 96% of the pictures or more.
+The weakest match for referees has black shirts at night and two teams in blue.
 
-What still goes wrong most: the ball, players who stand close together (68% of those in a tight group are found), and people
-beside the pitch who get no box. From match to match the people found range from 87% to 97%. In one match with a high, far
-camera no keeper was found at all in the five pictures that show one, and in another the pitch was right in only 70% of the
-pictures. Rain and fog were not tested. The actions were not measured on Saudi matches yet.
+What still goes wrong most (measured with version 7): the ball, players who stand close together (68% of those in a tight
+group are found), and people beside the pitch who get no box. From match to match the people found range from 87% to 97%. In
+one match with a high, far camera no keeper was found at all in the five pictures that show one, and in another the pitch
+was right in only 70% of the pictures. Rain and fog were not tested. The actions were not measured on Saudi matches yet.
 
 Three limits of these measurements:
 
@@ -123,14 +138,14 @@ Three limits of these measurements:
 - The actions were not measured in other stadiums, with other cameras or shirts. Expect less there. The app takes it that
   one camera stays in one place; a broadcast that cuts between cameras does not suit it yet.
 - It learned the actions from six real matches of the same data set, and two more set its limits. That is little: shots and
-  saves are rare in them. Only the part that finds people, ball and pitch also learned from 73 short Saudi clips.
+  saves are rare in them. Only the part that finds people, ball and pitch also learned from 123 short Saudi clips.
 
 On four simulated matches that it had never seen (20 minutes, 681 actions) it scores 0.64 within half a second, a little
 less than the version before (0.65) and the first one (0.67), which had only learned from such matches.
 
 Speed: on 4 processor cores without a graphics card it works only a little faster than a Saudi clip in full HD plays, so
-90 minutes take about 80. Version 6 needed 36 for the same: the new version looks at pictures with more than twice as many
-points. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
+90 minutes take about 80. Version 6 needed 36 for the same: since version 7 the finder looks at pictures with more than twice
+as many points. It was not tried on a real AMD or NVIDIA card: none was at hand. The app compares the numbers from a card with
 those from the processor before it uses the card.
 
 ## Start on Windows

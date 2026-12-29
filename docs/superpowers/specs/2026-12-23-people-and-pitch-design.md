@@ -236,6 +236,27 @@ the heat of the ball was turned; how far to turn it was not chosen on them:
 | People outside called referee (linesmen among them) | 6.6, 6.5% | 41.9, 20.6% |
 | Simulated matches, F1 within 0.5 s / 1 s | 0.652 / 0.682 | 0.635 / 0.661 |
 
+## Version 9: 50 more Saudi clips for the finder
+
+Only the finder is new. Version 8 (36 more clips, role labels from the matches from Japan) named people worse and was not used,
+but it was the start for version 9: 14 newer clips, 60 minutes for each of two runs, each without half of the new clips, and
+15% of the windows laid on a referee or somebody beside the pitch. The shipped weights are the mean of both runs. Every rule
+below was written before the numbers were seen.
+
+- **On the half that each run had not seen** it failed its rule by 3 of 1,644 players: a tie with version 7. So it had to be
+  clearly better on clips that nothing had seen.
+- **Ten clips kept aside, once:** 1,593 of 1,788 people with the right role instead of 1,569 (8 more were asked for); 458 boxes
+  around nobody instead of 558; the pitch less than 1 m off in 96.8% of the pictures instead of 91.8%.
+- **Five full matches, once:** see the README. Players 898 instead of 888 of 965, beside the pitch 125 instead of 114 of 187,
+  keepers and referees the same, false players 2 instead of 1.
+- **The ball** seemed to be worse at first: 95.0% right on 0850-0853 instead of 96.5%. The cause was the turn of the heat,
+  not the network. `ball_heat.best()` takes no turn that is wrong more often than with version 6, and so it had chosen a
+  more careful one than version 7 has. With the turn of version 7 (1.3 times, plus 2) both were measured once on 40 other
+  minutes of the same halves (11,278 images with a sure label): right 95.5% (version 7: 95.3%), wrong 4.2% (4.0%). So
+  version 9 has the turn of version 7.
+- **Actions,** 0950-0953, both versions once with the same code: F1 within 0.5 s 0.552 (version 7: 0.553), within 1 s 0.595
+  (0.602), passes found 77.5% (78.7%), right team 91.5% (90.4%). At most 0.010 and 2 points less were allowed.
+
 ## Not in this work
 
 Shirt numbers. Player names. Automatic offside.
