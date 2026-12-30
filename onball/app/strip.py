@@ -252,7 +252,6 @@ class MomentView(QWidget):
         place = QHBoxLayout()
         place.addWidget(self.slider, 1)
         place.addWidget(self.when)
-        self.when.setFixedWidth(310)             # the slider must not move with the length of the text
         self.when.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -296,6 +295,7 @@ class MomentView(QWidget):
         self.pictures, self.clip, self.moment, self.after, self.index = pictures, None, None, None, 0
         self.sharp = None
         self.last = max(int(pictures.duration_s * FPS) - 1, 0) if pictures else 0
+        self._make_room()
         self.slider.blockSignals(True)
         self.slider.setRange(0, self.last)
         self.slider.setPageStep(round(60 * FPS))
@@ -475,6 +475,12 @@ class MomentView(QWidget):
         self.line.setText(self.why if self.who is None else "" if people is None else
                           in_words(people) if self.number < len(self.who) else "The analysis did not get this far.")
         self.seen.emit(people if self.placed else None)
+
+    def _make_room(self):
+        """The slider must not move with the length of the text, so there is always room for the longest one of this video."""
+        end = clock(self.last / FPS)
+        self.when.ensurePolished()               # else it does not have its font yet
+        self.when.setFixedWidth(self.when.fontMetrics().horizontalAdvance(f"{end} of {end}  (59.9 s before the moment)") + 4)
 
     def _where(self):
         text = f"{clock(self.time_s)} of {clock(self.last / FPS)}"

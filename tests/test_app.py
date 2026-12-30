@@ -1520,6 +1520,7 @@ def test_the_time_under_the_picture_fits(played, away, monkeypatch):
     view = played.view
     monkeypatch.setattr(type(view), "number", property(lambda self: round((7000 + away) * FPS)))
     view.last, view.moment = round(7300 * FPS), {"time_s": 7000.0}
+    view._make_room()
     text = view._where()
     assert view.when.fontMetrics().horizontalAdvance(text) <= view.when.width(), text
     assert ("the moment" in text) == (abs(away) < 60)
