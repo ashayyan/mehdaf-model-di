@@ -46,6 +46,16 @@ One of the four halves was much worse than the others (7.6 %, all too low); its 
 range that the table shows held for 89 %. Kilometres of goalkeepers were off by up to 35 % (they are seldom in the picture), so the
 table does not show them. About 83 % of a player's boxes carry his name, so single actions can be on the wrong player.
 
+Against GPS (side view 2 of doi:10.5281/zenodo.14867795 by Synowiec, Nowak and Kamola, CC BY 4.0; the first 295 s, as far as the GPS
+goes; rule written before): the sum of 15 players is 3.3 % over GPS (allowed: 0 to 8 %), players are 4.3 % off on average and 2.4 %
+after taking out what all share (allowed: 8 %). The same pace for all would be 6.8 % off. Three of the 18 with GPS are not in it: on
+two lay no name at all, on one only a third of its boxes. What limits this:
+
+- It is the second run. In the first one no player was matched, since the axis across the pitch was upside down in the comparing
+  script and the GPS ends 32 s before the film. Both were found with places only, and nothing else was changed, but kilometres
+  had been on the screen by then. A helper had also seen two lines of these GPS files before.
+- The camera stood still and saw the whole pitch, so the estimate for the time out of view was hardly tested.
+
 ## What is kept
 
 - `*.who.npz` as before, with the name of each box as `names.py` gave it.

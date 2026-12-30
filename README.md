@@ -230,6 +230,10 @@ off told to the app):
 
 - Kilometres are 4.2% off on average, and 74 of 80 players are within 10%. If one gave everybody the same pace, it would be 7.5%.
   In one of the four halves it was 7.6%, and all too low.
+- Against GPS watches (5 minutes of one match, 15 of 18 players): 3.3% more than GPS in all, 4.3% off for one player on average,
+  top speed 1.4 km/h off. On the other three no name of the app stayed well enough to compare. A first run was void, because the
+  video and the GPS were not laid over each other rightly. The camera saw the whole pitch, so this says nothing about the time
+  out of view. The GPS data are from the same source as above.
 - What a player ran while the camera looked elsewhere is an estimate, from the pace of the others at that moment. That is about half
   of the time, with a camera that follows the ball.
 - Goalkeepers are in view too seldom for kilometres, so there is a dash. So there is for players who were hardly in view.
