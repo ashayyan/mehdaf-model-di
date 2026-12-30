@@ -1,6 +1,6 @@
 """Everybody that the analysis saw, image by image, as it named them: small enough to keep for a whole match."""
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -9,7 +9,7 @@ from .schema import FRAME_H, KINDS
 
 PLACE_SURE = 0.4               # a camera less sure than this gives no metres
 BESIDE = 4.0                   # metres from the lines at which somebody can still be, with some error
-LAYOUT = 1                     # of the file; another number makes older files useless
+LAYOUTS = 1, 2                 # of the file: those of the first one have no names. Other numbers cannot be read
 FINE = 16                      # boxes are kept in this part of a pixel, places in centimetres
 UNKNOWN = -2 ** 15             # a place that is not known
 
@@ -22,18 +22,24 @@ class Seen:
     teams: list                # 0 for A, 1 for B, -1 if not known
     places: np.ndarray         # (k, 2) metres from the centre spot, NaN if not known
     pitch: bool                # whether the pitch is known here
+    names: list = field(default_factory=list)              # of each player as from names.name(), -1 for nobody
+    labels: list = field(default_factory=list)             # what the players are called, "" for nobody; see squad.Squad
 
 
 class Shown:
     """Everybody in every image. The numbers are kept in the arrays that go into the file."""
 
-    def __init__(self, count, pitch, box, role, team, place):
+    KEPT = "count", "pitch", "box", "role", "team", "place", "name"
+
+    def __init__(self, count, pitch, box, role, team, place, name):
         self.count, self.pitch, self.box, self.role, self.team, self.place = count, pitch, box, role, team, place
+        self.name = name
         self.ends = np.cumsum(count)
 
     @classmethod
-    def of(cls, images, said, cameras):
-        """images: (ids, boxes, ...) of each image; said: (roles, teams, ...) of each, from people(); cameras: one or None for each.
+    def of(cls, images, said, cameras, names=None):
+        """images: (ids, boxes, ...) of each image; said: (roles, teams, ...) of each, from people(); cameras: one or None for each;
+        names: from names.name(), if somebody asked for them.
 
         Boxes with nobody in them are left out. A role that is not known is that of a player: he takes part in the game.
         """
@@ -49,7 +55,8 @@ class Shown:
             role[roles == name] = k
         return cls(np.bincount(np.repeat(np.arange(len(count)), count)[real], minlength=len(count)).astype(np.int32),
                    np.array([_known(c) for c in cameras], bool), np.round(boxes * FINE).astype(np.int16)[real], role[real],
-                   teams.astype(np.int8)[real], np.nan_to_num(np.round(places * 100), nan=UNKNOWN).astype(np.int16)[real])
+                   teams.astype(np.int8)[real], np.nan_to_num(np.round(places * 100), nan=UNKNOWN).astype(np.int16)[real],
+                   (np.full(len(roles), -1) if names is None else np.concatenate(names)).astype(np.int16)[real])
 
     def __len__(self):
         return len(self.count)
@@ -58,25 +65,28 @@ class Shown:
         """Everybody in image i; nobody outside the film."""
         inside = 0 <= i < len(self)
         rows = slice(self.ends[i] - self.count[i], self.ends[i]) if inside else slice(0)
-        places = self.place[rows]
         return Seen(self.box[rows] / FINE, [KINDS[k] for k in self.role[rows]], self.team[rows].tolist(),
-                    np.where(places == UNKNOWN, np.nan, places / 100), inside and bool(self.pitch[i]))
+                    self.metres(rows), inside and bool(self.pitch[i]), self.name[rows].tolist())
+
+    def metres(self, rows):
+        """The places (k, 2) of these boxes, NaN if not known."""
+        places = self.place[rows]
+        return np.where(places == UNKNOWN, np.nan, places / 100)
 
     def save(self, path):
-        write_whole(path, np.savez_compressed, layout=LAYOUT, count=self.count, pitch=self.pitch, box=self.box, role=self.role,
-                    team=self.team, place=self.place)
+        write_whole(path, np.savez_compressed, layout=LAYOUTS[-1], **{k: getattr(self, k) for k in self.KEPT})
 
     @classmethod
     def load(cls, path):
         """What save() wrote, or None if the file is missing, broken or from another version."""
         try:
             with np.load(path) as z:
-                if z["layout"] != LAYOUT:
+                if z["layout"] not in LAYOUTS:
                     return None
-                out = cls(*(z[k] for k in ("count", "pitch", "box", "role", "team", "place")))
+                out = cls(*(z[k] if k in z else np.full(len(z["box"]), -1, np.int16) for k in cls.KEPT))
         except Exception:                      # half a file can raise anything
             return None
-        fits = len(out.pitch) == len(out) and {len(out.box), len(out.role), len(out.team), len(out.place)} == {out.count.sum()}
+        fits = len(out.pitch) == len(out) and {len(out.box), len(out.role), len(out.team), len(out.place), len(out.name)} == {out.count.sum()}
         return out if fits else None
 
 

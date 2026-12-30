@@ -27,6 +27,30 @@ def make_clip(path):
         out.mux(stream.encode())
 
 
+def count_players():
+    """How many get a name of 22 men who run in circles for a minute: that part of the engine does nothing in the short clip."""
+    import numpy as np
+
+    from onball.follow import follow
+    from onball.names import name
+    from onball.pitch import Camera
+    from onball.schema import FPS
+    from onball.shown import Shown
+    from onball.squad import Squad
+    camera = Camera([1, 0, 0, 0, -1, 0, 0, 0, 0, 0, 105, 68], 1.0)          # straight from above
+    k, team = np.arange(22), np.repeat([0, 1], 11)
+    looks = np.where(team, 30.0, 60.0)[:, None] * np.ones(12)               # the shirts of the two teams
+    images, said = [], []
+    for t in range(round(60 * FPS)):
+        turn = t / FPS / 5 + k
+        x, y = camera.to_image(np.c_[k % 11 * 9 - 45 + 3 * np.cos(turn), team * 30 - 15 + 3 * np.sin(turn)]).T
+        images.append((k, np.c_[x - 4, y - 16, x + 4, y, np.ones(22)], looks))
+        said.append((np.full(22, "player"), team, np.full((22, 2), 0.5)))
+    again = [(ids, *rest) for ids, (_, *rest) in zip(follow(images, [camera] * len(images)), images)]
+    names, men = name(again, [camera] * len(again), said)
+    return len(Squad.of(Shown.of(again, said, [camera] * len(again), names), men).rows())
+
+
 def self_test(models, device):
     """Analyse a short clip and show it in the window. Returns what happened."""
     from onball.engine import analyse
@@ -52,9 +76,10 @@ def self_test(models, device):
             time.sleep(0.01)
         picture = window.view.picture.image is not None
         window.close()
-    return {"ok": picture and found.error is None, "error": found.error, "device": found.device,
+    players = count_players()
+    return {"ok": picture and found.error is None and players == 22, "error": found.error, "device": found.device,
             "analysed_s": round(found.done_s, 2), "took_s": round(found.seconds, 2), "events": len(found.events),
-            "picture": picture}
+            "picture": picture, "players": players}
 
 
 def _app():

@@ -8,7 +8,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 
-from onball.schema import FIELDS, FPS, new_event
+from onball.schema import FIELDS, FPS, automatic, new_event
 
 STATUSES = ("candidate", "confirmed", "rejected")
 SAME_S = 0.5                     # same action within this time: the same event
@@ -134,12 +134,16 @@ class Project:
         return sorted((dict({**FIELDS, **json.loads(body)}, id=i, status=s) for i, s, body in rows),
                       key=lambda e: (e["time_s"], e["id"]))
 
-    def add_events(self, video_id, events):
+    def add_events(self, video_id, events, fits=None, called=None):
         """Store a new analysis. It replaces the old candidates and leaves everything the user answered.
 
         A proposal for a moment the user already answered, or in seconds where the user saw everything, is dropped.
         One that matches an old candidate keeps its id. Names that the user gave to players go over to the new events.
-        An answered moment gets the place and the keeper's role if it has none yet, and is otherwise left as it is.
+        An answered moment gets the place and the keeper's role if it has none yet, and a new label if its player has only that of
+        an earlier analysis. It is otherwise left as it is. Returns {(team, player): name} of the names that went over.
+
+        fits((team, player), name) may refuse a name. called(team, player, time_s) tells what a player is called now who only had a
+        label of an earlier analysis, or None; without it such a label stays where no proposal has a new one.
         """
         events = [_checked(e) for e in events]
         with self._lock, self._db:
@@ -152,12 +156,12 @@ class Project:
                     (video_id,)):
                 (old if status == "candidate" else kept).add(i)
                 now = json.loads(body)
-                if by_user:
+                if by_user and not automatic(now["player"]):
                     named[i] = now["player"]
                 for kind, t in {(now["type"], now["time_s"]), tuple(proposed)}:
                     if kind:
                         places.setdefault((kind, t // SAME_S), []).append((t, i))
-            new, unnamed = [], old - set(named)
+            new, answered, unnamed, gave = [], {}, old - set(named), {}
             for e in events:
                 kind, time_s = e["type"], e["time_s"]
                 slot = time_s // SAME_S
@@ -167,15 +171,21 @@ class Project:
                     names.setdefault((e["team"], e["player"]), Counter()).update(
                         named.get(i) for i in same if i in named or i in unnamed)
                 for i in kept.intersection(same):
-                    self._complete(i, e)
+                    answered[i] = e
                 if not kept.isdisjoint(same) or any(start < time_s < end for start, end in seen):
                     continue
                 match = next((i for i in same if i in old), None)
                 old.discard(match)
                 new.append((match, e))
+            most = {who: max(votes, key=lambda n: (votes[n], n is not None), default=None)     # one stray moment must not rename
+                    for who, votes in names.items()}                                           # a player
+            for who in sorted(most, key=lambda who: -names[who][most[who]]):
+                if most[who] is not None and (fits is None or fits(who, most[who])):
+                    gave[who] = most[who]
+            for i in kept:
+                self._complete(i, answered.get(i), gave, called)
             for match, e in new:
-                votes = names.get((e["team"], e["player"]), {})      # one stray moment must not rename a player
-                name = max(votes, key=lambda n: (votes[n], n is not None), default=None)
+                name = gave.get((e["team"], e["player"]))
                 by_user = match in named or name is not None
                 if by_user:
                     e = dict(e, player=named.get(match, name))
@@ -187,14 +197,22 @@ class Project:
                     self._db.execute("INSERT INTO event (video_id, status, named, model_type, model_time_s, body) "
                                      "VALUES (?, 'candidate', ?, ?, ?, ?)", (video_id, *row))
             self._db.executemany("DELETE FROM event WHERE id=?", [(i,) for i in old])
+            return gave
 
-    def _complete(self, event_id, found):
+    def _complete(self, event_id, found, gave, called):
         """Give an answered event what only a newer analysis knows. A role belongs to one man, so the team must be the same."""
         body = json.loads(self._db.execute("SELECT body FROM event WHERE id=?", (event_id,)).fetchone()[0])
-        if body.get("x_m") is None:
+        team, player = body.get("team"), body.get("player")
+        if found and body.get("x_m") is None:
             body.update(x_m=found["x_m"], y_m=found["y_m"])
-        if body.get("role") is None and body.get("team") == found["team"]:
+        if found and body.get("role") is None and team == found["team"]:
             body["role"] = found["role"]
+        if automatic(player):
+            if found and found["player"] and team == found["team"]:
+                body["player"] = gave.get((team, found["player"]), found["player"])
+            elif called:
+                now = called(team, player, body["time_s"])
+                body["player"] = gave.get((team, now), now)
         self._db.execute("UPDATE event SET body=? WHERE id=?", (_body(body), event_id))
 
     def save_label(self, event_id, video_id, event):
@@ -252,6 +270,12 @@ class Project:
                     self._db.execute(sql, values)
             self._undo.pop()
             return True
+
+    def forget_undo(self, after, count):
+        """Take `count` changes off the list of what undo() takes back: those before the last `after` ones."""
+        with self._lock:
+            end = len(self._undo) - after
+            del self._undo[max(end - count, 0):end]
 
     def _row(self, event_id):
         return self._db.execute("SELECT * FROM event WHERE id=?", (event_id,)).fetchone()

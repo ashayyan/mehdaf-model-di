@@ -165,6 +165,12 @@ class LabelPanel(QWidget):
             self.player.setText(player)
         self._refresh()
 
+    def player_is_now(self, player):
+        """The player of this moment has another name, while the user is answering. What the user wrote stays."""
+        if self.player.text() == (self.moment["player"] or "") and "player" not in self.mine:
+            self.player.setText(player or "")
+        self.moment = dict(self.moment, player=player)
+
     def answer(self, name, value):
         """Take the user's answer. The same answer again clears it."""
         if self.moment is None:

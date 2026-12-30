@@ -93,6 +93,21 @@ def test_what_a_team_ran_stands_under_its_totals(tmp_path):
     assert rows(tmp_path / "d.csv")[0]["total"] == ""      # too little for a distance
 
 
+def test_what_a_player_ran_stands_under_what_he_did(tmp_path):
+    def row(team, label, metres=5000.0):
+        return dict(team=team, label=label, keeper=False, minutes=45.0, seen=20.0, metres=metres, metres_seen=2500.0,
+                    off=metres and 400.0, top_speed=29.0, fast_runs=7, sprints=2)
+    events = [new_event("pass", 1, team="A", player="10"), new_event("pass", 2, team="A")]
+    stats_to_csv(count_events(events), tmp_path / "c.csv", players=[row("A", "10"), row("A", "A-2", None), row("B", "B-1")])
+    table = [(r["team"], r["player"], r["counted"], r["total"]) for r in rows(tmp_path / "c.csv")]
+    assert table[0] == ("A", "all", "pass", "2")
+    ten = [r for r in table if r[:2] == ("A", "10")]
+    assert ten[:3] == [("A", "10", "pass", "1"), ("A", "10", "running: minutes", "45"), ("A", "10", "running: km", "5.0")]
+    assert ("A", "A-2", "running: km", "") in table and ("B", "B-1", "running: sprints seen", "2") in table
+    assert table.index(("A", "unknown", "pass", "1")) > table.index(("A", "A-2", "running: km", ""))
+    assert table.index(("B", "B-1", "running: minutes", "45")) > table.index(("A", "unknown", "pass", "1"))
+
+
 @pytest.mark.parametrize("kept, first", [
     ({"sList": ";", "sDecimal": ","}, "0:02.5;2,5;;10;pass;;;;;;0,5;model;;30,1;-4,0"),
     ({"sList": ",", "sDecimal": "."}, "0:02.5,2.5,,10,pass,,,,,,0.5,model,,30.1,-4.0"),

@@ -235,6 +235,99 @@ def test_named_players_stay_named_but_their_old_guesses_do_not_stay(project, vid
     assert shown() == [(8.1, "carry", "10"), (12, "pass", "10")]
 
 
+def test_the_new_analysis_is_told_which_names_went_over(project, video):
+    project.add_events(video, [candidate(t, team="A", player=p) for t, p in ((2, "A-7"), (6, "A-7"), (9, "A-3"))])
+    for e in project.events(video)[:2]:
+        project.set_player(e["id"], "Salem")
+    again = [candidate(t, team="A", player=p) for t, p in ((2, "A-1"), (6, "A-1"), (9, "A-7"))]
+    assert project.add_events(video, again) == {("A", "A-1"): "Salem"}
+    assert project.add_events(video, again) == {("A", "A-1"): "Salem"}
+
+
+def test_a_label_of_the_app_is_no_name_of_the_user(project, video):
+    """After "went off" the app gives "A-23" to the later moments. In another analysis that is somebody else."""
+    project.add_events(video, [candidate(2, team="A", player="A-7"), candidate(6, team="A", player="A-7")])
+    for e in project.events(video):
+        project.set_player(e["id"], "A-23")
+    assert project.add_events(video, [candidate(t, team="A", player="A-4") for t in (2, 6)]) == {}
+    assert [e["player"] for e in project.events(video)] == ["A-4", "A-4"]
+
+
+def test_an_answered_moment_gets_the_new_label_but_never_loses_a_name(project, video):
+    """"A-7" is another player after another analysis. What the user wrote stays."""
+    project.add_events(video, [candidate(t, team="A", player="A-7") for t in (10, 20, 30, 40, 50)])
+    a, b, c, d, e = project.events(video)
+    project.save_label(a["id"], video, a)
+    project.save_label(b["id"], video, dict(b, player="Salem"))
+    project.save_label(c["id"], video, dict(c, team="B"))
+    project.save_label(d["id"], video, dict(d, player=None))
+    project.save_label(e["id"], video, e)
+    project.add_events(video, [candidate(t, team="A", player="A-2") for t in (10, 20, 30, 40)])
+    assert [x["player"] for x in project.events(video)] == ["A-2", "Salem", "A-7", None, "A-7"]
+
+
+def test_an_answered_moment_does_not_count_for_somebody_else(project, video):
+    """No proposal is there now, and "A-2" is another man."""
+    project.add_events(video, [candidate(t, team="A", player="A-2") for t in (5, 7, 9)])
+    for e in project.events(video)[:2]:
+        project.save_label(e["id"], video, e)
+    asked = []
+
+    def called(team, player, time_s):
+        asked.append((team, player, time_s))
+        return "A-5" if time_s == 5 else None
+    project.add_events(video, [candidate(7, team="A", player=None), candidate(9, team="A", player="A-2")], called=called)
+    assert [e["player"] for e in project.events(video)] == ["A-5", None, "A-2"]
+    assert asked == [("A", "A-2", 5.0), ("A", "A-2", 7.0)]
+
+
+def test_answered_moments_get_the_name_that_went_over(project, video):
+    project.add_events(video, [candidate(t, team="A", player=p) for t, p in ((5, "A-5"), (15, "A-9"), (25, "A-5"))])
+    events = project.events(video)
+    project.save_label(events[1]["id"], video, events[1])
+    for e in (events[0], events[2]):
+        project.set_player(e["id"], "Ali")
+    project.add_events(video, [candidate(t, team="A", player="A-3") for t in (5, 15, 25)])
+    assert [e["player"] for e in project.events(video)] == ["Ali"] * 3
+
+
+def test_a_name_goes_over_if_all_moments_are_answered(project, video):
+    project.add_events(video, [candidate(5, team="A", player="A-5")])
+    e, = project.events(video)
+    project.set_player(e["id"], "Ali")
+    project.save_label(e["id"], video, dict(e, player="Ali"))
+    assert project.add_events(video, [candidate(5, team="A", player="A-3")]) == {("A", "A-3"): "Ali"}
+
+
+def test_a_name_that_does_not_fit_is_not_given_to_the_moments(project, video):
+    """Ali plays at the same time as A-2 does."""
+    project.add_events(video, [candidate(t, team="A", player="A-5") for t in (5, 10, 15)])
+    for e in project.events(video):
+        project.set_player(e["id"], "Ali")
+    asked = []
+
+    def fits(who, name):
+        asked.append((who, name))
+        return who == ("A", "A-1")
+    gave = project.add_events(video, [candidate(t, team="A", player=p) for t, p in
+                                      ((5, "A-1"), (10, "A-1"), (15, "A-2"), (20, "A-2"))], fits=fits)
+    assert gave == {("A", "A-1"): "Ali"} and asked == [(("A", "A-1"), "Ali"), (("A", "A-2"), "Ali")]        # who has most first
+    assert [e["player"] for e in project.events(video)] == ["Ali", "Ali", "Ali", "A-2"]     # the user named the third
+
+
+def test_changes_can_be_taken_off_the_list_of_what_can_be_undone(project, video):
+    project.add_events(video, [candidate(t, team="A", player="A-5") for t in (5, 10, 15)])
+    a, b, c = project.events(video)
+    project.save_label(a["id"], video, a)
+    project.set_player(b["id"], "Ali")
+    project.set_player(c["id"], "Ali")
+    project.save_label(c["id"], video, c)
+    project.forget_undo(after=1, count=2)
+    assert [project.undo(), project.undo(), project.undo()] == [True, True, False]
+    assert [e["player"] for e in project.events(video)] == ["A-5", "Ali", "Ali"]
+    assert {e["status"] for e in project.events(video)} == {"candidate"}
+
+
 def test_one_moment_that_moved_to_another_player_does_not_rename_that_player(project, video):
     def found(time_s, player):
         return candidate(time_s, team="A", player=player)

@@ -37,6 +37,7 @@ def same(a, b):
     assert len(a) == len(b)
     for one, other in zip((a.at(i) for i in range(len(a))), (b.at(i) for i in range(len(b)))):
         assert one.roles == other.roles and one.teams == other.teams and one.pitch == other.pitch
+        assert one.names == other.names
         np.testing.assert_array_equal(one.boxes, other.boxes)
         np.testing.assert_array_equal(one.places, other.places)
 
@@ -81,6 +82,21 @@ def test_there_and_back(made, tmp_path):
     assert [f.name for f in path.parent.iterdir()] == ["7.who.npz"]
 
 
+def test_names_are_kept(tmp_path):
+    boxes, said = zip(image((320, 180, "player", 0), (100, 90, "nobody", -1), (420, 80, "keeper", 1)), image((50, 60, "referee", -1)))
+    who = Shown.of(boxes, said, [camera(), camera()], [np.array([3, -1, 12]), np.array([-1])])
+    assert who.at(0).names == [3, 12] and who.at(1).names == [-1] and who.at(2).names == []
+    who.save(tmp_path / "7.who.npz")
+    same(who, Shown.load(tmp_path / "7.who.npz"))
+
+
+def test_a_file_of_version_1_has_no_names(made, tmp_path):
+    path = tmp_path / "7.who.npz"
+    np.savez_compressed(path, layout=1, **{k: getattr(made, k) for k in ("count", "pitch", "box", "role", "team", "place")})
+    same(made, Shown.load(path))
+    assert Shown.load(path).at(0).names == [-1, -1, -1]
+
+
 def test_a_file_that_is_no_use_gives_nothing(made, tmp_path, monkeypatch):
     path = tmp_path / "7.who.npz"
     assert Shown.load(path) is None
@@ -96,7 +112,7 @@ def test_a_file_that_is_no_use_gives_nothing(made, tmp_path, monkeypatch):
     assert Shown.load(path) is None
     np.savez(path, features=np.zeros(3))
     assert Shown.load(path) is None
-    monkeypatch.setattr(shown, "LAYOUT", shown.LAYOUT + 1)
+    monkeypatch.setattr(shown, "LAYOUTS", (99,))
     path.write_bytes(whole)
     assert Shown.load(path) is None
 

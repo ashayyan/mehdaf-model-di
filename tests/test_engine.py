@@ -17,6 +17,7 @@ from onnx import load as onnx_load
 from onball import engine
 from onball.closer import LOOK_EVERY
 from onball.engine import analyse, holder, sequence
+from onball.pitch import Camera
 from onball.people import people
 from onball.pitch import EVERY, POINTS
 from onball.schema import ACTIONS, FPS, RESTARTS
@@ -146,13 +147,9 @@ def test_events_at_known_times_with_team_player_and_answers(setup, tmp_path):
         assert z["ball"][:, 3].all() and str(z["version"]) == "stub"
 
 
-class Above:
-    """The pitch seen from right above, ten pixels to a metre."""
-    sure, size = 0.9, (100.0, 64.0)
-
-    @staticmethod
-    def to_metres(xy):
-        return (np.asarray(xy, float).reshape(-1, 2) - (320, 180)) * (0.1, -0.1)
+ZOOM = 10 * 50 / 320
+SHIFT = 0.05 * ZOOM / 50          # the middle of the picture lies between two pixels
+Above = Camera([ZOOM, 0, SHIFT, 0, -ZOOM, SHIFT, 0, 0, 0, 0, 100, 64], 0.9)       # the pitch from right above, ten pixels to a metre
 
 
 @pytest.fixture
@@ -204,6 +201,24 @@ def test_with_a_pitch_every_event_has_its_place(setup, with_pitch, tmp_path):
         assert z["features"].shape == (SECONDS * FPS, 6) and z["features"][:, 3:].min() > 0.9
 
 
+def test_players_keep_their_numbers_where_no_pitch_is_found(setup, with_pitch, monkeypatch):
+    """The finder looks for one, but the film shows none: then nobody has a name, and the first numbers are all there is."""
+    class Nowhere:
+        def __init__(self, *_):
+            self.path = []
+
+        def add(self, heats, images, new):
+            self.path += [None] * len(images)
+            return []
+
+        def finish(self):
+            return self.path
+    monkeypatch.setattr(engine, "PitchPath", Nowhere)
+    path, models = setup
+    a = analyse(path, models, device="cpu")
+    assert a.squad.men == {} and [e["player"] for e in a.events] == ["A-1", "A-1", "B-2", "B-2", None]
+
+
 def test_what_the_teams_ran_is_measured_where_the_pitch_is_known(setup, with_pitch, monkeypatch):
     path, models = setup
     asked = []
@@ -244,6 +259,25 @@ def test_everybody_is_kept_as_people_named_them(setup, with_pitch, monkeypatch):
     at_ball = holder((shot["x"], shot["y"]), seen.boxes)
     assert "AB"[seen.teams[at_ball]] == shot["team"]
     assert seen.places[at_ball] == pytest.approx((shot["x_m"], shot["y_m"]), abs=0.4)
+
+
+def test_the_players_of_the_actions_are_those_of_the_table(setup, with_pitch):
+    path, models = setup
+    a = analyse(path, models, device="cpu")
+    labels = {(row["team"], row["label"]) for row in a.squad.rows()}
+    assert len(labels) == 4
+    for e in a.events[:4]:
+        image = round(e["time_s"] * FPS)
+        seen = a.shown.at(image)
+        at = holder((e["x"], e["y"]), seen.boxes)
+        assert a.squad.labels(image, seen.names)[at] == e["player"] and (e["team"], e["player"]) in labels
+    assert a.events[4]["player"] is None                             # nobody is near
+
+
+def test_a_player_without_a_name_or_with_one_of_the_other_team_is_not_told():
+    scan = SimpleNamespace(called=[{1: "A-1", 2: "", 3: "B-4"}, {1: "A-2", 2: ""}, {1: "A-2"}], numbers={1: 9})
+    assert [engine._player(scan, "A", track, 1) for track in (1, 2, 3, 4)] == ["A-2", None, None, None]
+    assert engine._player(SimpleNamespace(called=[], numbers={1: 9}), "A", 1, 1) == "A-9"
 
 
 def test_a_stopped_run_keeps_whom_it_saw(setup, with_pitch):
@@ -298,7 +332,7 @@ def test_a_finder_without_a_pitch_does_not_look_around(setup, monkeypatch):
 
 def test_the_parts_tell_each_other_what_they_know(monkeypatch):
     """The ball path gets the cameras, the pitch the cuts, and only a finder that sees the pitch gets the new boxes."""
-    whole, cuts, cameras, given = [], [], [SimpleNamespace(sure=0.0) for _ in range(24)], []
+    whole, cuts, cameras, given = [], [], [Camera(Above.x, 0.0) for _ in range(24)], []
 
     class Pitch:
         def __init__(self, ground):
@@ -389,7 +423,7 @@ def test_a_referee_never_acts_and_keepers_are_named(setup, with_pitch, monkeypat
     monkeypatch.setattr(engine, "people", people)
     first, second, shot, later, _ = analyse(path, models, device="cpu").events
     assert first["player"] is second["player"] is first["role"] is None
-    assert shot["team"] == later["team"] == "B" and shot["player"] == "B-2"       # number 1 is the referee: he never acts
+    assert shot["team"] == later["team"] == "B" and shot["player"] == "B-1"       # the keeper of a team is its first
     assert shot["role"] == later["role"] == "keeper"
 
 
@@ -536,6 +570,7 @@ def at_ball(who):
     return SimpleNamespace(seen=len(who), holder=["abxy".find(c) for c in who], near=near,
                            shirts=np.array([lab[c] for c in who if c in lab], float), cameras=[None] * len(who),
                            keepers=[()] * len(who),
+                           called=[],
                            numbers={i: k + 1 for k, i in enumerate(dict.fromkeys("abxy".find(c) for c in who if c in lab))})
 
 

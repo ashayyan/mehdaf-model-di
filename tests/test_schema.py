@@ -1,6 +1,6 @@
 import pytest
 
-from onball.schema import length_label, new_event
+from onball.schema import length_label, new_event, automatic
 
 
 def test_unanswered_questions_are_none():
@@ -27,3 +27,8 @@ def test_events_do_not_share_their_probabilities():
 @pytest.mark.parametrize("metres,label", [(14.9, "short"), (15, "medium"), (29.9, "medium"), (30, "long")])
 def test_length_limits(metres, label):
     assert length_label(metres) == label
+
+
+def test_which_names_the_app_gave():
+    assert automatic("A-7") and automatic("B-12")
+    assert not any(automatic(x) for x in (None, "", "7", "A-", "A-7b", "C-7", "Ali", "a-7", "A-7 "))

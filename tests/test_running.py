@@ -1,8 +1,12 @@
+import json
+
 import numpy as np
 import pytest
 
-from onball.running import running, shown, smooth, stretches
+from onball import running as module
+from onball.running import each, running, shown, smooth, stretches
 from onball.schema import FPS, FRAME_H
+from onball.shown import Shown
 
 SIZE = (105.0, 68.0)
 
@@ -19,6 +23,11 @@ def ahead(speeds_kmh, start=(-40.0, 0.0)):
     """Places (n, 2) of somebody who runs to the right, with this speed in each image."""
     x = np.cumsum(np.asarray(speeds_kmh, float) / 3.6 / FPS)
     return np.c_[start[0] + x - x[0], np.full(len(x), start[1])]
+
+
+def on_the_pitch(places):
+    """The same way, but turning round 50 metres from the middle."""
+    return np.c_[50 - np.abs((places[:, 0] + 50) % 200 - 100), places[:, 1]]
 
 
 def ramp(top, hold_s, base=5.0, rise_s=2.0):
@@ -49,6 +58,23 @@ def test_shaking_boxes_do_not_add_much_distance():
     rng = np.random.default_rng(0)
     _, speed = smooth(ahead(np.full(1500, 7.0)) + rng.normal(0, 0.1, (1500, 2)))
     assert speed.sum() / FPS == pytest.approx(7 / 3.6 * 1500 / FPS, rel=0.03)
+
+
+def test_who_stands_while_his_box_shakes_covers_little():
+    rng = np.random.default_rng(1)
+    _, speed = smooth(rng.normal(0, 0.12, (1500, 2)))
+    assert speed.sum() / FPS < 2                           # in two minutes; with the shaking it would be nearly 8
+
+
+def test_taking_the_shaking_out_leaves_runs_as_they_are(monkeypatch):
+    rng = np.random.default_rng(2)
+    places = ahead(np.r_[ramp(28, 1.5), ramp(22, 1.5), ramp(17, 5)])
+    images, cameras, said = film({1: (0, "player", places + rng.normal(0, 0.05, places.shape))})
+    without = running(images, cameras, said)["A"]
+    monkeypatch.setattr(module, "SHAKE", 0)
+    plain = running(images, cameras, said)["A"]
+    assert without.pop("metres") < plain.pop("metres")
+    assert without == plain and plain["fast_runs"] == 2
 
 
 def test_distance_and_minutes_of_each_team():
@@ -195,3 +221,149 @@ def test_little_that_was_measured_gives_no_distance():
     row = dict(minutes=9.0, metres=900.0, seen=0.1, top_speed=20.0, fast_runs=1, sprints=0)
     assert shown(row)[0] == ("km per player in 90 minutes", None)
     assert shown(dict(row, minutes=11.0, metres=1100.0))[0][1] == 9.0
+
+
+# ---- numbers for every single player
+
+def crowd(minutes, n_each=6, kmh=9.0):
+    """Two teams (0 to 5 are A, 6 to 11 B) who run in wide circles for so long: {number: (team, role, places)}."""
+    angle = np.arange(round(minutes * 60 * FPS)) * kmh / 3.6 / FPS / 20
+    circle = 20 * np.c_[np.cos(angle), np.sin(angle)]
+    return {i: (i // n_each, "player", circle + (4 * i - 22, 0)) for i in range(2 * n_each)}
+
+
+def hidden(man, *spells):
+    """The same man, not seen in these minutes."""
+    team, role, places = man
+    places = places.copy()
+    for a, b in spells:
+        places[round(a * 60 * FPS):round(b * 60 * FPS)] = np.nan
+    return team, role, places
+
+
+def players(men, cameras=None, there=None):
+    """What each() says if everybody has his number as his name."""
+    images, cameras, said = film(men, cameras)
+    who = Shown.of(images, said, cameras, [ids for ids, _ in images])
+    return each(who, {i: dict(keeper=role == "keeper", there=(there or {}).get(i, (0, len(images))))
+                      for i, (team, role, _) in men.items() if team >= 0})
+
+
+def test_numbers_of_every_player():
+    men = crowd(2)
+    men[3] = (0, "keeper", ahead(np.full(1500, 3.0), (-50, 0)))
+    men[8] = (1, "player", ahead(np.r_[ramp(28, 1.5), np.full(1500 - len(ramp(28, 1.5)), 5.0)], (-50, 20)))
+    found = players(men)
+    assert sorted(found) == list(range(12))
+    assert found[0]["minutes"] == pytest.approx(2) and found[0]["seen"] == pytest.approx(2, abs=0.01)
+    assert found[0]["metres"] == pytest.approx(300, rel=0.03) and found[3]["metres"] == pytest.approx(100, rel=0.01)
+    assert found[0]["metres"] == pytest.approx(found[0]["metres_seen"], rel=0.01)
+    assert (found[8]["fast_runs"], found[8]["sprints"]) == (1, 1) and found[8]["top_speed"] == pytest.approx(28, abs=0.7)
+    assert (found[0]["fast_runs"], found[0]["sprints"]) == (0, 0)
+    assert json.loads(json.dumps(found[3])) == found[3]                  # plain numbers, which a project file can keep
+
+
+def test_out_of_the_picture_he_runs_as_the_others_do_then():
+    """They walk in the first half and run in the second, in which he is not seen: he ran then too."""
+    men = {i: (team, role, on_the_pitch(ahead(np.r_[np.full(1500, 3.0), np.full(1500, 9.0)], (-50, 4 * i - 22))))
+           for i, (team, role, _) in crowd(4).items()}
+    men[2] = hidden(men[2], (2, 4))
+    men[3] = hidden(men[3], (0, 2))
+    found = players(men)
+    assert found[2]["seen"] == pytest.approx(2, abs=0.01) and found[2]["minutes"] == pytest.approx(4)
+    assert found[2]["metres_seen"] == pytest.approx(100, rel=0.02)
+    assert 330 < found[2]["metres"] < 400                                # 100 and 300; a little less, he is not where the ball is
+    assert found[3]["metres_seen"] == pytest.approx(300, rel=0.02)
+    assert 380 < found[3]["metres"] < 400
+
+
+def test_in_a_short_gap_he_goes_on_as_at_its_ends():
+    """He walks all the time but for a sprint, and just then he is out of the picture for two seconds."""
+    men = crowd(1)
+    speeds = np.full(750, 3.0)
+    speeds[300:350] = 24
+    places = ahead(speeds, (-50, 30))
+    places[312:337] = np.nan
+    men[2] = (0, "player", places)
+    row = players(men)[2]
+    assert row["metres"] - row["metres_seen"] == pytest.approx(25 / FPS * 24 / 3.6, rel=0.15)
+
+
+def test_a_keeper_out_of_the_picture_runs_less_than_the_others():
+    men = crowd(6)
+    men[3] = hidden((0, "keeper", on_the_pitch(ahead(np.full(4500, 3.0), (-50, 0)))), (1, 5))
+    row = players(men)[3]
+    assert row["minutes"] == pytest.approx(6) and row["seen"] == pytest.approx(2, abs=0.01)
+    assert 300 < row["metres"] < 420                                     # a field man: 900
+
+
+def test_fast_runs_are_those_that_were_seen():
+    men = crowd(4)
+    fast = np.tile(np.r_[ramp(24, 2), np.full(100, 5.0)], 40)[:3000]
+    men[2] = 0, "player", ahead(fast, (-50, 20))
+    men[2][2][:, 0] = np.abs(men[2][2][:, 0] % 160 - 80) - 40
+    whole, half = players(men)[2], players({**men, 2: hidden(men[2], (2, 4))})[2]
+    assert 0 < half["fast_runs"] <= whole["fast_runs"] / 2 + 1
+    assert half["metres"] > 1.5 * half["metres_seen"]
+
+
+def test_he_may_be_farther_off_the_longer_he_was_not_seen():
+    men = crowd(4)
+    men[2] = hidden(men[2], (1, 2))
+    men[3] = hidden(men[3], (1, 3))
+    found = players(men)
+    assert 0 < found[1]["off"] < found[2]["off"] < found[3]["off"] < found[3]["metres"]
+
+
+def test_the_pause_is_nobodys_time():
+    """Two halves of four minutes, and five between them in which one man walks over the pitch."""
+    men = {i: hidden(man, (4, 9)) for i, man in crowd(13).items()}
+    men[2] = hidden(crowd(13)[2])
+    found = players(men)
+    assert found[0]["minutes"] == pytest.approx(8, abs=0.1) and found[0]["metres"] == pytest.approx(1200, rel=0.03)
+    assert found[2]["minutes"] == pytest.approx(8, abs=0.1) and found[2]["seen"] == pytest.approx(8, abs=0.1)
+
+
+def test_a_minute_without_anybody_belongs_to_the_game():
+    men = {i: hidden(man, (2, 3)) for i, man in crowd(6).items()}
+    row = players(men)[0]
+    assert row["minutes"] == pytest.approx(6) and row["seen"] == pytest.approx(5, abs=0.02)
+    assert row["metres"] == pytest.approx(900, rel=0.05)
+
+
+def test_a_man_takes_part_only_as_long_as_is_told():
+    men = crowd(10)
+    men[4], men[5] = hidden(men[4], (6, 10)), hidden(men[5], (0, 6.5))
+    change = round(6 * 60 * FPS)
+    found = players(men, there={4: (0, change), 5: (change, 10 ** 6)})
+    assert found[4]["minutes"] == pytest.approx(6, abs=0.01) and found[5]["minutes"] == pytest.approx(4, abs=0.01)
+    assert found[4]["metres"] == pytest.approx(900, rel=0.03) and found[5]["metres"] == pytest.approx(600, rel=0.04)
+    assert found[0]["minutes"] == pytest.approx(10)
+
+
+def test_boxes_outside_his_time_do_not_count():
+    row = players(crowd(4), there={2: (0, 1500)})[2]
+    assert row["seen"] == pytest.approx(2, abs=0.01) and row["metres_seen"] == pytest.approx(300, rel=0.02)
+    assert 2 not in players({**crowd(4), 2: hidden(crowd(4)[2], (0, 2))}, there={2: (0, 1500)})
+
+
+def test_where_the_pitch_is_not_found_he_may_have_been_in_the_picture():
+    """So what he ran then is not what somebody far from the ball runs."""
+    cameras = [Above()] * 3000
+    cameras[1000:1750] = [None] * 750
+    row = players(crowd(4), cameras)[0]
+    assert row["seen"] == pytest.approx(3, abs=0.02) and row["metres"] == pytest.approx(600, rel=0.02)
+
+
+def test_nobody_named_and_no_pitch():
+    assert players(crowd(0.5), [None] * 375) == {}
+    images, cameras, said = film(crowd(0.5))
+    assert each(Shown.of(images, said, cameras), {}) == {}
+    assert each(Shown.of(images, said, cameras), {3: dict(keeper=False, there=(0, 375))}) == {}
+    assert each(Shown.of([], [], []), {}) == {}
+
+
+def test_one_man_alone_and_a_keeper_alone():
+    man = on_the_pitch(ahead(np.full(1500, 9.0), (-50, 0)))
+    assert players({1: hidden((0, "player", man), (0.5, 1))})[1]["metres"] == pytest.approx(300, rel=0.1)
+    assert players({1: (1, "keeper", man)})[1]["metres"] == pytest.approx(300, rel=0.02)

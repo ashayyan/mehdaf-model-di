@@ -84,11 +84,12 @@ def _analyse(args):
         _progress()
 
     counts, code = count_events(result.events), 0
+    players = result.squad.rows() if result.squad else []
     prefix = "stopped-" if stop and earlier else ""        # part of a match must not replace a whole one
     writes = ((to_csv, result.events), (to_json, result.events), (stats_to_csv, counts))
     for name, (write, content) in zip(RESULTS, writes):
         try:
-            write(content, args.out / (prefix + name), *([result.running] if content is counts else []))
+            write(content, args.out / (prefix + name), *([result.running, players] if content is counts else []))
         except OSError as e:
             code = _fail(e, 1)
     for team in sorted(counts["teams"], key=lambda t: (t is None, t)):

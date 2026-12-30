@@ -45,11 +45,11 @@ datas += [(str(path), "licences") for path in (ROOT / "licences").iterdir()]
 datas += [(str(path), str(path.parent.relative_to(ROOT))) for path in (ROOT / "onball").rglob("*")
           if path.is_file() and path.suffix not in (".py", ".pyc")]
 datas += collect_data_files("onnxruntime", includes=["LICENSE", "*.txt"])      # licence texts, here and below
-for name in ("av", "numpy", "opencv-python-headless", "PySide6-Essentials", "shiboken6"):
+for name in ("av", "numpy", "scipy", "opencv-python-headless", "PySide6-Essentials", "shiboken6"):
     datas += copy_metadata(name)
 
 a = Analysis([str(launcher)], pathex=[str(ROOT)], datas=datas, binaries=collect_dynamic_libs("onnxruntime"),
-             excludes=["torch", "torchvision", "timm", "onnx", "sympy", "scipy", "sklearn", "matplotlib", "PIL",
+             excludes=["torch", "torchvision", "timm", "onnx", "sympy", "sklearn", "matplotlib", "PIL",
                        "tkinter", "pytest", "setuptools"])
 a.binaries = without_gpl(a.binaries)
 exe = EXE(PYZ(a.pure), a.scripts, exclude_binaries=True, name="OnBall", console=False, upx=False)
