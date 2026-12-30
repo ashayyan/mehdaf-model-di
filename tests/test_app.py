@@ -1602,7 +1602,10 @@ def test_the_labels_are_drawn_at_the_boxes(app):
         picture.show_image(QImage(640, 360, QImage.Format.Format_RGB32), people=seen)
         pictures.append(picture.grab().toImage())
     assert pictures[0] != pictures[1] != pictures[2]
-    assert away(pictures[2], 92, 118, look.WARN) < 60 < away(pictures[1], 92, 118, look.WARN)
+
+    def orange(picture):                                   # around the letters, which every font has elsewhere
+        return sum(away(picture, x, y, look.WARN) < 30 for x in range(80, 121) for y in range(100, 134))
+    assert orange(pictures[2]) > 40 and not orange(pictures[1])
 
 
 def test_training_without_the_add_on_says_how_to_get_it(ready, monkeypatch):
