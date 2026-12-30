@@ -122,6 +122,20 @@ def test_nobody_goes_off_when_he_does_not_play(made):
             squad.went_off(who, "A", label, image)
 
 
+def test_who_goes_off_does_not_come_back_after_the_break():
+    """Both halves have one name. Who came in has the rest of the first half, and the second."""
+    who, _ = match()
+    men = {0: there(0, 2000), 1: there(2000, 4500, half=2), 6: there(0, 4500, "B")}
+    squad = Squad.of(who, men).named([("A", "A-1"), ("A", "A-2")], "Salem")
+    new, label = squad.went_off(who, "A", "Salem", 1500)
+    assert {(m["there"], m["label"]) for m in new.men.values()} == {
+        ((0, 1500), "Salem"), ((1500, 2000), label), ((2000, 4500), label), ((0, 4500), "B-1")}
+    in_the_break, label = squad.went_off(who, "A", "Salem", 2000)
+    assert {(m["there"], m["label"]) for m in in_the_break.men.values()} == {
+        ((0, 2000), "Salem"), ((2000, 4500), label), ((0, 4500), "B-1")}
+    assert label not in ("Salem", "B-1") and squad.men[1]["label"] == "Salem"
+
+
 def test_what_a_new_analysis_cannot_keep(made):
     who, _, squad = made
     cut, _ = squad.went_off(who, "A", "A-1", 3000)
@@ -185,6 +199,39 @@ def test_names_go_over_to_another_analysis_by_the_boxes(made):
     assert new.carry(later, old, Shown.of([], [], [])).men == new.men
 
 
+def test_a_name_does_not_go_over_to_two_who_play_at_the_same_time(made):
+    """The first analysis took two men for one."""
+    who, men, _ = made
+    one = np.where(who.name == 1, 0, who.name)
+    one[: int(who.ends[999])] = who.name[: int(who.ends[999])]                # the longer part of the boxes is that of man 0
+    before = again(who, one)
+    old = Squad.of(before, men).named([("A", "A-1")], "Ali")
+    carried = Squad.of(again(who, who.name), men).carry(who, old, before)
+    assert [i for i, m in carried.men.items() if m["label"] == "Ali"] == [0] and not carried.twice("A", "Ali")
+    assert carried.men[1]["label"] == "A-2"
+
+
+def test_two_halves_made_one_stay_one_in_another_analysis():
+    who, _ = match()
+    men = {0: there(0, 2000), 1: there(0, 2000), 2: there(2000, 4500, half=2), 3: there(2000, 4500, half=2)}
+    name = np.where(np.isin(who.name, (0, 2)), who.name, -1)
+    old = Squad.of(again(who, name), men).named([("A", "A-1"), ("A", "A-3")], "A-3")         # the name that the app gave him
+    new = Squad.of(again(who, np.where(name >= 0, name + 1, -1)), {i + 1: m for i, m in men.items()})
+    carried = new.carry(again(who, np.where(name >= 0, name + 1, -1)), old, again(who, name))
+    assert carried.men[1]["label"] == carried.men[3]["label"] and not carried.twice("A", carried.men[1]["label"])
+    assert len({m["label"] for m in carried.men.values()}) == 3
+
+
+def test_what_an_action_is_called_after_another_analysis(made):
+    who, men, squad = made
+    other = again(who, (who.name + 3) % 12)
+    new = Squad.of(other, {i: there(0, len(who), "A" if (i - 3) % 12 < 6 else "B") for i in range(12)})
+    called = new.now_called(other, squad, who)
+    assert called("A", "A-1", 100.0) == new.men[3]["label"] and called("B", "B-2", 5.0) == new.men[(7 + 3) % 12]["label"]
+    assert called("A", "no such", 100.0) is None and called("A", "A-1", 9999.0) is None
+    assert new.now_called(other, None, None)("A", "A-1", 100.0) is None
+
+
 def test_names_that_the_actions_brought_make_no_two_men_one():
     who, _ = match(6)
     men = {0: there(0, 2000), 1: there(0, 2000), 2: there(2000, 4500, half=2), 6: there(0, 4500, "B")}
@@ -222,7 +269,7 @@ def test_a_file_that_is_no_use_gives_nothing(made, tmp_path):
 def test_what_is_told_of_a_player():
     row = dict(team="A", label="A-7", keeper=False, minutes=45.04, seen=22.5, metres=5230.0, metres_seen=3000.0, off=420.0,
                top_speed=29.08, fast_runs=12, sprints=3)
-    assert told(row) == [("minutes", 45), ("km", 5.2), ("km may be off by", 0.4), ("km in 90 minutes", 10.5), ("top km/h", 29.1),
+    assert told(row) == [("minutes", 45), ("km", 5.23), ("km may be off by", 0.42), ("km in 90 minutes", 10.5), ("top km/h", 29.1),
                          ("fast runs seen", 12), ("sprints seen", 3), ("% of the time in view", 50)]
     assert [value for _, value in told(dict(row, metres=None, off=None))][1:4] == [None] * 3
 
@@ -230,3 +277,10 @@ def test_what_is_told_of_a_player():
 def test_numbers_can_be_written_as_json(made):
     json.dumps(made[2].rows())
     assert FPS == 12.5
+
+
+def test_short_ways_have_two_decimals():
+    """Else a player of a short clip "may be off by 0.0"."""
+    row = dict(metres=403.0, off=35.0, minutes=5.1, seen=4.0, top_speed=20.9, fast_runs=2, sprints=0)
+    assert dict(told(row))["km"] == 0.4 and dict(told(row))["km may be off by"] == 0.04
+    assert dict(told(dict(row, metres=5230.0, minutes=45, off=380.0)))["km may be off by"] == 0.38

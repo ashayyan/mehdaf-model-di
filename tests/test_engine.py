@@ -201,6 +201,24 @@ def test_with_a_pitch_every_event_has_its_place(setup, with_pitch, tmp_path):
         assert z["features"].shape == (SECONDS * FPS, 6) and z["features"][:, 3:].min() > 0.9
 
 
+def test_players_keep_their_numbers_where_no_pitch_is_found(setup, with_pitch, monkeypatch):
+    """The finder looks for one, but the film shows none: then nobody has a name, and the first numbers are all there is."""
+    class Nowhere:
+        def __init__(self, *_):
+            self.path = []
+
+        def add(self, heats, images, new):
+            self.path += [None] * len(images)
+            return []
+
+        def finish(self):
+            return self.path
+    monkeypatch.setattr(engine, "PitchPath", Nowhere)
+    path, models = setup
+    a = analyse(path, models, device="cpu")
+    assert a.squad.men == {} and [e["player"] for e in a.events] == ["A-1", "A-1", "B-2", "B-2", None]
+
+
 def test_what_the_teams_ran_is_measured_where_the_pitch_is_known(setup, with_pitch, monkeypatch):
     path, models = setup
     asked = []

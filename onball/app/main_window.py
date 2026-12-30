@@ -249,7 +249,7 @@ class MainWindow(QMainWindow):
         if typing and event.type() == QEvent.Type.MouseButtonPress and \
                 not typing.rect().contains(typing.mapFromGlobal(event.globalPosition().toPoint())):
             typing.clearFocus()                  # a click elsewhere: the next keys are answers again
-        if event.type() != QEvent.Type.KeyPress or self.tabs.currentWidget() is not self.check:
+        if event.type() != QEvent.Type.KeyPress or self.tabs.currentWidget() is self.training or QApplication.activeModalWidget():
             return False
         key, plain = event.key(), not event.modifiers() & ~(Qt.KeyboardModifier.ShiftModifier |
                                                             Qt.KeyboardModifier.KeypadModifier)
@@ -262,7 +262,7 @@ class MainWindow(QMainWindow):
             return True
         if event.modifiers() == Qt.KeyboardModifier.ControlModifier and key == Qt.Key.Key_Z:
             self.undo()
-        elif not plain:
+        elif not plain or self.tabs.currentWidget() is not self.check:
             return False
         elif key in self.walking:
             self.walking[key]()
@@ -717,13 +717,14 @@ class MainWindow(QMainWindow):
             self.panel.player.selectAll()
 
     def undo(self):
-        if self.panel.draft:
+        counts = self.tabs.currentWidget() is self.stats          # the questions are not on screen, so they stay as they are
+        if self.panel.draft and not counts:
             self._leave_draft()
             return
         if not self.undos:
             self.tell("There is nothing to undo.")
             return
-        if self.undos[-1][3] and self._late():
+        if self.undos[-1][1] is None and self._late():
             return
         video, event_id, count, squad = self.undos.pop()
         done = []
@@ -737,10 +738,21 @@ class MainWindow(QMainWindow):
         if not fine:
             self.undos.append((video, event_id, count - len(done), squad))
         else:
-            self.panel.touched = False
             self.banner_box.hide()
-            self.reload(event_id)
+            if counts and (self.panel.draft or self.panel.touched):
+                self._reload_around()
+            else:
+                self.panel.touched = False
+                self.reload(event_id)
             self._refresh_tab()
+
+    def _reload_around(self):
+        """Read the list again, but leave answers that are not saved yet; only the player's name in them may be another one."""
+        answering = self.panel.draft or self.panel.touched
+        self.reload(quiet=answering)
+        now = next((e for e in self.listed if self.panel.moment and e["id"] == self.panel.moment.get("id")), None)
+        if answering and now and not self.panel.draft:
+            self.panel.player_is_now(now["player"])
 
     def rename_players(self, players, name):
         """Give all these (team, player) the same name in this match."""
@@ -748,14 +760,15 @@ class MainWindow(QMainWindow):
                 if (e["team"], e["player"]) in players and e["status"] != "rejected"]
         if self._late():
             return
-        self._rename(self.squad and self.squad.named(players, name), {i: name for i in same})
+        if not self._rename(self.squad and self.squad.named(players, name), {i: name for i in same}):
+            return
         for team in {team for team, _ in players} if self.squad else ():
             if self.squad.twice(team, name):
                 self.tell(f"Two players of {self.names[team]} who play at the same time are both called {name} now. "
                           f"Press Ctrl+Z if this was a mistake.")
 
     def _rename(self, squad, given):
-        """Store a new Squad, and names for actions: {event id: name}. One undo takes back both."""
+        """Store a new Squad, and names for actions: {event id: name}. One undo takes back both. False if not all could be stored."""
         before, done = self.squad, []
         self.banner_box.hide()
 
@@ -764,22 +777,26 @@ class MainWindow(QMainWindow):
                 self._keep_squad(squad)
             for i, name in given.items():
                 done.append(self.project.set_player(i, name))
-        self._change(change)
+        fine = self._change(change)
         if done or self.squad is not before:     # some may be stored even if the disk filled up on the way
             self.undos.append((self.video, None, len(done), before if self.squad is not before else None))
-            self.reload()
+            self._reload_around()
             self._refresh_tab()
+        return fine
 
     def _keep_squad(self, squad):
         squad.save(self._squad_file(self.video))
         self.squad = self.view.squad = squad
 
     def _late(self):
-        """True, with a message, while a new analysis is being stored: it has already read what the user said."""
+        """True, with a message, while a new analysis is being stored, or it is worked out who went off: that has already read what
+        the user said."""
         late = isinstance(self.work, Analyse) and self.work.video == self.video and self.work.storing
-        if late:
-            self.tell("The analysis has just finished and is being stored. Try this again in a moment.")
-        return late
+        off = isinstance(self.work, WentOff) and self.work.squad is self.squad
+        if late or off:
+            self.tell("The analysis has just finished and is being stored. Try this again in a moment." if late else
+                      "The app is still working out who went off. Try this again in a moment.")
+        return late or off
 
     def player_went_off(self, team, player, second):
         """This player went off then. From there on it is another one, with a name of his own."""
@@ -791,15 +808,21 @@ class MainWindow(QMainWindow):
         self._start(work, "Working out what the two players ran")
 
     def _went_off(self, squad, team, player, second, new):
-        if not self.work or self.work.stopping or self.work.squad is not self.squad:      # another match, or another name meanwhile
+        if not self.work or self.work.stopping:
             return
-        end = next(m["there"][1] for m in squad.men.values() if (m["team"], m["label"]) == (team, new)) / FPS
-        self._rename(squad, {e["id"]: new for e in self.project.events(self.video) if (e["team"], e["player"]) == (team, player)
+        if self.work.squad is not self.squad:
+            self.tell(f"Another match was opened, so it was not stored that {player} went off. Please say it again there.")
+            return
+        end = max(m["there"][1] for m in squad.men.values() if (m["team"], m["label"]) == (team, new)) / FPS
+        fine = self._rename(squad, {e["id"]: new for e in self.project.events(self.video) if (e["team"], e["player"]) == (team, player)
                              and second <= e["time_s"] < end and e["status"] != "rejected"})
-        self.tell(f"{player} went off at {clock(second)[:-2]}. Who came in for him is called {new} until you name him.")
+        if fine:
+            seen = any((row["team"], row["label"]) == (team, new) for row in squad.rows())
+            self.tell(f"At {clock(second)[:-2]} {player} went off. " + (
+                f"Who came in is called {new} until you give another name." if seen else "Nobody was seen in that place after it."))
 
     def show_player(self, team, player):
-        """Show this player where he is seen well."""
+        """Show this player at a moment with a good view."""
         number = self.squad and self.squad.best_view(self.view.who, team, player)
         if number is not None and not self._unsaved(lambda: self.show_player(team, player)):
             self.tabs.setCurrentWidget(self.check)
@@ -812,7 +835,8 @@ class MainWindow(QMainWindow):
             events = [e for e in self.project.events(self.video) if e["status"] != "rejected"] if self.video else []
             running = json.loads(self._kept("running") or "{}")
             why = self.view.why if self.view.who is None else \
-                "The version that analysed this match does not know the single players. Press Analyse again to see what each one ran."
+                "The pitch was not recognised in this video, so it is not known what the single players ran." if self.squad else \
+                "What the single players ran is not known yet for this match. Press Analyse again to see it."
             self.stats.show_events(events, self.names, self.path.parent if self.path else Path.home(), running,
                                    self.squad.rows() if self.squad else [], why, self.view.time_s if self.view.clip else 0.0)
         elif self.tabs.currentWidget() is self.training:
@@ -887,7 +911,7 @@ class MainWindow(QMainWindow):
             if result.pitch:
                 self._keep("pitch", json.dumps(result.pitch), video)
             self._keep("running", json.dumps(result.running), video)
-            self.undos = [(v, e, n, None) for v, e, n, squad in self.undos if v != video or n]       # the players are new
+            self._forget_names(video)
             self._keep("who", "cannot" if result.shown is None and result.done_s else "", video)
             for team, colour in colours.items():
                 self._keep(f"{team}/colour", colour, video)
@@ -913,6 +937,17 @@ class MainWindow(QMainWindow):
             news.append(f"Please note: {result.error}")
         if news:
             self.tell(" ".join(news))
+
+    def _forget_names(self, video):
+        """The players are new, and their old labels may be those of others. So what was said of them can not be undone any more."""
+        kept, after = [], 0
+        for undo in reversed(self.undos):
+            if undo[0] == video and undo[1] is None:
+                self.project.forget_undo(after, undo[2])
+            else:
+                kept.append(undo)
+                after += undo[2]
+        self.undos = kept[::-1]
 
     def start_training(self, full=False):
         if self.work:

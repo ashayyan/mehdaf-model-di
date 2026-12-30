@@ -1255,7 +1255,7 @@ def test_the_counts_show_what_every_player_ran(played, sheet):
     shown, rows = cells(played.stats.players), sheet[2].rows()
     assert len(shown) == 12 and played.stats.players.horizontalHeaderItem(3).text() == "km"
     row = next(r for r in rows if r["label"] == "A-1")
-    assert shown["A-1"][:3] == ["Team A", "3", f"{row['metres'] / 1000:.1f}"]
+    assert shown["A-1"][:4] == ["Team A", "3", f"{row['metres'] / 1000:.2f}", f"{row['off'] / 1000:.2f}"]
     order = [float(played.stats.players.item(r, 3).text()) for r in range(12)]
     assert order == sorted(order, reverse=True)
     played.stats.view.setCurrentIndex(0)
@@ -1344,6 +1344,187 @@ def test_a_player_is_shown_in_the_video(played):
     assert played.view.sought is None
 
 
+@pytest.fixture
+def unlike(played, sheet):
+    """The same, but no two ran as far, so the table by kilometres has another order than the players."""
+    men = {i: dict(m, metres=1000.0 + 370 * (i * 5 % 12)) for i, m in sheet[2].men.items()}
+    Squad(men, sheet[2].stamp).save(played._squad_file(played.video))
+    played._show_match()
+    return played
+
+
+@pytest.mark.parametrize("ran", [0, 1])
+def test_the_same_players_stay_selected(unlike, ran):
+    """Else a name goes to somebody else: look who he is in the video, come back, name him."""
+    unlike.stats.view.setCurrentIndex(ran)
+    who = ("A-1", "A-4") if not ran else ("A-1", "B-3")
+    pick(unlike, *who)
+    chosen = set(unlike.stats.picked)
+    assert {player for _, player in chosen} == set(who)
+    unlike.tabs.setCurrentWidget(unlike.check)
+    unlike.tabs.setCurrentWidget(unlike.stats)
+    assert set(unlike.stats.picked) == chosen and unlike.stats.name_button.isEnabled()
+    unlike.stats.which.setCurrentIndex(1)
+    unlike.stats.which.setCurrentIndex(0)
+    if ran:
+        assert set(unlike.stats.picked) == chosen
+
+
+def test_who_got_a_name_stays_selected_under_it(unlike, monkeypatch):
+    monkeypatch.setattr(stats_view.QInputDialog, "getText", lambda *a, **k: ("Salem", True))
+    pick(unlike, "A-1")
+    unlike.stats.name_button.click()
+    assert unlike.stats.picked == [("Team A", "Salem")]
+    unlike.names["A"] = "Hilal"
+    unlike._refresh_tab()
+    assert unlike.stats.picked == [("Hilal", "Salem")]
+
+
+def test_went_off_that_was_not_stored_is_not_called_done(played, monkeypatch):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(Squad, "save", full)
+    before = cells(played.stats.players)
+    played.player_went_off("A", "A-1", 6)
+    wait(lambda: played.work is None)
+    assert "NOT saved" in played.banner.text() and cells(played.stats.players) == before and not played.undos
+    played.rename_players([("A", "A-1"), ("A", "A-2")], "7")
+    assert "NOT saved" in played.banner.text()
+
+
+@pytest.mark.parametrize("what", ["off", "name"])
+def test_answers_that_are_not_saved_stay_while_players_change(played, what):
+    played.tabs.setCurrentWidget(played.check)
+    played._select(next(i for i, e in enumerate(played.listed) if e["time_s"] == 9))
+    played.panel.answer("type", "shot")
+    if what == "off":
+        played.player_went_off("A", "A-1", 6)
+        wait(lambda: played.work is None)
+        new = "A-7"
+    else:
+        played.rename_players([("A", "A-1")], "Salem")
+        new = "Salem"
+    assert played.panel.touched and played.panel.answers["type"] == "shot"
+    assert played.panel.player.text() == new               # else saving would bring the old name back
+    played.save(False)
+    assert [(e["type"], e["player"]) for e in played.project.events(played.video) if e["time_s"] == 9] == [("shot", new)]
+
+
+def test_a_missed_action_that_is_being_added_stays_while_players_change(played):
+    played.tabs.setCurrentWidget(played.check)
+    wait(lambda: played.view.clip)
+    played.add_missed()
+    played.panel.answer("type", "shot")
+    played.rename_players([("A", "A-1")], "Salem")
+    assert played.panel.draft and played.panel.answers["type"] == "shot"
+
+
+def test_undo_works_on_the_page_of_the_counts(played):
+    before = cells(played.stats.players)
+    played.rename_players([("A", "A-1"), ("A", "A-2")], "7")
+    assert "Ctrl+Z" in played.banner.text()
+    press(played, "Z", modifier=CTRL)
+    assert cells(played.stats.players) == before and not played.undos
+    press(played, "P")                            # an answer: only on the other page
+    assert not played.panel.touched
+
+
+def test_names_are_not_changed_while_somebody_goes_off(played):
+    """What is being worked out would be lost."""
+    played.rename_players([("B", "B-2")], "Omar")
+    played.player_went_off("A", "A-1", 6)
+    played.rename_players([("B", "B-1")], "Ali")
+    assert "moment" in played.banner.text()
+    played.undo()
+    wait(lambda: played.work is None)
+    shown = cells(played.stats.players)
+    assert "A-7" in shown and "Omar" in shown and "Ali" not in shown
+
+
+def test_a_new_analysis_ends_what_can_be_undone_about_players(played, slow_engine, sheet):
+    """Their old labels may be those of other men now. Answers can still be taken back."""
+    who, men, _ = sheet
+    first = played.project.events(played.video)[0]
+    played.project.save_label(first["id"], played.video, first)
+    played.undos.append((played.video, first["id"], 1, None))
+    played.rename_players([("A", "A-1")], "Salem")
+    slow_engine.events = [guess("pass", t, team="A", player="A-1") for t in (2, 5, 9)]
+    slow_engine.shown, slow_engine.squad, slow_engine.done_s = who, Squad.of(who, men), 12.0
+    played.start_analysis()
+    slow_engine.finish.set()
+    wait(lambda: played.work is None)
+    played.undo()
+    events = played.project.events(played.video)
+    assert [e["status"] for e in events][0] == "candidate" and {e["player"] for e in events[1:]} == {"Salem"}
+    played.undo()
+    assert "nothing to undo" in played.banner.text()
+
+
+def test_without_a_pitch_the_table_says_so(played, sheet):
+    who = sheet[0]
+    nobody = Shown(who.count, who.pitch, who.box, who.role, who.team, who.place, np.full_like(who.name, -1))
+    nobody.save(played._who_file(played.video))
+    Squad.of(nobody, {}).save(played._squad_file(played.video))
+    played._show_match()
+    assert "pitch" in played.stats.why.text() and "again" not in played.stats.why.text() and played.stats.why.isVisible()
+
+
+def test_names_outlive_an_analysis_that_could_not_be_stored(played, slow_engine, sheet, monkeypatch):
+    who, men, _ = sheet
+    played.rename_players([("A", "A-2")], "Ali")
+    played.player_went_off("A", "A-1", 6)
+    wait(lambda: played.work is None)
+    saving = Shown.save
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    for save in (full, saving):
+        monkeypatch.setattr(Shown, "save", save)
+        slow_engine.events, slow_engine.shown, slow_engine.squad, slow_engine.done_s = [], who, Squad.of(who, men), 12.0
+        slow_engine.finish.clear()
+        played.start_analysis()
+        slow_engine.finish.set()
+        wait(lambda: played.work is None)
+        assert ("could not be stored" in played.banner.text()) == (save is full)
+    assert {"Ali", "A-7"} <= set(cells(played.stats.players))
+    assert len(list(played._who_file(played.video).parent.glob(f"{played.video}.who*"))) == 2
+
+
+def test_who_comes_in_after_the_break_has_the_actions_of_the_second_half(played):
+    played.rename_players([("A", "A-1"), ("A", "A-4")], "Salem")
+    end = max(m["there"][0] for m in played.squad.men.values() if m["label"] == "Salem") / 12.5
+    played.player_went_off("A", "Salem", round(end))
+    wait(lambda: played.work is None)
+    assert "Salem went off" in played.banner.text() and "A-7" in cells(played.stats.players)
+    assert cells(played.stats.players)["Salem"][1] == "3"
+
+
+def test_the_name_of_who_stands_at_the_top_is_seen(played):
+    """The tag stands over the box, but there it would be outside of the picture."""
+    picture = played.view.picture
+    played.tabs.setCurrentWidget(played.check)
+
+    def orange(top):
+        picture.people = Seen(np.array([[300.0, top, 312.0, top + 30]]), ["player"], [0], [None], True, [0], ["A-7"])
+        picture.sought = ("A", "A-7")
+        image = picture.grab().toImage()
+        return sum(image.pixelColor(x, y).name() == look.WARN.lower() for x in range(0, image.width(), 1)
+                   for y in range(0, image.height(), 2))
+    wait(lambda: picture.image is not None)
+    assert orange(2.0) > 0.7 * orange(150.0) > 0
+
+
+@pytest.mark.parametrize("away", [-40.0, 2.0, 252.0, -5000.0])
+def test_the_time_under_the_picture_fits(played, away, monkeypatch):
+    """Also late in a long match. A player is often shown far from the moment that is being answered."""
+    view = played.view
+    monkeypatch.setattr(type(view), "number", property(lambda self: round((7000 + away) * FPS)))
+    view.last, view.moment = round(7300 * FPS), {"time_s": 7000.0}
+    text = view._where()
+    assert view.when.fontMetrics().horizontalAdvance(text) <= view.when.width(), text
+    assert ("the moment" in text) == (abs(away) < 60)
+
+
 def test_a_match_analysed_before_there_were_names_says_so(named):
     named.tabs.setCurrentWidget(named.stats)
     named.stats.view.setCurrentIndex(1)
@@ -1420,7 +1601,7 @@ def test_the_labels_are_drawn_at_the_boxes(app):
         picture.show_image(QImage(640, 360, QImage.Format.Format_RGB32), people=seen)
         pictures.append(picture.grab().toImage())
     assert pictures[0] != pictures[1] != pictures[2]
-    assert away(pictures[2], 92, 118, look.ACCENT) < 60 < away(pictures[1], 92, 118, look.ACCENT)
+    assert away(pictures[2], 92, 118, look.WARN) < 60 < away(pictures[1], 92, 118, look.WARN)
 
 
 def test_training_without_the_add_on_says_how_to_get_it(ready, monkeypatch):

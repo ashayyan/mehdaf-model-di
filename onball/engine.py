@@ -183,7 +183,7 @@ class _Scan:
         self.holder, self.near = [], []                # per image: the track at the ball or -1, and who is near it
         self.feet, self.keepers = [], []               # per image: lowest pixel of the one at the ball, tracks of keepers
         self.numbers = {}                              # track -> number of the player, used if the pitch is not seen
-        self.called = []                               # per image, if the pitch is seen: {track: label of the player}
+        self.called = []                               # per image, if there are names: {track: label of the player}
         self.running = {}                              # what each team ran, if the pitch is seen
         self.shown = self.squad = None                 # everybody in every image, and the players, if the pitch is seen
         self.wear = {}                                 # what each team wears, as from teams.shirts_of()
@@ -277,8 +277,9 @@ class _Scan:
             names, men = name(again, self.cameras, who)
             self.shown = Shown.of(again, who, self.cameras, names)
             self.squad = Squad.of(self.shown, men)
-            self.called = [dict(zip(ids.tolist(), self.squad.labels(i, called)))
-                           for i, ((ids, *_), called) in enumerate(zip(self.boxes, names))]
+            if men:                                    # else no pitch was recognised, and the numbers are all there is
+                self.called = [dict(zip(ids.tolist(), self.squad.labels(i, called)))
+                               for i, ((ids, *_), called) in enumerate(zip(self.boxes, names))]
         else:
             colours, chances = self.shirts, TeamModel().fit(self.shirts).all_chances(self.shirts)
             teams = np.where(chances.max(1) > SURE, chances.argmax(1), -1)

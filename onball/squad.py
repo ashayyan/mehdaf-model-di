@@ -20,6 +20,7 @@ ADDED = "minutes", "seen", "metres", "metres_seen", "off", "fast_runs", "sprints
 KEPT = {"team", "keeper", "half", "there", "sure", "label", "was"}
 ENOUGH_MIN, ENOUGH = 1.0, 0.2  # who was in view for less than so many minutes, or this part of his time, gets no kilometres
 LARGEST = 300                  # of his largest boxes, so many are looked at for a good view of him
+NEAR = 6                       # so many images around an action its player is looked for
 FREE = 0.1                     # no more than this part of him may be covered then
 
 
@@ -76,51 +77,90 @@ class Squad:
         return Squad(men, self.stamp)
 
     def with_names(self, given):
-        """The same with names that the user gave to actions: {(team, label): name}. Two who play at the same time are never one."""
+        """The same with names that the user gave to actions: {(team, label): name}. Two who play at the same time are never one:
+        a name that would do that is left out, and if none is left this is the same Squad."""
         squad = self
         for (team, label), name in given.items():
             now = [m["there"] for m in squad.men.values() if (m["team"], m["label"]) == (team, name)]
             his = [m["there"] for m in squad.men.values() if (m["team"], m["label"]) == (team, label)]
-            if not any(a < d and c < b for a, b in now for c, d in his):
+            if not any(_meet(a, b) for a in now for b in his):
                 squad = squad.named({(team, label)}, name)
         return squad
 
     def went_off(self, who, team, label, image):
         """He went off at that image of the film, and somebody came in for him. Returns the new Squad and the label of who came in.
+
+        Who went off does not come back: what had his name in a later half is that of the other one too.
         ValueError if he does not play then."""
-        man = next((i for i, m in self.men.items() if (m["team"], m["label"]) == (team, label)
-                    and m["there"][0] < image < m["there"][1]), None)
-        if man is None:
+        image = int(image)
+        his = {i: m["there"] for i, m in self.men.items() if (m["team"], m["label"]) == (team, label)}
+        man = next((i for i, (first, end) in his.items() if first < image < end), None)
+        later = [i for i, (first, _) in his.items() if first >= image]
+        if man is None and len(later) in (0, len(his)):
             raise ValueError("he does not play then")
-        _, men = went_off(np.zeros(0, int), np.zeros(0, int), self.men, man, int(image))
-        used, k = {m["label"] for m in men.values()}, sum(m["team"] == team for m in self.men.values()) + 1
+        used, k = {m["label"] for m in self.men.values()}, sum(m["team"] == team for m in self.men.values()) + 1
         while f"{team}-{k}" in used:
             k += 1
-        new = max(men)
-        men[new] = dict(men[new], label=f"{team}-{k}")
-        return Squad(_with_numbers(who, men), self.stamp), men[new]["label"]
+        men = dict(self.men)
+        if man is not None:
+            _, men = went_off(np.zeros(0, int), np.zeros(0, int), men, man, image)
+            later.append(max(men))
+        for i in later:
+            men[i] = dict(men[i], label=f"{team}-{k}")
+        return Squad(_with_numbers(who, men), self.stamp), f"{team}-{k}"
 
     def carry(self, who, old, before):
         """This squad of a new analysis with what the user said about an earlier one: `old`, or None, and `before`, its Shown.
 
-        If nothing is new, that is everything. Otherwise a player gets the name that most of his boxes had then, if the user gave it;
-        who went off when has to be told again."""
+        If nothing is new, that is everything. Otherwise a player gets the name that most of his boxes had then, if the user gave it
+        or made one of several players with it. If two at the same time would get it, only the one with more such boxes does.
+        Who went off when has to be told again."""
         if old is None:
             return self
         if old.stamp == self.stamp:
             return Squad(_with_numbers(who, old.men), self.stamp)
-        given = {i: m["label"] for i, m in old.men.items() if not automatic(m["label"])}
-        now, then = _marks(who), _marks(before)
-        order = np.argsort(then, kind="stable")
-        at = order[np.minimum(np.searchsorted(then[order], now), max(len(then) - 1, 0))] if len(then) else np.zeros(0, int)
-        same = np.flatnonzero(then[at] == now) if len(then) else at
-        was, names = _names(before, old.men)[at[same]], who.name[same]
-        men = dict(self.men)
-        for i in men:
-            found, votes = np.unique(was[(names == i) & (was >= 0)], return_counts=True)
-            if len(found) and int(found[votes.argmax()]) in given:
-                men[i] = dict(men[i], label=given[int(found[votes.argmax()])])
+        rows, at = _same_boxes(who, before)
+        was, names = _names(before, old.men)[at], who.name[rows]
+        votes = []
+        for i in self.men:
+            found, count = np.unique(was[(names == i) & (was >= 0)], return_counts=True)
+            if len(found):
+                votes.append((int(count.max()), i, old.men[int(found[count.argmax()])]))
+        all_labels = [(m["team"], m["label"]) for m in old.men.values()]
+        men, got = dict(self.men), {}                 # got: {(team, label) then: [men now]}
+        for _, i, then in sorted(votes, key=lambda vote: -vote[0]):
+            key = then["team"], then["label"]
+            if automatic(key[1]) and all_labels.count(key) < 2:
+                continue
+            others = got.setdefault(key, [])
+            if any(_meet(men[i]["there"], men[k]["there"]) for k in others):
+                continue
+            # A label of the app may be that of somebody else now, so these get the one that the first of them has.
+            label = men[others[0]]["label"] if others else men[i]["label"] if automatic(key[1]) else key[1]
+            men[i] = dict(men[i], label=label)
+            others.append(i)
         return Squad(men, self.stamp)
+
+    def now_called(self, who, old, before):
+        """A function that tells how this squad calls the player whom an earlier one, `old` with its Shown `before`, called `player`:
+        called(team, player, time_s) -> label, or None if that is not known."""
+        if old is None or before is None:
+            return lambda team, player, time_s: None
+        rows, at = _same_boxes(who, before)
+        now, names = dict(zip(at.tolist(), rows.tolist())), _names(before, old.men)
+
+        def called(team, player, time_s):
+            image = round(time_s * FPS)
+            his = [i for i, m in old.men.items() if (m["team"], m["label"]) == (team, player)]
+            for t in sorted(range(max(image - NEAR, 0), min(image + NEAR + 1, len(before), len(who))), key=lambda t: abs(t - image)):
+                for row in range(before.ends[t] - before.count[t], before.ends[t]):
+                    if names[row] in his and row in now:
+                        man = int(who.name[now[row]])
+                        label = self.labels(t, [man])[0]
+                        if label and any(m["team"] == team and m["was"] == man for m in self.men.values()):
+                            return label
+            return None
+        return called
 
     def relabel(self, events, carried):
         """Give events with the labels of this squad those that carry() made of it."""
@@ -179,8 +219,8 @@ class Squad:
 def told(row):
     """[(text, value)] of what rows() says of a player, as people read it. None: it is not known well enough."""
     km, share = row["metres"], row["seen"] / max(row["minutes"], 1e-9)
-    return [("minutes", round(row["minutes"])), ("km", None if km is None else round(km / 1000, 1)),
-            ("km may be off by", None if km is None else round(row["off"] / 1000, 1)),
+    return [("minutes", round(row["minutes"])), ("km", None if km is None else round(km / 1000, 2)),
+            ("km may be off by", None if km is None else round(row["off"] / 1000, 2)),
             ("km in 90 minutes", None if km is None else round(km / row["minutes"] * 90 / 1000, 1)),
             ("top km/h", round(row["top_speed"], 1)), ("fast runs seen", row["fast_runs"]), ("sprints seen", row["sprints"]),
             ("% of the time in view", round(100 * share))]
@@ -189,6 +229,22 @@ def told(row):
 def _stamp(who):
     """Tells whether a file of names belongs to this Shown."""
     return zlib.crc32(who.name.tobytes(), len(who))
+
+
+def _meet(a, b):
+    """Whether two times (first, end) have an image in common."""
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def _same_boxes(who, before):
+    """(rows of who, rows of before): the boxes that both have."""
+    now, then = _marks(who), _marks(before)
+    if not len(then):
+        return np.zeros(0, int), np.zeros(0, int)
+    order = np.argsort(then, kind="stable")
+    at = order[np.minimum(np.searchsorted(then[order], now), len(then) - 1)]
+    same = np.flatnonzero(then[at] == now)
+    return same, at[same]
 
 
 def _marks(who):

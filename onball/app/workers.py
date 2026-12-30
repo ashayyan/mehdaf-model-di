@@ -198,7 +198,7 @@ class Analyse(Work):
                          cancelled=lambda: self.stopping, cache=self.cache)
         # A run that ended early and got less far than an earlier one would throw away moments found then.
         waiting = [e["time_s"] for e in self.project.events(self.video, "candidate")]
-        named_s = len(Shown.load(self.who) or ()) / FPS          # reached_s is not known if the window was closed meanwhile
+        named_s = len(self._earlier()[1] or ()) / FPS            # reached_s is not known if the window was closed meanwhile
         keep = not (self.stopping or result.error) or result.done_s >= max([self.reached_s, named_s, *waiting])
         if keep:
             self.storing = True
@@ -206,39 +206,71 @@ class Analyse(Work):
             self._store_who(result)
         self.ready.emit(result, keep, team_colours(result.shirts))
 
+    def _earlier(self):
+        """(Squad, Shown) of the analysis before this one, or None for what is not known. If the last one could not be stored, that is
+        the one before it."""
+        found = None, None
+        for who, squad in ((self.who, self.squad), (_aside(self.who), _aside(self.squad))):
+            shown = Shown.load(who)
+            known = shown and Squad.load(squad, shown)
+            if known:
+                return known, shown
+            found = found if found[1] else (None, shown)
+        return found
+
     def _keep_names(self, result):
         """Store the moments, and give the players the names that the user gave them after an earlier analysis."""
         new = result.squad
-        if new:
-            before = Shown.load(self.who)
-            old = Squad.load(self.squad, before)
-            result.squad = new.carry(result.shown, old, before)
-            new.relabel(result.events, result.squad)
-            self.lost = bool(old and old.changed and not result.squad.changed)
-        given = self.project.add_events(self.video, result.events)
-        if new:
-            result.squad = result.squad.with_names(given)
+        if not new or not new.men:
+            self.project.add_events(self.video, result.events)
+            return
+        old, before = self._earlier()
+        squad = new.carry(result.shown, old, before)
+        new.relabel(result.events, squad)
+        self.lost = bool(old and old.changed and not squad.changed)
+
+        def fits(who, name):
+            nonlocal squad
+            named = squad.with_names({who: name})
+            fine, squad = named is not squad, named
+            return fine
+        same = old and old.stamp == new.stamp
+        self.project.add_events(self.video, result.events, fits, None if same else squad.now_called(result.shown, old, before))
+        result.squad = squad
 
     def _store_who(self, result):
-        """Store who is who. If that fails the moments stay; what an earlier analysis said goes in any case."""
-        kept = []
+        """Store who is who. If that fails the moments stay, and the names of the earlier analysis wait for the next one."""
+        files, failed = (self.who, self.squad), False
+        if Shown.load(self.who):                 # else the last one could not be stored, and what waits is all there is
+            for file in files:
+                _quietly(file.replace, _aside(file))
         try:
-            for what, file in ((result.shown, self.who), (result.squad, self.squad)):
+            for what, file in zip((result.shown, result.squad), files):
                 if what:
                     what.save(file)
-                    kept.append(file)
         except OSError as e:
+            failed = True
             problem = f"who is who could not be stored ({e.strerror or e}). Analyse again when there is room on the disk."
             result.error = f"{result.error}; {problem}" if result.error else problem
-        for file in {self.who, self.squad} - {*kept}:
-            try:
-                file.unlink(missing_ok=True)
-            except OSError:                      # in use
-                pass
+        for file in files:
+            _quietly(file.unlink if failed else _aside(file).unlink)
+
+
+def _aside(file):
+    """Where a file waits while its successor is stored."""
+    return file.with_name(f"{file.name}.before")
+
+
+def _quietly(change, *to):
+    """Change a file that may be missing or in use."""
+    try:
+        change(*to)
+    except OSError:
+        pass
 
 
 class WentOff(Work):
-    """Works out what a player ran until he went off, and what the one ran who came in for him."""
+    """Works out what a player ran before going off, and what the one ran who came in."""
     ready = Signal(object, str)                  # the new Squad, the label of who came in
 
     def __init__(self, squad, who, team, player, image):

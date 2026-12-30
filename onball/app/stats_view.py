@@ -1,7 +1,7 @@
 """Counts per team and per player, what they ran, and saving it all."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -35,9 +35,10 @@ PLAYER_COLUMNS = (
 RUNNING_COLUMNS = {"minutes": "Min-\nutes", "km": "km", "km may be off by": "may be\noff by", "km in 90 minutes": "km in\n90 min",
                    "top km/h": "Top\nkm/h", "fast runs seen": "Fast\nruns", "sprints seen": "Sprints",
                    "% of the time in view": "In view\n%"}
-RUNNING_TIP = ("What a player ran while nobody saw him is estimated from the others at that moment; \"may be off by\" says how much "
+RUNNING_TIP = ("What a player ran while out of view is estimated from the others at that moment; \"may be off by\" says how much "
                "that can matter.\nFast runs are above 20 km/h, sprints above 25 km/h, and only those in view are counted.\n"
                "No kilometres: goalkeepers and players who were hardly in view.")
+FAR = RUNNING_COLUMNS["km"], RUNNING_COLUMNS["km may be off by"]                # with two decimals
 BY_BALL, BY_KM = 0, 1            # the two tables of the players
 LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 FILES = {"counts": ("counts.csv", "Excel table (*.csv)"), "moments": ("moments.csv", "Excel table (*.csv)"),
@@ -70,8 +71,8 @@ def seconds(text):
 class _Number(QTableWidgetItem):
     """A number, or None if it is not known: that is less than any number."""
 
-    def __init__(self, value):
-        super().__init__("–" if value is None else str(value))
+    def __init__(self, value, decimals=None):
+        super().__init__("–" if value is None else str(value) if decimals is None else f"{value:.{decimals}f}")
         self.value = -1 if value is None else value
 
     def __lt__(self, other):
@@ -112,6 +113,7 @@ class StatsView(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.picked, self.marked = [], []        # the selected players: (name of the team, player), and with its letter
         self.events, self.names, self.folder = [], {"A": "Team A", "B": "Team B"}, Path.home()
         self.running, self.squad, self.now_s, self.why_none = {}, [], 0.0, ""
         self.which = QComboBox()
@@ -128,7 +130,7 @@ class StatsView(QWidget):
         self.view.addItems(["On the ball", "Running"])
         self.view.currentIndexChanged.connect(self._turn)
         self.off_button, self.find_button = QPushButton("Went off…"), QPushButton("Show in the video")
-        self.off_button.setToolTip("He was replaced or sent off. From that minute on it is another player, with a name of his own.")
+        self.off_button.setToolTip("Replaced or sent off. From that minute on it is another player, with another name.")
         self.off_button.clicked.connect(self._ask_minute)
         self.find_button.clicked.connect(lambda: self.find.emit(*self._letters()[0]))
         self.why = look.mark(QLabel(), soft=True)
@@ -224,6 +226,7 @@ class StatsView(QWidget):
     def _turn(self):
         """The other table of the players."""
         ran = self.view.currentIndex() == BY_KM
+        marked = self.marked
         titles = ["Player", "Team", *(RUNNING_COLUMNS.values() if ran else (c[0] for c in PLAYER_COLUMNS))]
         self.players.setRowCount(0)
         self.players.setColumnCount(len(titles))
@@ -237,6 +240,7 @@ class StatsView(QWidget):
         self.players.sortByColumn(3 if ran else 2, Qt.SortOrder.DescendingOrder)
         for button in (self.off_button, self.find_button):
             button.setVisible(ran)
+        self.marked = marked
         self.refresh()
 
     def _fill_players(self, players):
@@ -245,6 +249,8 @@ class StatsView(QWidget):
         self.why.setVisible(ran and not self.squad and bool(self.why_none))
         rows = [((row["team"], row["label"]), [value for _, value in told(row)]) for row in self.squad] if ran else \
             [(who, [_value(counts, action, key) for _, action, key in PLAYER_COLUMNS]) for who, counts in players.items()]
+        marked, letters = self.marked, {name: letter for letter, name in self.names.items()}
+        self.players.clearSelection()                # it would stay with the row, and so go over to somebody else
         self.players.setSortingEnabled(False)        # rows must not move while they are filled
         self.players.setRowCount(len(rows))
         for r, ((team, player), values) in enumerate(rows):
@@ -253,13 +259,21 @@ class StatsView(QWidget):
             self.players.setItem(r, 0, name)
             self.players.setItem(r, 1, _cell(team or "Not known"))
             for c, value in enumerate(values, 2):
-                self.players.setItem(r, c, _cell(value))
+                far = ran and self.players.horizontalHeaderItem(c).text() in FAR
+                self.players.setItem(r, c, _Number(value, 2) if far else _cell(value))
+                self.players.item(r, c).setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         self.players.setSortingEnabled(True)
+        for r in range(len(rows)):
+            team, player = self.players.item(r, 0).data(Qt.ItemDataRole.UserRole)
+            if (letters.get(team), player) in marked:
+                self.players.selectionModel().select(self.players.model().index(r, 0), QItemSelectionModel.SelectionFlag.Select
+                                                     | QItemSelectionModel.SelectionFlag.Rows)
 
     def _selected(self):
         found = [self.players.item(i.row(), 0).data(Qt.ItemDataRole.UserRole)
                  for i in self.players.selectionModel().selectedRows()]
         self.picked = [tuple(p) for p in found if p[1] is not None]      # "not known" is many people
+        self.marked = self._letters()
         self.name_button.setEnabled(bool(self.picked))
         for button in (self.off_button, self.find_button):
             button.setEnabled(len(self.picked) == 1)
@@ -285,7 +299,9 @@ class StatsView(QWidget):
     def _ask_name(self):
         name, fine = QInputDialog.getText(self, "Name", "Shirt number or name:", text=self.picked[0][1])
         if fine and name.strip():
-            self.rename.emit(self._letters(), name.strip())
+            players, name = self._letters(), name.strip()
+            self.marked = [(team, name) for team, _ in players]          # they stay selected
+            self.rename.emit(players, name)
 
     def _ask_file(self, kind):
         name, kinds = FILES[kind]

@@ -134,8 +134,9 @@ class Picture(QWidget):
                 found = bool(label) and team >= 0 and self.sought == ("AB"[team], label)
                 letter = letter if len(letter) <= LONGEST else f"{letter[:LONGEST - 1]}…"
                 wide = max(p.fontMetrics().horizontalAdvance(letter) + 4, 11)
-                tag = QRectF(x0 - 1 if wide == 11 else round((x0 + x1 - wide) / 2), y0 - 15, wide, 12)
-                p.fillRect(tag, QColor(look.ACCENT) if found else QColor(0, 0, 0, 190))
+                above = y0 - 15 if y0 >= 15 else y1 + 3           # below who stands at the upper edge of the picture
+                tag = QRectF(x0 - 1 if wide == 11 else round((x0 + x1 - wide) / 2), above, wide, 12)
+                p.fillRect(tag, QColor(look.WARN) if found else QColor(0, 0, 0, 190))
                 p.setPen(QColor(look.DARK) if found else pen)
                 p.drawText(tag, Qt.AlignmentFlag.AlignCenter, letter)
 
@@ -251,7 +252,7 @@ class MomentView(QWidget):
         place = QHBoxLayout()
         place.addWidget(self.slider, 1)
         place.addWidget(self.when)
-        self.when.setFixedWidth(260)             # the slider must not move with the length of the text
+        self.when.setFixedWidth(310)             # the slider must not move with the length of the text
         self.when.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -479,6 +480,6 @@ class MomentView(QWidget):
         text = f"{clock(self.time_s)} of {clock(self.last / FPS)}"
         if self.moment:
             away = (self.number - round(self.moment["time_s"] * FPS)) / FPS
-            if away:
+            if 0 < abs(away) < 60:               # farther it says nothing, and there is no room for it
                 text += f"  ({abs(away):.1f} s {'after' if away > 0 else 'before'} the moment)"
         return text

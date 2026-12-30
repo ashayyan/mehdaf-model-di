@@ -58,8 +58,13 @@ table does not show them. About 83 % of a player's boxes carry his name, so sing
 - Counts, players: a choice between **On the ball** and **Running**. Running shows minutes, km with its range, km in 90 minutes, top
   speed, fast runs, sprints, and for how much of his time he was in view.
 - **Show in the video** goes to a moment in which he is seen well. With Who is who on, the picture shows everybody's label.
-- **Went off…** asks for the minute of the video. From there on it is another player, with a label of his own.
-- Naming works as before, for several rows at once, and now also reaches the running numbers. It can be undone.
+- **Went off…** asks for the minute of the video. From there on it is another player, with another label. Nobody comes back: what had
+  that name in the second half is the new player's too.
+- Naming works as before, for several rows at once, and now also reaches the running numbers. Ctrl+Z takes it back, on this page
+  too. After a new analysis it can not be undone any more, because the old labels may be those of others then.
 - The Excel file of the counts gets the same numbers.
 - A new analysis keeps the names that the user gave: all that was said if nothing changed, else by the boxes. Who went off then has to
-  be told again, and the app says so.
+  be told again, and the app says so. If two at the same time would get one name, only the one with more of the old boxes does. A
+  checked action whose player only had a label gets the new label of the same box, or none.
+- If a new analysis can not be stored, the names wait beside it for the next one.
+- Where the pitch was never found there are no names. The actions then have the numbers of the first pass, as in version 1.
