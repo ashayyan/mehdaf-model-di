@@ -6,6 +6,7 @@ import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import pytest
@@ -74,6 +75,14 @@ def test_what_the_teams_ran_is_printed_and_written(monkeypatch, match, models, t
     assert "Team A ran: 9.9 km per player in 90 minutes, 31.4 top km/h held for a second, 12 fast runs seen" in (said := capsys.readouterr().out)
     assert "Team B ran: 31.4 top km/h" in said             # too little for a distance
     assert any(r["counted"] == "running: sprints seen" and r["total"] == "3" for r in rows(tmp_path / "o" / "counts.csv"))
+
+
+def test_what_the_players_ran_is_written(monkeypatch, match, models, tmp_path):
+    row = dict(team="A", label="A-1", keeper=False, minutes=45.0, seen=20.0, metres=5000.0, metres_seen=2500.0, off=400.0,
+               top_speed=29.0, fast_runs=7, sprints=2)
+    stub(monkeypatch, found(squad=SimpleNamespace(rows=lambda: [row])))
+    assert main(["analyse", str(match), "--out", str(tmp_path / "o"), "--models", str(models)]) == 0
+    assert any((r["player"], r["counted"], r["total"]) == ("A-1", "running: km", "5.0") for r in rows(tmp_path / "o" / "counts.csv"))
 
 
 def test_missing_video_exits_2_with_the_path(tmp_path, models, capsys):

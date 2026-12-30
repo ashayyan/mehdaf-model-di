@@ -8,7 +8,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 
-from onball.schema import FIELDS, FPS, new_event
+from onball.schema import FIELDS, FPS, automatic, new_event
 
 STATUSES = ("candidate", "confirmed", "rejected")
 SAME_S = 0.5                     # same action within this time: the same event
@@ -139,7 +139,8 @@ class Project:
 
         A proposal for a moment the user already answered, or in seconds where the user saw everything, is dropped.
         One that matches an old candidate keeps its id. Names that the user gave to players go over to the new events.
-        An answered moment gets the place and the keeper's role if it has none yet, and is otherwise left as it is.
+        An answered moment gets the place and the keeper's role if it has none yet, and a new label if its player has only that of
+        an earlier analysis. It is otherwise left as it is. Returns {(team, player): name} of the names that went over.
         """
         events = [_checked(e) for e in events]
         with self._lock, self._db:
@@ -152,12 +153,12 @@ class Project:
                     (video_id,)):
                 (old if status == "candidate" else kept).add(i)
                 now = json.loads(body)
-                if by_user:
+                if by_user and not automatic(now["player"]):
                     named[i] = now["player"]
                 for kind, t in {(now["type"], now["time_s"]), tuple(proposed)}:
                     if kind:
                         places.setdefault((kind, t // SAME_S), []).append((t, i))
-            new, unnamed = [], old - set(named)
+            new, unnamed, gave = [], old - set(named), {}
             for e in events:
                 kind, time_s = e["type"], e["time_s"]
                 slot = time_s // SAME_S
@@ -177,6 +178,8 @@ class Project:
                 votes = names.get((e["team"], e["player"]), {})      # one stray moment must not rename a player
                 name = max(votes, key=lambda n: (votes[n], n is not None), default=None)
                 by_user = match in named or name is not None
+                if name is not None:
+                    gave[e["team"], e["player"]] = name
                 if by_user:
                     e = dict(e, player=named.get(match, name))
                 row = by_user, e["type"], e["time_s"], _body(e)
@@ -187,6 +190,7 @@ class Project:
                     self._db.execute("INSERT INTO event (video_id, status, named, model_type, model_time_s, body) "
                                      "VALUES (?, 'candidate', ?, ?, ?, ?)", (video_id, *row))
             self._db.executemany("DELETE FROM event WHERE id=?", [(i,) for i in old])
+            return gave
 
     def _complete(self, event_id, found):
         """Give an answered event what only a newer analysis knows. A role belongs to one man, so the team must be the same."""
@@ -195,6 +199,8 @@ class Project:
             body.update(x_m=found["x_m"], y_m=found["y_m"])
         if body.get("role") is None and body.get("team") == found["team"]:
             body["role"] = found["role"]
+        if automatic(body.get("player")) and found["player"] and body.get("team") == found["team"]:
+            body["player"] = found["player"]
         self._db.execute("UPDATE event SET body=? WHERE id=?", (_body(body), event_id))
 
     def save_label(self, event_id, video_id, event):

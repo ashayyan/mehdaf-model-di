@@ -11,6 +11,7 @@ from .workers import Clip
 
 COUNT = 12                       # pictures in the strip
 SPANS = 3, 5                     # seconds it covers
+LONGEST = 12                     # letters of a name that are drawn at a box
 
 
 def steps(span):
@@ -40,6 +41,7 @@ class Picture(QWidget):
         super().__init__()
         self.image = self.ball = self.player = self.mark = self.people = None
         self.colour, self.colours, self.text = look.ACCENT, {}, ""
+        self.sought = None                       # (team, label) of a player who is looked for
         self.setMinimumSize(480, 200)
         self.setToolTip("Circle: the ball. Thick box: the player nearest to it. Thin boxes: see the button Who is who.\n"
                         "Is the ball somewhere else? Click on it, and the training learns to find it.\n"
@@ -107,9 +109,10 @@ class Picture(QWidget):
         font.setPixelSize(10)
         font.setBold(True)
         p.setFont(font)
-        people = zip(self.people.boxes * scale, self.people.roles, self.people.teams)
+        labels = self.people.labels or [""] * len(self.people.roles)
+        people = zip(self.people.boxes * scale, self.people.roles, self.people.teams, labels)
         order = ("outside", "player", "keeper", "referee").index                   # the last ones on top, with their letter
-        for (x0, y0, x1, y1), role, team in sorted(people, key=lambda one: order(one[1])):
+        for (x0, y0, x1, y1), role, team, label in sorted(people, key=lambda one: order(one[1])):
             colour = look.of_whom(role, team, self.colours)
             edge = look.edge(colour)
             wide, more, apart = (1.2, 1.4, 3) if role == "outside" else (1.5, 2, 3)
@@ -125,10 +128,15 @@ class Picture(QWidget):
             for ink in (QPen(around, wide + more), pen):
                 p.setPen(ink)
                 p.drawRects(boxes)
-            letter = "R" if role == "referee" else "AB"[team] if team >= 0 and not self.colours.get("AB"[team]) else ""
+            letter = "R" if role == "referee" else label if label else \
+                "AB"[team] if team >= 0 and not self.colours.get("AB"[team]) else ""
             if letter:
-                tag = QRectF(x0 - 1, y0 - 15, 11, 12)
-                p.fillRect(tag, QColor(0, 0, 0, 190))
+                found = bool(label) and team >= 0 and self.sought == ("AB"[team], label)
+                letter = letter if len(letter) <= LONGEST else f"{letter[:LONGEST - 1]}…"
+                wide = max(p.fontMetrics().horizontalAdvance(letter) + 4, 11)
+                tag = QRectF(x0 - 1 if wide == 11 else round((x0 + x1 - wide) / 2), y0 - 15, wide, 12)
+                p.fillRect(tag, QColor(look.ACCENT) if found else QColor(0, 0, 0, 190))
+                p.setPen(QColor(look.DARK) if found else pen)
                 p.drawText(tag, Qt.AlignmentFlag.AlignCenter, letter)
 
     @staticmethod
@@ -208,6 +216,7 @@ class MomentView(QWidget):
         self.pictures = self.clip = self.moment = self.after = self.sharp = None
         self.index, self.span, self.last, self.jump_to_end = 0, SPANS[0], 0, False
         self.who, self.why, self.wanted = None, "", True      # who is who: a Shown, or why there is none; whether to show it
+        self.squad = self.sought = None          # the players by name: a Squad; (team, label) of the one to be shown
         self.placed = False                      # whether the pitch is known anywhere in this match
         self.picture, self.strip = Picture(), Strip()
         self.when = look.mark(QLabel(), soft=True)
@@ -221,7 +230,8 @@ class MomentView(QWidget):
         self.who_button.setCheckable(True)
         self.who_button.setToolTip("Everybody that the app sees, and what it takes them for.\n"
                                    "Box in the colour of the shirt: a player. Double box: a goalkeeper. Yellow with R: a referee.\n"
-                                   "White and dashed: a player whose team is not known. Grey: somebody beside the pitch.")
+                                   "White and dashed: a player whose team is not known. Grey: somebody beside the pitch.\n"
+                                   "A-7: the name of a player in the table under Counts, where you can change it.")
         self.line = look.mark(QLabel(), soft=True)
         self.line.setWordWrap(True)
         self.line.setFixedHeight(34)             # two lines: the picture must not jump with the length of the text
@@ -294,9 +304,9 @@ class MomentView(QWidget):
             pictures.sharpened.connect(self._sharpened)
         self._show()
 
-    def set_who(self, who, why=""):
-        """who: a shown.Shown of this video, or None and why there is none."""
-        self.who, self.why = who, why
+    def set_who(self, who, why="", squad=None):
+        """who: a shown.Shown of this video, or None and why there is none; squad: its players by name, if they are known."""
+        self.who, self.why, self.squad = who, why, squad
         self.placed = who is not None and bool(who.pitch.any())
         self.who_button.setEnabled(who is not None)
         self.who_button.setChecked(who is not None and self.wanted)
@@ -310,8 +320,15 @@ class MomentView(QWidget):
     def resizeEvent(self, _):
         self.strip.setFixedHeight(min(max(self.height() // 5, 150), 280))
 
+    def show_player(self, team, label, number):
+        """Go to a picture in which this player is seen, and mark him."""
+        self.who_button.setChecked(True)
+        self.sought = team, label
+        self.go(number)
+
     def show_moment(self, moment, after=None):
         """Go to an event. The one after it is read ahead. None keeps the place and shows no marks."""
+        self.sought = None
         self.moment, self.after = moment, after
         if moment:
             self.back()
@@ -437,6 +454,9 @@ class MomentView(QWidget):
         first = self.index == 0
         self.picture.say("No picture: the video ends here, or cannot be read here." if clip.done else "Loading")
         people = self.who.at(self.number) if self.who_button.isChecked() and (image is not None or not clip.done) else None
+        if people and self.squad:
+            people.labels = self.squad.labels(self.number, people.names)
+        self.picture.sought = self.sought
         self.picture.show_image(image, clip.ball if first else None, clip.player if first else None,
                                 self.marks.get(self.number), people)
         self._tell_who(people)

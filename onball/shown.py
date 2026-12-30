@@ -23,6 +23,7 @@ class Seen:
     places: np.ndarray         # (k, 2) metres from the centre spot, NaN if not known
     pitch: bool                # whether the pitch is known here
     names: list = field(default_factory=list)              # of each player as from names.name(), -1 for nobody
+    labels: list = field(default_factory=list)             # what the players are called, "" for nobody; see squad.Squad
 
 
 class Shown:

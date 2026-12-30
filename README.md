@@ -191,8 +191,8 @@ fastest one that gives the right numbers.
 5. The small **map** under the list shows where on the pitch the moments happened, in the colours of the teams and with the
    far side on top. Click a moment to go to it. Where the ball or the pitch was not found, the app says
    that the place is not known.
-6. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses. Two
-   numbers that are the same player can be joined there.
+6. **Counts** shows the table for each team and player, and saves it for Excel, with the separators that your Windows uses.
+   Above the players you choose between what they did **on the ball** and their **running**. See below.
 7. **Training**, see below.
 
 Pass lengths: short is under 15 m, medium 15 to 30 m, long 30 m or more. A pass worked when a teammate touches the ball
@@ -212,9 +212,29 @@ sprints (with 1 second over 25). For a match that an earlier version analysed, p
   which had no part in choosing the method, 3% fewer fast runs and 20% fewer sprints. When several men sprint side by side,
   some of it is lost. For this the place of the camera was measured by hand, not found by the app.
 - Both were filmed with cameras that see the whole pitch. With a camera that follows the ball, expect less.
-- There are no numbers for single players yet, because one player can have several names in a match.
 
 ![Counts](docs/images/app-counts.png)
+
+**What each player ran** is under **Running**: minutes, kilometres and by how much they may be off, kilometres in 90 minutes, top
+speed, fast runs and sprints, and for how much of the time the player was in view. The app gives everybody a name such as `A-7`. It
+cannot read shirt numbers, so three things are yours:
+
+1. Select a player and press **Show in the video**: the app goes to a moment where the player is seen well, with the name in orange.
+   Then press **Name the selected player**.
+2. A player has another name in each half. Give both the same name, and they become one line for the whole match.
+3. If somebody was replaced or sent off, select the player, press **Went off** and enter the minute of the video. From there on it is
+   another player with a new name. If that was wrong, press Ctrl+Z, or give both the same name.
+
+How good this is, tested once on two matches that had no part in making it (80 players, 25 minutes of each half, with those who went
+off told to the app):
+
+- Kilometres are 4.2% off on average, and 74 of 80 players are within 10%. If one gave everybody the same pace, it would be 7.5%.
+  In one of the four halves it was 7.6%, and all too low.
+- What a player ran while the camera looked elsewhere is an estimate, from the pace of the others at that moment. That is about half
+  of the time, with a camera that follows the ball.
+- Goalkeepers are in view too seldom for kilometres, so there is a dash. So there is for players who were hardly in view.
+- Fast runs and sprints are only those that were in view, so they are fewer than in reality.
+- About 5 of 6 times that the app sees a player it gives the right name, so a single action can be on the wrong player.
 
 ### Without the app
 
@@ -222,7 +242,7 @@ sprints (with 1 second over 25). For a match that an earlier version analysed, p
 onball analyse match.mp4 --out results\match1
 ```
 
-This writes `counts.csv` (with what the teams ran), `events.csv` and `events.json`. Give every video its own folder. In `events.csv`, `metres along`
+This writes `counts.csv` (with what the teams and players ran), `events.csv` and `events.json`. Give every video its own folder. In `events.csv`, `metres along`
 and `metres across` count from the centre spot, to the right and away from the camera; they are empty where the ball
 or the pitch was not found.
 
@@ -258,8 +278,8 @@ keep.
 
 - One steady main camera that follows play from one place suits it best. Replays and close-ups are not recognised as
   such and can add actions that did not happen.
-- Players are followed while the camera sees them. After a cut, or when they leave the picture, the same player can get a
-  new number. Teams are more reliable than players.
+- Teams are more reliable than players: two players of one team can be taken for each other when they cross or come back into the
+  picture. Where the pitch is not found, a player gets a new number after a cut or after leaving the picture.
 - Teams are told apart by shirt colour. If the two kits look alike in the video, the team stays open.
 - A length, a result or a start that is less than 60% sure is left open. An action that is less than 60% sure gets a `?`
   in the list, but it is counted until you reject it. **Counts** can also show only the moments that you checked.
@@ -276,7 +296,8 @@ video, 12.5 pictures a second
   -> timeline  several seconds before and after: what happened, when, how far, did it work
   -> closer    twice a second a sharp look at each person: player, referee or from beside the pitch
   -> team by the clothes; keepers, referees and people beside the pitch by where they stand too; player by following
-  -> counts
+  -> once all is seen: everybody is followed again, and gets one name for each half
+  -> counts and running
 ```
 
 Four small networks do the work. They are plain ONNX files and run through DirectML, CUDA or on the processor. The

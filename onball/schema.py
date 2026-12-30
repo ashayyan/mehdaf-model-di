@@ -1,5 +1,7 @@
 """The questions every event answers, the allowed answers, and the definitions behind them."""
 
+import re
+
 FPS = 12.5                       # images analysed per second
 FRAME_W, FRAME_H = 640, 360      # working image
 CROP = 128                       # sharp square around the ball
@@ -25,6 +27,11 @@ FIELDS = dict(id=None, type=None, time_s=None, end_s=None, team=None, player=Non
               y_m=None, role=None, probs=None, source="user")
 _OPTIONS = {"type": ACTIONS, "length": LENGTHS, "outcome": OUTCOMES, "setpiece": RESTARTS, "role": ROLES,
             "source": ("model", "user", "sim")}
+
+
+def automatic(player):
+    """Whether the app gave this name to a player: "A-7". Another analysis may give it to somebody else."""
+    return bool(player and re.fullmatch(r"[AB]-\d+", player))
 
 
 def length_label(metres):

@@ -1,6 +1,7 @@
 """Video in, events out."""
 import json
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -10,8 +11,10 @@ import cv2
 import numpy as np
 
 from .closer import LOOK_EVERY, CloserLook, size_for
+from .follow import follow
 from .ground import LOOKS, learn
 from .locate import BallPath, crops, decode
+from .names import name
 from .people import Known, people
 from .pitch import PitchPath
 from .running import running
@@ -20,6 +23,7 @@ from .schema import (CROP, FPS, FRAME_H, FRAME_W, HAS_LENGTH, HAS_RESTART, HAS_S
                      OVER_H, OVER_W, RESTARTS, new_event)
 from .shown import PLACE_SURE, Shown, on_pitch, write_whole
 from .spot import pick
+from .squad import Squad
 from .teams import SURE, TeamModel, distinct, shirts_of
 from .tracks import Tracker, is_cut, small
 from .video import VideoReader
@@ -45,6 +49,7 @@ class Analysis:
     pitch: tuple | None = None # length and width in metres, None if it was never seen
     running: dict = field(default_factory=dict)    # what each team ran, as from running.running()
     shown: Shown | None = None # everybody in every image, None if the finder does not see the pitch
+    squad: Squad | None = None # the players by name and what each of them ran; as `shown`
     shirts: dict = field(default_factory=dict)     # Lab colour of the shirts of each team whose players were seen clearly
 
 
@@ -52,7 +57,7 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
     """Find the events of a video.
 
     device is a name, or a dict such as Analysis.devices with one for each network.
-    on_progress(done_s, duration_s) is called often. When cancelled() turns true, or the video breaks off, the events
+    on_progress(done_s, duration_s) is called often, with the same number twice when all is read. When cancelled() turns true, or the video breaks off, the events
     up to there are returned. cache is the .npz file to write for training: features, ball, version. A run that
     was cancelled or broke off does not replace a cache that reaches further.
     """
@@ -83,6 +88,8 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
             if on_progress:
                 on_progress(scan.seen / FPS, video.duration_s)
         pictures.close()
+        if on_progress:                            # everything is read; what comes now takes a few minutes for a whole match
+            on_progress(scan.seen / FPS, scan.seen / FPS)
         scan.finish()
         result = Analysis(done_s=scan.seen / FPS, error=video.error, device=locator.device,
                           devices={"locator": locator.device, "encoder": encoder.device, "temporal": temporal.device})
@@ -90,7 +97,7 @@ def analyse(path, models_dir, device="auto", on_progress=None, cancelled=None, c
         result.events = _events(_answers(temporal, scan.features, scan.ball, meta["temperature"]), scan, meta)
         sizes = [c.size for c in scan.cameras if c is not None and c.sure >= PLACE_SURE]
         result.pitch = tuple(np.median(sizes, 0).round(1).tolist()) if sizes else None
-        result.running, result.shown, result.shirts = scan.running, scan.shown, scan.wear
+        result.running, result.shown, result.squad, result.shirts = scan.running, scan.shown, scan.squad, scan.wear
     before = _length(Path(cache)) if cache else 0
     # a file that always breaks off at the same place must still get a cache from a new version
     if cache and not (stopped and scan.seen <= before or result.error and scan.seen < before):
@@ -175,9 +182,10 @@ class _Scan:
                                                        # then with a CloserLook what that saw, NaN where it did not look
         self.holder, self.near = [], []                # per image: the track at the ball or -1, and who is near it
         self.feet, self.keepers = [], []               # per image: lowest pixel of the one at the ball, tracks of keepers
-        self.numbers = {}                              # track -> number of the player
+        self.numbers = {}                              # track -> number of the player, used if the pitch is not seen
+        self.called = []                               # per image, if the pitch is seen: {track: label of the player}
         self.running = {}                              # what each team ran, if the pitch is seen
-        self.shown = None                              # everybody in every image, if the pitch is seen
+        self.shown = self.squad = None                 # everybody in every image, and the players, if the pitch is seen
         self.wear = {}                                 # what each team wears, as from teams.shirts_of()
         self.shirts = [np.zeros((0, 3))]               # None if `near` has the chances of both teams, not shirt colours
 
@@ -237,8 +245,14 @@ class _Scan:
         del self.waiting[:len(path)]
 
     def _meet(self):
-        """Who is at the ball in every image, and who is near it."""
-        who = people(self.boxes, self.cameras) if self.pitch else [None] * self.seen
+        """Who is at the ball in every image, and who is near it.
+
+        With a pitch everybody is followed once more, now that all is known; that tells better who is who, and what each one ran.
+        Who acts was learned with the numbers of the first time, so there these stay."""
+        who = [None] * self.seen
+        if self.pitch:
+            again = [(ids, *rest) for ids, (_, *rest) in zip(follow(self.boxes, self.cameras), self.boxes)]
+            who = people(again, self.cameras)
         for (ids, boxes, colours, *_), known, (x, y, _, valid) in zip(self.boxes, who, self.ball):
             if valid and len(boxes):                   # numbered by who comes to the ball first, whoever it is, so that another
                 away = distances((x, y), boxes)[0]     # action model, or a run that goes further, gives the same names
@@ -259,8 +273,12 @@ class _Scan:
             self.shirts = None
             colours = np.concatenate([distinct(looks)[:, :3] for _, _, looks, *_ in self.boxes[::SAMPLE_EVERY]])
             teams = np.concatenate([np.where(roles == "player", teams, -1) for roles, teams, _ in who[::SAMPLE_EVERY]])
-            self.running = running(self.boxes, self.cameras, who)
-            self.shown = Shown.of(self.boxes, who, self.cameras)
+            self.running = running(again, self.cameras, who)
+            names, men = name(again, self.cameras, who)
+            self.shown = Shown.of(again, who, self.cameras, names)
+            self.squad = Squad.of(self.shown, men)
+            self.called = [dict(zip(ids.tolist(), self.squad.labels(i, called)))
+                           for i, ((ids, *_), called) in enumerate(zip(self.boxes, names))]
         else:
             colours, chances = self.shirts, TeamModel().fit(self.shirts).all_chances(self.shirts)
             teams = np.where(chances.max(1) > SURE, chances.argmax(1), -1)
@@ -309,7 +327,7 @@ def _events(answers, scan, meta):
 
     A restart of None with a high probability means open play.
     """
-    numbers, events = scan.numbers, []
+    events = []
     for frame, time_s, action, prob in pick(answers["action"], answers["offset"], meta["thresholds"]):
         found, probs = {}, {"type": prob}
 
@@ -336,11 +354,20 @@ def _events(answers, scan, meta):
     for e, (team, track, sure) in zip(events, who_acts(acts, scan.near, team_model(scan.shirts), rules)):
         e["team"], e["probs"]["team"] = team, sure
         if track is not None:
-            e["player"] = f"{team}-{numbers[track]}"
             contact = round(e["time_s"] * FPS)
+            e["player"] = _player(scan, team, track, contact)
             if any(track in k for k in scan.keepers[max(contact - 2, 0):contact + 3]):
                 e["role"] = "keeper"
     return events
+
+
+def _player(scan, team, track, contact):
+    """What the player with this track is called around the contact. None if he has no name, or one of the other team."""
+    if not scan.called:
+        return f"{team}-{scan.numbers[track]}"
+    found = Counter(now.get(track, "") for now in scan.called[max(contact - 6, 0):contact + 7])
+    found = {label: n for label, n in found.items() if label.startswith(f"{team}-")}
+    return max(found, key=found.get) if found else None
 
 
 def team_model(shirts):

@@ -11,6 +11,7 @@ The packaged app contains these. Their own licence texts are in the folders endi
 | FFmpeg, inside PyAV and OpenCV | decoding video | LGPL-2.1 or later (`LGPL-2.1.txt`) |
 | OpenCV | image work | Apache-2.0 |
 | NumPy | numbers | BSD |
+| SciPy, with OpenBLAS and parts of the GCC runtime inside | working out who is who | BSD; the rest is in its `LICENSE.txt` |
 | ONNX Runtime | runs the networks | MIT |
 | DirectML, inside ONNX Runtime for Windows | runs them on a graphics card | Microsoft's licence, in `ThirdPartyNotices.txt` |
 | MobileNetV3 weights from timm | starting point of the image networks | Apache-2.0 (`Apache-2.0.txt`) |

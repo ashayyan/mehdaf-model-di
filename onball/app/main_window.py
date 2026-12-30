@@ -17,6 +17,7 @@ from onball.export import clock
 from onball.project import SAME_S, Project, confidence
 from onball.schema import FPS, new_event
 from onball.shown import Shown
+from onball.squad import Squad
 
 from . import look
 from .label_panel import LabelPanel
@@ -24,7 +25,7 @@ from .pitch_map import PitchMap
 from .stats_view import StatsView, table
 from .strip import MomentView
 from .train_view import TrainView
-from .workers import PROJECT, Analyse, Pictures, Train, missing_models, models_folder
+from .workers import PROJECT, Analyse, Pictures, Train, WentOff, missing_models, models_folder
 
 VIDEOS = "Videos (*.mp4 *.mkv *.mov *.avi *.ts *.m2ts *.mts *.webm *.flv *.wmv *.m4v *.mpg);;All files (*)"
 # What the list shows: text, status of the events, least sure first.
@@ -47,7 +48,8 @@ class MainWindow(QMainWindow):
         chosen = None if models else self.settings.value("models")
         self.models = Path(chosen) if chosen and not missing_models(chosen) else self.original_models
         self.video = self.path = self.pictures = self.work = self.current = self.moved = None
-        self.undos = []                          # (video, event to show again, how many changes it was)
+        self.squad = None                        # the players of the open match by name
+        self.undos = []                          # (video, event to show again, how many changes it was, the players before or None)
         self.names = {"A": "Team A", "B": "Team B"}
         self.colours = {"A": None, "B": None}
         self.setWindowTitle("OnBall")
@@ -183,6 +185,8 @@ class MainWindow(QMainWindow):
         self.stats, self.training = StatsView(), TrainView()
         self.stats.rename.connect(self.rename_players)
         self.stats.problem.connect(self.tell)
+        self.stats.went_off.connect(self.player_went_off)
+        self.stats.find.connect(self.show_player)
         self.training.start.connect(lambda: self.start_training())
         self.training.start_full.connect(lambda: self.start_training(full=True))
         self.training.use_new.connect(lambda: self._use_models(self.trained))
@@ -362,7 +366,7 @@ class MainWindow(QMainWindow):
         gone = self.project.set_video_path(video, path)
         if gone is not None:
             self.settings.remove(f"video{gone}")
-            for file in (self._cache(gone), self._who_file(gone)):
+            for file in (self._cache(gone), self._who_file(gone), self._squad_file(gone)):
                 try:
                     file.unlink(missing_ok=True)
                 except OSError:                  # in use; nothing will read it again
@@ -405,7 +409,10 @@ class MainWindow(QMainWindow):
             "After the analysis you see here who is who." if busy or not self._kept("reached_s") else \
             "The version that analysed this match cannot tell who is who." if self._kept("who") == "cannot" else \
             "Press Analyse again to see who is who."
-        self.view.set_who(None if self.video is None else Shown.load(self._who_file(self.video)), why)
+        who = None if self.video is None else Shown.load(self._who_file(self.video))
+        self.squad = who and Squad.load(self._squad_file(self.video), who)
+        self.view.set_who(who, why, self.squad)
+        self._refresh_tab()
 
     def _kept(self, name):
         return self.settings.value(f"video{self.video}/{name}")
@@ -626,7 +633,7 @@ class MainWindow(QMainWindow):
         added = self.panel.draft
         fine = self._change(change)
         if done:
-            self.undos.append((self.video, done[-1], len(done)))
+            self.undos.append((self.video, done[-1], len(done), None))
         if not fine:
             self.reload(quiet=True)
         elif added:
@@ -650,7 +657,7 @@ class MainWindow(QMainWindow):
             done.append(1)
         fine = self._change(change)
         if done:
-            self.undos.append((self.video, event["id"], len(done)))
+            self.undos.append((self.video, event["id"], len(done), None))
         if fine:
             self._go_on(event["id"], "rejected")
 
@@ -716,11 +723,19 @@ class MainWindow(QMainWindow):
         if not self.undos:
             self.tell("There is nothing to undo.")
             return
-        video, event_id, count = self.undos.pop()
+        if self.undos[-1][3] and self._late():
+            return
+        video, event_id, count, squad = self.undos.pop()
         done = []
-        fine = self._change(lambda: [done.append(self.project.undo()) for _ in range(count)])
+
+        def change():
+            if squad:
+                self._keep_squad(squad)
+            for _ in range(count):
+                done.append(self.project.undo())
+        fine = self._change(change)
         if not fine:
-            self.undos.append((video, event_id, count - len(done)))
+            self.undos.append((video, event_id, count - len(done), squad))
         else:
             self.panel.touched = False
             self.banner_box.hide()
@@ -731,12 +746,64 @@ class MainWindow(QMainWindow):
         """Give all these (team, player) the same name in this match."""
         same = [e["id"] for e in self.project.events(self.video)
                 if (e["team"], e["player"]) in players and e["status"] != "rejected"]
-        done = []
-        self._change(lambda: [done.append(self.project.set_player(i, name)) for i in same])
-        if done:                                 # some may be stored even if the disk filled up on the way
-            self.undos.append((self.video, None, len(done)))
+        if self._late():
+            return
+        self._rename(self.squad and self.squad.named(players, name), {i: name for i in same})
+        for team in {team for team, _ in players} if self.squad else ():
+            if self.squad.twice(team, name):
+                self.tell(f"Two players of {self.names[team]} who play at the same time are both called {name} now. "
+                          f"Press Ctrl+Z if this was a mistake.")
+
+    def _rename(self, squad, given):
+        """Store a new Squad, and names for actions: {event id: name}. One undo takes back both."""
+        before, done = self.squad, []
+        self.banner_box.hide()
+
+        def change():
+            if squad:
+                self._keep_squad(squad)
+            for i, name in given.items():
+                done.append(self.project.set_player(i, name))
+        self._change(change)
+        if done or self.squad is not before:     # some may be stored even if the disk filled up on the way
+            self.undos.append((self.video, None, len(done), before if self.squad is not before else None))
             self.reload()
             self._refresh_tab()
+
+    def _keep_squad(self, squad):
+        squad.save(self._squad_file(self.video))
+        self.squad = self.view.squad = squad
+
+    def _late(self):
+        """True, with a message, while a new analysis is being stored: it has already read what the user said."""
+        late = isinstance(self.work, Analyse) and self.work.video == self.video and self.work.storing
+        if late:
+            self.tell("The analysis has just finished and is being stored. Try this again in a moment.")
+        return late
+
+    def player_went_off(self, team, player, second):
+        """This player went off then. From there on it is another one, with a name of his own."""
+        if self.work:
+            self.tell("Wait until the work below is done, or stop it.")
+            return
+        work = WentOff(self.squad, self.view.who, team, player, second * FPS)
+        work.ready.connect(lambda squad, new: self._went_off(squad, team, player, second, new))
+        self._start(work, "Working out what the two players ran")
+
+    def _went_off(self, squad, team, player, second, new):
+        if not self.work or self.work.stopping or self.work.squad is not self.squad:      # another match, or another name meanwhile
+            return
+        end = next(m["there"][1] for m in squad.men.values() if (m["team"], m["label"]) == (team, new)) / FPS
+        self._rename(squad, {e["id"]: new for e in self.project.events(self.video) if (e["team"], e["player"]) == (team, player)
+                             and second <= e["time_s"] < end and e["status"] != "rejected"})
+        self.tell(f"{player} went off at {clock(second)[:-2]}. Who came in for him is called {new} until you name him.")
+
+    def show_player(self, team, player):
+        """Show this player where he is seen well."""
+        number = self.squad and self.squad.best_view(self.view.who, team, player)
+        if number is not None and not self._unsaved(lambda: self.show_player(team, player)):
+            self.tabs.setCurrentWidget(self.check)
+            self.view.show_player(team, player, number)
 
     # The other tabs
 
@@ -744,7 +811,10 @@ class MainWindow(QMainWindow):
         if self.tabs.currentWidget() is self.stats:
             events = [e for e in self.project.events(self.video) if e["status"] != "rejected"] if self.video else []
             running = json.loads(self._kept("running") or "{}")
-            self.stats.show_events(events, self.names, self.path.parent if self.path else Path.home(), running)
+            why = self.view.why if self.view.who is None else \
+                "The version that analysed this match does not know the single players. Press Analyse again to see what each one ran."
+            self.stats.show_events(events, self.names, self.path.parent if self.path else Path.home(), running,
+                                   self.squad.rows() if self.squad else [], why, self.view.time_s if self.view.clip else 0.0)
         elif self.tabs.currentWidget() is self.training:
             videos = [v["id"] for v in self.project.videos()]
             answers = [len(self.project.events(v, "confirmed")) for v in videos]
@@ -771,6 +841,10 @@ class MainWindow(QMainWindow):
     def _who_file(self, video):
         """Where who is who of a match is kept: see onball.shown."""
         return self._cache(video).with_suffix(".who.npz")
+
+    def _squad_file(self, video):
+        """Where the players of a match are kept: see onball.squad."""
+        return self._cache(video).with_suffix(".who.json")
 
     def _device(self):
         """The device to use, and the note under which an automatic choice is remembered.
@@ -813,6 +887,7 @@ class MainWindow(QMainWindow):
             if result.pitch:
                 self._keep("pitch", json.dumps(result.pitch), video)
             self._keep("running", json.dumps(result.running), video)
+            self.undos = [(v, e, n, None) for v, e, n, squad in self.undos if v != video or n]       # the players are new
             self._keep("who", "cannot" if result.shown is None and result.done_s else "", video)
             for team, colour in colours.items():
                 self._keep(f"{team}/colour", colour, video)
@@ -832,6 +907,8 @@ class MainWindow(QMainWindow):
             news.append("No moments were found in this video. You can add actions yourself with the Insert key.")
         elif result.error:
             news.append(f"The moments up to {clock(result.done_s)} are in the list.")
+        if stored and self.work.lost:
+            news.append("This analysis differs from the one before, so please tell again under Counts who went off, and when.")
         if result.error:
             news.append(f"Please note: {result.error}")
         if news:
@@ -885,6 +962,10 @@ class MainWindow(QMainWindow):
     def _progressed(self, done, total):
         if not self.work or self.work.stopping:
             return
+        if isinstance(self.work, Analyse) and done >= total > 0:
+            self.progress.setRange(0, 0)
+            self.doing.setText("Everything is read. Now working out who is who and what each player ran: a few minutes for a whole match")
+            return
         self.progress.setRange(0, 1000)
         share = min(done / total, 1) if total else 0
         self.progress.setValue(round(share * 1000))
@@ -902,7 +983,8 @@ class MainWindow(QMainWindow):
         if self.work:
             self.work.stopping = True
             self.stop_button.setEnabled(False)
-            self.doing.setText("Stopping")
+            self.doing.setText("Stopping. What was found so far is put in order first, which can take a few minutes."
+                               if isinstance(self.work, Analyse) else "Stopping")
 
     def _work_failed(self, text):
         if not self.work:                        # the window was closed meanwhile
@@ -919,6 +1001,8 @@ class MainWindow(QMainWindow):
                       "Try on the processor", again)
         elif isinstance(self.work, Analyse):
             self.tell(f"The analysis failed: {text}. Your answers are safe.")
+        elif isinstance(self.work, WentOff):
+            self.tell("He does not play at that minute, so nothing was changed. The minute is that of the video, not of the match.")
         else:
             self.tell(f"The training could not be done: {text}")
 

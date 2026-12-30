@@ -235,6 +235,37 @@ def test_named_players_stay_named_but_their_old_guesses_do_not_stay(project, vid
     assert shown() == [(8.1, "carry", "10"), (12, "pass", "10")]
 
 
+def test_the_new_analysis_is_told_which_names_went_over(project, video):
+    project.add_events(video, [candidate(t, team="A", player=p) for t, p in ((2, "A-7"), (6, "A-7"), (9, "A-3"))])
+    for e in project.events(video)[:2]:
+        project.set_player(e["id"], "Salem")
+    again = [candidate(t, team="A", player=p) for t, p in ((2, "A-1"), (6, "A-1"), (9, "A-7"))]
+    assert project.add_events(video, again) == {("A", "A-1"): "Salem"}
+    assert project.add_events(video, again) == {("A", "A-1"): "Salem"}
+
+
+def test_a_label_of_the_app_is_no_name_of_the_user(project, video):
+    """After "went off" the app gives "A-23" to the later moments. In another analysis that is somebody else."""
+    project.add_events(video, [candidate(2, team="A", player="A-7"), candidate(6, team="A", player="A-7")])
+    for e in project.events(video):
+        project.set_player(e["id"], "A-23")
+    assert project.add_events(video, [candidate(t, team="A", player="A-4") for t in (2, 6)]) == {}
+    assert [e["player"] for e in project.events(video)] == ["A-4", "A-4"]
+
+
+def test_an_answered_moment_gets_the_new_label_but_never_loses_a_name(project, video):
+    """"A-7" is another player after another analysis. What the user wrote stays."""
+    project.add_events(video, [candidate(t, team="A", player="A-7") for t in (10, 20, 30, 40, 50)])
+    a, b, c, d, e = project.events(video)
+    project.save_label(a["id"], video, a)
+    project.save_label(b["id"], video, dict(b, player="Salem"))
+    project.save_label(c["id"], video, dict(c, team="B"))
+    project.save_label(d["id"], video, dict(d, player=None))
+    project.save_label(e["id"], video, e)
+    project.add_events(video, [candidate(t, team="A", player="A-2") for t in (10, 20, 30, 40)])
+    assert [x["player"] for x in project.events(video)] == ["A-2", "Salem", "A-7", None, "A-7"]
+
+
 def test_one_moment_that_moved_to_another_player_does_not_rename_that_player(project, video):
     def found(time_s, player):
         return candidate(time_s, team="A", player=player)

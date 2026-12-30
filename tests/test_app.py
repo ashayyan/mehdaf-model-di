@@ -24,7 +24,7 @@ from PySide6.QtGui import QColor, QImage, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from onball.app import look, main_window, train_view, workers
+from onball.app import look, main_window, stats_view, train_view, workers
 from onball.app.main_window import MainWindow
 from onball.app.pitch_map import GRASS, Field
 from onball.app.strip import Picture
@@ -33,7 +33,10 @@ from onball.project import Project
 from onball.schema import FPS, new_event
 from onball.shown import Seen, Shown
 
+from onball.squad import Squad
+
 from test_shown import camera, film, image
+from test_squad import again, match, there
 
 ROOT = Path(__file__).parents[1]
 CTRL, SHIFT = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier
@@ -516,7 +519,7 @@ def test_missing_models_are_explained(ready):
 def slow_engine(monkeypatch):
     """Stands in for the engine: finds one pass and works until it is stopped or told to finish."""
     control = types.SimpleNamespace(started=threading.Event(), finish=threading.Event(), done_s=4.0,
-                                    events=[guess("pass", 1.0)], error=None, pitch=None, running={}, shown=None, shirts={},
+                                    events=[guess("pass", 1.0)], error=None, pitch=None, running={}, shown=None, squad=None, shirts={},
                                     devices=dict.fromkeys(("locator", "encoder", "temporal"), "cpu"))
 
     def analyse(path, models, device, on_progress, cancelled, cache):
@@ -528,7 +531,7 @@ def slow_engine(monkeypatch):
             raise control.error
         result = Analysis(control.events, control.done_s, control.error, control.devices["locator"], 1.0)
         result.devices, result.pitch, result.running = control.devices, control.pitch, control.running
-        result.shown, result.shirts = control.shown, control.shirts
+        result.shown, result.squad, result.shirts = control.shown, control.squad, control.shirts
         return result
     monkeypatch.setattr(workers, "analyse", analyse)
     monkeypatch.setattr(main_window, "missing_models", lambda folder: [])
@@ -1211,6 +1214,215 @@ def test_players_can_be_renamed_together(ready):
     assert [e["player"] for e in ready.project.events(ready.video)] == ["A-1", "A-1", "A-9", None]
 
 
+@pytest.fixture(scope="module")
+def sheet():
+    """Twelve players for six minutes, one half each side of the third."""
+    who, _ = match()
+    men = {i: there(*((0, 2250) if i % 2 else (2250, 4500)), "AB"[i // 6], 1 + (i % 2 == 0)) for i in range(12)}
+    return who, men, Squad.of(who, men)
+
+
+@pytest.fixture
+def played(ready, sheet):
+    """The match with a table of what everybody ran. A-1 also has three actions, A-4 one."""
+    who, _, squad = sheet
+    who.save(ready._who_file(ready.video))
+    squad.save(ready._squad_file(ready.video))
+    ready.project.add_events(ready.video, [guess("pass", t, team="A", player=p)
+                                           for t, p in ((2, "A-1"), (5, "A-1"), (9, "A-1"), (11, "A-4"))])
+    ready._show_match()
+    ready.tabs.setCurrentWidget(ready.stats)
+    ready.stats.view.setCurrentIndex(1)
+    return ready
+
+
+def cells(table):
+    """{player: [the other cells]} as they are shown."""
+    return {table.item(r, 0).text(): [table.item(r, c).text() for c in range(1, table.columnCount())]
+            for r in range(table.rowCount())}
+
+
+def pick(window, *players):
+    table = window.stats.players
+    table.clearSelection()
+    for r in range(table.rowCount()):
+        if table.item(r, 0).text() in players:
+            for c in range(table.columnCount()):
+                table.item(r, c).setSelected(True)
+
+
+def test_the_counts_show_what_every_player_ran(played, sheet):
+    shown, rows = cells(played.stats.players), sheet[2].rows()
+    assert len(shown) == 12 and played.stats.players.horizontalHeaderItem(3).text() == "km"
+    row = next(r for r in rows if r["label"] == "A-1")
+    assert shown["A-1"][:3] == ["Team A", "3", f"{row['metres'] / 1000:.1f}"]
+    order = [float(played.stats.players.item(r, 3).text()) for r in range(12)]
+    assert order == sorted(order, reverse=True)
+    played.stats.view.setCurrentIndex(0)
+    assert played.stats.players.horizontalHeaderItem(2).text() == "Passes" and cells(played.stats.players)["A-1"][1] == "3"
+
+
+def test_who_has_no_kilometres_stands_last(played, sheet):
+    who, men, _ = sheet
+    keeper = Squad.of(who, {i: dict(m, keeper=i == 1) for i, m in men.items()})
+    keeper.save(played._squad_file(played.video))
+    played._show_match()
+    table = played.stats.players
+    assert cells(table)["A-1"][2:5] == ["–"] * 3 and table.item(11, 0).text() == "A-1"
+    table.sortByColumn(3, Qt.SortOrder.AscendingOrder)
+    assert table.item(0, 0).text() == "A-1"
+
+
+def test_a_name_reaches_the_actions_and_the_kilometres_and_can_be_undone(played):
+    pick(played, "A-1", "A-4")                             # one in each half
+    assert played.stats.name_button.isEnabled() and not played.stats.off_button.isEnabled()
+    played.rename_players([("A", "A-1"), ("A", "A-4")], "Salem")
+    assert cells(played.stats.players)["Salem"][1] == "6" and "A-1" not in cells(played.stats.players)
+    assert {e["player"] for e in played.project.events(played.video)} == {"Salem"}
+    assert Squad.load(played._squad_file(played.video), played.view.who).rows() == played.squad.rows()
+    assert not played.banner.isVisible()
+    played.undo()
+    assert cells(played.stats.players)["A-1"][1] == "3" and "Salem" not in cells(played.stats.players)
+    assert {e["player"] for e in played.project.events(played.video)} == {"A-1", "A-4"}
+
+
+def test_a_player_without_actions_can_be_named_too(played):
+    played.rename_players([("A", "A-2")], "7")
+    assert "7" in cells(played.stats.players)
+    played.undo()
+    assert "7" not in cells(played.stats.players)
+
+
+def test_two_who_play_at_the_same_time_with_one_name_are_told(played):
+    played.rename_players([("A", "A-1"), ("A", "A-2")], "7")
+    assert played.banner.isVisible() and "same time" in played.banner.text()
+
+
+def test_who_went_off_ends_there(played, monkeypatch):
+    asked = []
+    monkeypatch.setattr(stats_view.QInputDialog, "getText", lambda *a, **k: asked.append(k["text"]) or ("0:06", True))
+    pick(played, "A-1")
+    assert played.stats.off_button.isEnabled() and played.stats.find_button.isEnabled()
+    played.stats.off_button.click()
+    wait(lambda: played.work is None)
+    assert asked == ["0:02"]                               # the time on screen
+    shown = cells(played.stats.players)
+    assert "A-13" not in shown and shown["A-7"][1] == "3" and shown["A-1"][1] == "0"
+    events = played.project.events(played.video)
+    assert [e["player"] for e in events] == ["A-1", "A-1", "A-7", "A-4"]
+    played.undo()
+    assert cells(played.stats.players)["A-1"][1] == "3" and "A-7" not in cells(played.stats.players)
+    assert [e["player"] for e in played.project.events(played.video)] == ["A-1"] * 3 + ["A-4"]
+
+
+@pytest.mark.parametrize("text, said", [("", None), ("abc", "minute"), ("3:75", "minute"), ("5", "does not play"), ("0", "does not play")])
+def test_a_minute_at_which_nobody_can_go_off(played, monkeypatch, text, said):
+    monkeypatch.setattr(stats_view.QInputDialog, "getText", lambda *a, **k: (text, True))
+    before = cells(played.stats.players)
+    pick(played, "A-1")
+    played.stats.off_button.click()
+    wait(lambda: played.work is None)
+    assert cells(played.stats.players) == before and played.banner.isVisible() == bool(said)
+    assert not said or said in played.banner.text()
+
+
+@pytest.mark.parametrize("text, seconds", [("63", 3780), ("63:20", 3800), (" 1:03:20 ", 3800), ("٦٣", 3780), ("0:06", 6),
+                                           ("", None), ("x", None), ("-3", None), ("3:60", None), ("1.5", None), ("1:2:3:4", None)])
+def test_reading_a_minute(text, seconds):
+    assert stats_view.seconds(text) == seconds
+
+
+def test_a_player_is_shown_in_the_video(played):
+    pick(played, "B-1")
+    played.stats.find_button.click()
+    assert played.tabs.currentWidget() is played.check and played.view.who_button.isChecked()
+    image = played.squad.best_view(played.view.who, "B", "B-1")
+    assert played.view.number == image and played.view.sought == ("B", "B-1")
+    seen = played.view.picture.people
+    assert seen.labels == played.squad.labels(image, seen.names) and "B-1" in seen.labels
+    played._select(0)
+    assert played.view.sought is None
+
+
+def test_a_match_analysed_before_there_were_names_says_so(named):
+    named.tabs.setCurrentWidget(named.stats)
+    named.stats.view.setCurrentIndex(1)
+    assert named.stats.players.rowCount() == 0 and "Analyse again" in named.stats.why.text() and named.stats.why.isVisible()
+    assert not named.stats.off_button.isEnabled()
+    named.stats.view.setCurrentIndex(0)
+    assert not named.stats.why.isVisible()
+
+
+def test_an_analysis_brings_the_players_and_keeps_what_the_user_said(played, slow_engine, sheet):
+    who, men, squad = sheet
+    played.rename_players([("A", "A-1")], "Salem")
+    slow_engine.events = [guess("pass", t, team="A", player=p) for t, p in ((2, "A-1"), (5, "A-1"), (11, "A-4"))]
+    slow_engine.shown, slow_engine.squad = again(who, who.name), Squad.of(who, men)
+    played.start_analysis()
+    slow_engine.finish.set()
+    wait(lambda: played.work is None)
+    assert "Salem" in cells(played.stats.players) and "A-1" not in cells(played.stats.players)
+    assert [e["player"] for e in played.project.events(played.video)] == ["Salem", "Salem", "A-4"]
+    played.undo()                                          # what was undone before the analysis is about other names
+    assert "Salem" in cells(played.stats.players)
+
+
+def test_a_new_analysis_says_when_who_went_off_is_lost(played, slow_engine, sheet):
+    who, men, _ = sheet
+    played.player_went_off("A", "A-1", 6)
+    wait(lambda: played.work is None)
+    other = again(who, (who.name + 2) % 12)
+    slow_engine.events, slow_engine.shown = [], other
+    slow_engine.squad = Squad.of(other, {(i + 2) % 12: dict(m, team="AB"[(i + 2) % 12 // 6]) for i, m in men.items()})
+    slow_engine.done_s = 12.0
+    played.start_analysis()
+    slow_engine.finish.set()
+    wait(lambda: played.work is None)
+    assert "went off" in played.banner.text() and played.banner.isVisible()
+
+
+def test_names_given_to_actions_before_there_were_players_reach_the_table(ready, slow_engine, sheet):
+    who, men, squad = sheet
+    ready.project.add_events(ready.video, [guess("pass", t, team="A", player="A-9") for t in (2, 5)])
+    ready.rename_players([("A", "A-9")], "Salem")
+    slow_engine.events = [guess("pass", t, team="A", player="A-1") for t in (2, 5)]
+    slow_engine.shown, slow_engine.squad = who, squad
+    ready.start_analysis()
+    slow_engine.finish.set()
+    wait(lambda: ready.work is None)
+    assert "Salem" in {r["label"] for r in ready.squad.rows()}
+
+
+def test_players_go_when_an_analysis_knows_none(played, slow_engine):
+    slow_engine.done_s = 400.0
+    played.start_analysis()
+    slow_engine.finish.set()
+    wait(lambda: played.work is None)
+    assert played.squad is None and not played._squad_file(played.video).exists()
+
+
+def test_when_all_is_read_the_app_says_what_it_does_now(ready, slow_engine):
+    ready.start_analysis()
+    wait(lambda: "Finding moments" in ready.doing.text())
+    ready._progressed(12.0, 12.0)
+    assert "who is who" in ready.doing.text() and ready.progress.maximum() == 0
+    slow_engine.finish.set()
+    wait(lambda: ready.work is None)
+
+
+def test_the_labels_are_drawn_at_the_boxes(app):
+    seen = film([camera()], image((100, 150, "player", 0))).at(0)
+    pictures = []
+    for labels, sought in (([], None), (["A-7"], None), (["A-7"], ("A", "A-7"))):
+        picture = Picture()
+        picture.resize(640, 360)
+        picture.colours, seen.labels, picture.sought = SHIRTS, labels, sought
+        picture.show_image(QImage(640, 360, QImage.Format.Format_RGB32), people=seen)
+        pictures.append(picture.grab().toImage())
+    assert pictures[0] != pictures[1] != pictures[2]
+    assert away(pictures[2], 92, 118, look.ACCENT) < 60 < away(pictures[1], 92, 118, look.ACCENT)
+
+
 def test_training_without_the_add_on_says_how_to_get_it(ready, monkeypatch):
     monkeypatch.setitem(sys.modules, "onball.train", None)
     ready.tabs.setCurrentWidget(ready.training)
@@ -1448,6 +1660,7 @@ def test_self_test_runs_everything(tmp_path):
     assert r.returncode == 0, r.stderr
     assert answer["ok"] and answer["picture"] and answer["device"] == "cpu"
     assert answer["analysed_s"] == pytest.approx(5, abs=0.1)
+    assert answer["players"] == 22                         # nobody plays in the clip, so this is tried apart
 
 
 def test_self_test_without_models_fails_clearly(tmp_path):

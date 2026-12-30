@@ -15,6 +15,7 @@ from onball.engine import analyse, holder
 from onball.locate import decode
 from onball.schema import FPS
 from onball.shown import Shown
+from onball.squad import Squad
 from onball.video import VideoReader
 
 PROJECT = "labels.db"
@@ -189,6 +190,8 @@ class Analyse(Work):
         self.note = note                         # where the choice of an automatic device is remembered
         self.project, self.video, self.path, self.models = project, video, path, models
         self.device, self.cache, self.who, self.reached_s = device, cache, who, reached_s
+        self.squad = who.with_suffix(".json")    # the players by name
+        self.storing = self.lost = False         # storing: what the user says of a player now would come too late
 
     def work(self):
         result = analyse(self.path, self.models, self.device, on_progress=self.progress.emit,
@@ -198,23 +201,52 @@ class Analyse(Work):
         named_s = len(Shown.load(self.who) or ()) / FPS          # reached_s is not known if the window was closed meanwhile
         keep = not (self.stopping or result.error) or result.done_s >= max([self.reached_s, named_s, *waiting])
         if keep:
-            self.project.add_events(self.video, result.events)
+            self.storing = True
+            self._keep_names(result)
             self._store_who(result)
         self.ready.emit(result, keep, team_colours(result.shirts))
 
+    def _keep_names(self, result):
+        """Store the moments, and give the players the names that the user gave them after an earlier analysis."""
+        new = result.squad
+        if new:
+            before = Shown.load(self.who)
+            old = Squad.load(self.squad, before)
+            result.squad = new.carry(result.shown, old, before)
+            new.relabel(result.events, result.squad)
+            self.lost = bool(old and old.changed and not result.squad.changed)
+        given = self.project.add_events(self.video, result.events)
+        if new:
+            result.squad = result.squad.with_names(given)
+
     def _store_who(self, result):
         """Store who is who. If that fails the moments stay; what an earlier analysis said goes in any case."""
+        kept = []
         try:
-            if result.shown:
-                result.shown.save(self.who)
-                return
+            for what, file in ((result.shown, self.who), (result.squad, self.squad)):
+                if what:
+                    what.save(file)
+                    kept.append(file)
         except OSError as e:
             problem = f"who is who could not be stored ({e.strerror or e}). Analyse again when there is room on the disk."
             result.error = f"{result.error}; {problem}" if result.error else problem
-        try:
-            self.who.unlink(missing_ok=True)
-        except OSError:                          # in use
-            pass
+        for file in {self.who, self.squad} - {*kept}:
+            try:
+                file.unlink(missing_ok=True)
+            except OSError:                      # in use
+                pass
+
+
+class WentOff(Work):
+    """Works out what a player ran until he went off, and what the one ran who came in for him."""
+    ready = Signal(object, str)                  # the new Squad, the label of who came in
+
+    def __init__(self, squad, who, team, player, image):
+        super().__init__()
+        self.squad, self.who, self.team, self.player, self.image = squad, who, team, player, image
+
+    def work(self):
+        self.ready.emit(*self.squad.went_off(self.who, self.team, self.player, self.image))
 
 
 def team_colours(shirts):
