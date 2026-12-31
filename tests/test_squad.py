@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from onball.running import each
+from onball.running import each, shown as shown_of
 from onball.schema import FPS
 from onball.shown import Shown
 from onball.squad import Squad, told
@@ -284,3 +284,75 @@ def test_short_ways_have_two_decimals():
     row = dict(metres=403.0, off=35.0, minutes=5.1, seen=4.0, top_speed=20.9, fast_runs=2, sprints=0)
     assert dict(told(row))["km"] == 0.4 and dict(told(row))["km may be off by"] == 0.04
     assert dict(told(dict(row, metres=5230.0, minutes=45, off=380.0)))["km may be off by"] == 0.38
+
+
+# ---- when the match was played
+
+def slow_then_fast():
+    """Twelve players who stroll for five minutes, play for ten, stroll through a break of five, and play ten more."""
+    pace = np.r_[tuple(np.full(round(m * 60 * FPS), v) for m, v in ((5, 3.0), (10, 9.0), (5, 3.0), (10, 9.0)))]
+    angle = np.cumsum(pace) / 3.6 / FPS / 20
+    circle = 20 * np.c_[np.cos(angle), np.sin(angle)]
+    images, cameras, who = film({i: (i // 6, "player", circle + (4 * i - 22, 0)) for i in range(12)})
+    shown = Shown.of(images, who, cameras, [ids for ids, _ in images])
+    return shown, {i: there(0, len(images), "AB"[i // 6]) for i in range(12)}
+
+
+PLAY = (3750, 11250), (15000, 22500)
+
+
+@pytest.fixture(scope="module")
+def strolled():
+    who, men = slow_then_fast()
+    return who, Squad.of(who, men)
+
+
+def test_only_the_match_counts_once_its_times_are_known(strolled):
+    who, squad = strolled
+    assert squad.play == () and squad.rows()[0]["minutes"] == pytest.approx(30)
+    new = squad.during(who, PLAY)
+    assert new.play == PLAY and squad.play == ()
+    for row in new.rows():
+        assert row["minutes"] == pytest.approx(20, abs=0.05) and row["metres"] == pytest.approx(3000, rel=0.02)
+    assert len(new.rows()) == 12 and new.during(who, ()).rows() == squad.rows()
+
+
+def test_the_teams_ran_what_their_players_did_in_the_match(strolled):
+    who, squad = strolled
+    assert squad.teams() is None                           # what the engine measured of the team counts
+    teams = squad.during(who, PLAY).teams()
+    assert set(teams) == {"A", "B"} and teams["A"]["minutes"] == pytest.approx(120, rel=0.01)
+    told_of_it = dict(shown_of(teams["A"]))
+    assert told_of_it["km per player in 90 minutes"] == pytest.approx(13.5, abs=0.2)
+    assert told_of_it["players followed at a time"] == pytest.approx(6, abs=0.1)
+
+
+def test_the_times_of_the_match_stay(strolled, tmp_path):
+    who, squad = strolled
+    new = squad.during(who, PLAY)
+    new.save(tmp_path / "who.json")
+    assert Squad.load(tmp_path / "who.json", who).play == PLAY
+    assert new.named([("A", "A-1")], "7").play == PLAY and new.with_names({("A", "A-1"): "7"}).play == PLAY
+    off, label = new.went_off(who, "A", "A-1", 7500)
+    rows = {r["label"]: r for r in off.rows()}
+    assert off.play == PLAY and rows["A-1"]["minutes"] == pytest.approx(5, abs=0.05)
+    assert rows[label]["minutes"] == pytest.approx(15, abs=0.05)
+
+
+@pytest.mark.parametrize("other_names", [False, True])
+def test_a_new_analysis_keeps_the_times_of_the_match(strolled, other_names):
+    who, squad = strolled
+    old = squad.during(who, PLAY)
+    now = again(who, (who.name + 5) if other_names else who.name)
+    men = {i + 5 * other_names: there(0, len(who), "AB"[i // 6]) for i in range(12)}
+    new = Squad.of(now, men).carry(now, old, who)
+    assert new.play == PLAY and all(r["minutes"] == pytest.approx(20, abs=0.05) for r in new.rows())
+
+
+def test_a_file_from_before_there_were_match_times(strolled, tmp_path):
+    who, squad = strolled
+    squad.save(tmp_path / "who.json")
+    kept = json.loads((tmp_path / "who.json").read_text("utf-8"))
+    kept.pop("play")
+    (tmp_path / "who.json").write_text(json.dumps(kept), "utf-8")
+    assert Squad.load(tmp_path / "who.json", who).play == ()

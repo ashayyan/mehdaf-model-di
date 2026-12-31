@@ -217,12 +217,14 @@ sprints (with 1 second over 25). For a match that an earlier version analysed, p
 
 **What each player ran** is under **Running**: minutes, kilometres and by how much they may be off, kilometres in 90 minutes, top
 speed, fast runs and sprints, and for how much of the time the player was in view. The app gives everybody a name such as `A-7`. It
-cannot read shirt numbers, so three things are yours:
+cannot read shirt numbers or tell when play starts and stops, so four things are yours:
 
-1. Select a player and press **Show in the video**: the app goes to a moment where the player is seen well, with the name in orange.
+1. For a whole match, press **Match times** first and enter when each half starts and ends in the video. Otherwise the warm-up and
+   the break can count as playing time. In two full matches this made the kilometres of the first half 12% and 22% too high.
+2. Select a player and press **Show in the video**: the app goes to a moment where the player is seen well, with the name in orange.
    Then press **Name the selected player**.
-2. A player has another name in each half. Give both the same name, and they become one line for the whole match.
-3. If somebody was replaced or sent off, select the player, press **Went off** and enter the minute of the video. From there on it is
+3. A player has another name in each half. Give both the same name, and they become one line for the whole match.
+4. If somebody was replaced or sent off, select the player, press **Went off** and enter the minute of the video. From there on it is
    another player with a new name. If that was wrong, press Ctrl+Z, or give both the same name.
 
 How good this is, tested once on two matches that had no part in making it (80 players, 25 minutes of each half, with those who went
@@ -237,6 +239,8 @@ off told to the app):
 - What a player ran while the camera looked elsewhere is an estimate, from the pace of the others at that moment. That is about half
   of the time, with a camera that follows the ball.
 - Goalkeepers are in view too seldom for kilometres, so there is a dash. So there is for players who were hardly in view.
+- In two full Saudi matches 69 of the 80 outfield places of the four halves had kilometres. For the others no name stayed long enough.
+  There are no true distances for these matches, so how exact the numbers are was not tested on them.
 - Fast runs and sprints are only those that were in view, so they are fewer than in reality.
 - About 5 of 6 times that the app sees a player it gives the right name, so a single action can be on the wrong player.
 

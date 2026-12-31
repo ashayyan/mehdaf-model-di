@@ -1867,3 +1867,96 @@ def test_a_training_that_cannot_be_compared_says_so_instead_of_giving_a_verdict(
     row = {"pass": dict(matched=3, truth=4, predicted=4)}
     view.show_result(row, row, "Left out, because the video was not found: a.mp4.")
     assert "3 of 4" in view.summary.text() and "a.mp4" in view.summary.text() and not view.table.isHidden()
+
+
+# ---- when the match was played
+
+def times(monkeypatch, *texts, ok=True):
+    """The user writes these texts in the fields for the times of the match, from top to bottom. Returns what they showed before."""
+    seen = []
+
+    def answer(dialog):
+        seen.append([f.text() for f in dialog.fields])
+        for field, text in zip(dialog.fields, texts):
+            field.setText(text)
+        if ok:
+            dialog.accept()
+        seen.append(dialog.problem.text())
+        return dialog.result()
+    monkeypatch.setattr(stats_view.MatchTimes, "exec", answer)
+    return seen
+
+
+def test_only_the_match_counts_after_its_times_are_told(played, monkeypatch):
+    seen = times(monkeypatch, "0:30", "2:30", "3:10", "5:40")
+    before = cells(played.stats.players)
+    assert before["A-1"][1] == "3" and not played.stats.times_button.isHidden()
+    played.stats.times_button.click()
+    wait(lambda: played.work is None)
+    shown = cells(played.stats.players)
+    assert seen[0] == [""] * 6 and shown["A-1"][1] == "2" and float(shown["A-1"][2]) < float(before["A-1"][2])
+    assert played.squad.play == ((375, 1875), (2375, 4250))
+    assert "0:30 to 2:30" in played.stats.counted.text() and "3:10 to 5:40" in played.stats.counted.text()
+    assert Squad.load(played._squad_file(played.video), played.view.who).play == played.squad.play
+    teams = {played.stats.teams.item(r, 0).text(): played.stats.teams.item(r, 1).text() for r in range(played.stats.teams.rowCount())}
+    assert teams["players followed at a time"] == str(round(played.squad.teams()["A"]["seen"], 1))
+    seen.clear()
+    played.stats.times_button.click()                      # they are there to be corrected
+    wait(lambda: played.work is None)
+    assert seen[0] == ["0:30", "2:30", "3:10", "5:40", "", ""]
+    played.undo()
+    assert cells(played.stats.players) == before and played.squad.play == ()
+
+
+def test_without_any_time_the_whole_film_counts_again(played, monkeypatch):
+    before = cells(played.stats.players)
+    played.set_match_times([(30, 150)])
+    wait(lambda: played.work is None)
+    times(monkeypatch, "", "", "", "")
+    played.stats.times_button.click()
+    wait(lambda: played.work is None)
+    assert played.squad.play == () and cells(played.stats.players) == before
+
+
+@pytest.mark.parametrize("texts, said", [
+    (("abc", "2:00"), "not a minute"), (("0:30", ""), "both"), (("2:00", "1:00"), "later"), (("0:30", "3:00", "2:00", "5:00"), "later"),
+    (("0:30", "2:00", "99", "120"), "longer")])
+def test_times_of_the_match_that_cannot_be(played, monkeypatch, texts, said):
+    seen = times(monkeypatch, *texts)
+    played.stats.times_button.click()
+    assert said in seen[1] and played.work is None and played.squad.play == ()
+
+
+def test_a_long_film_without_match_times_says_what_that_means(played, monkeypatch):
+    assert played.stats.counted.isHidden()                 # six minutes have no break
+    monkeypatch.setattr("onball.app.stats_view.HALF_S", 300)
+    played._refresh_tab()
+    assert "break" in played.stats.counted.text() and not played.stats.counted.isHidden()
+    played.set_match_times([(0, 360)])
+    wait(lambda: played.work is None)
+    assert "break" not in played.stats.counted.text()
+    played.stats.view.setCurrentIndex(0)
+    assert played.stats.counted.isHidden() and played.stats.times_button.isHidden()
+
+
+def test_match_times_that_were_not_stored_are_not_shown(played, monkeypatch):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(Squad, "save", full)
+    before = cells(played.stats.players)
+    played.set_match_times([(30, 150)])
+    wait(lambda: played.work is None)
+    assert "NOT saved" in played.banner.text() and cells(played.stats.players) == before and not played.undos
+
+
+def test_a_match_without_players_has_no_times_to_tell(ready):
+    ready.tabs.setCurrentWidget(ready.stats)
+    ready.stats.view.setCurrentIndex(1)
+    assert not ready.stats.times_button.isEnabled()
+
+
+def test_match_times_told_too_late_change_nothing(played):
+    """An analysis that did not see the pitch was stored while the user wrote them."""
+    played.squad = None
+    played.set_match_times([(30, 150)])
+    assert played.work is None and played.banner.isVisible()

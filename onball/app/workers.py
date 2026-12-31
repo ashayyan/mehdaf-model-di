@@ -281,6 +281,18 @@ class WentOff(Work):
         self.ready.emit(*self.squad.went_off(self.who, self.team, self.player, self.image))
 
 
+class Played(Work):
+    """Works out what everybody ran in the match alone."""
+    ready = Signal(object)                       # the new Squad
+
+    def __init__(self, squad, who, play):
+        super().__init__()
+        self.squad, self.who, self.play = squad, who, play
+
+    def work(self):
+        self.ready.emit(self.squad.during(self.who, self.play))
+
+
 def team_colours(shirts):
     """{team: "#rrggbb"} for the Lab colours of an analysis. Two that look alike become lighter and darker."""
     lab = {team: np.multiply(shirt, (1, VIVID, VIVID)) for team, shirt in shirts.items()}
