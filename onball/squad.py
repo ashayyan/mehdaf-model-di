@@ -27,10 +27,12 @@ FREE = 0.1                     # no more than this part of him may be covered th
 class Squad:
     """men: {name: what names.name() says of him, his label, and what he ran}. A change gives a new Squad.
 
-    was: the name that his boxes have in the Shown. It is another one if somebody went off."""
+    was: the name that his boxes have in the Shown. It is another one if somebody went off.
+    play: ((first image, end), ...) of the times in which the match was played, or () if the user did not tell them. Without them
+    the players who warm up, or stroll about in the break, may count as playing."""
 
-    def __init__(self, men, stamp):
-        self.men, self.stamp = men, stamp
+    def __init__(self, men, stamp, play=()):
+        self.men, self.stamp, self.play = men, stamp, tuple((int(a), int(b)) for a, b in play)
 
     @classmethod
     def of(cls, who, men):
@@ -71,10 +73,29 @@ class Squad:
             rows.append(row)
         return sorted(rows, key=lambda row: row["team"])
 
+    def during(self, who, play):
+        """The same, but only these times of the film are the match: ((first image, end), ...), or () for all of it."""
+        return Squad(_with_numbers(who, self.men, play), self.stamp, play)
+
+    def teams(self):
+        """What each team ran in the match, as from running.running() but of the players with a name; None if its times are not known."""
+        if not self.play:
+            return None
+        teams, long = {}, sum(b - a for a, b in self.play) / FPS / 60
+        for man in self.men.values():
+            if man.get("seen"):
+                row = teams.setdefault(man["team"], dict(minutes=0.0, metres=0.0, seen=0.0, top_speed=0.0, fast_runs=0, sprints=0))
+                for key, his in (("minutes", "seen"), ("metres", "metres_seen"), ("fast_runs", "fast_runs"), ("sprints", "sprints")):
+                    row[key] += man[his]
+                row["top_speed"] = max(row["top_speed"], man["top_speed"])
+        for row in teams.values():
+            row["seen"] = row["minutes"] / long
+        return dict(sorted(teams.items()))
+
     def named(self, players, label):
         """The same, but all these (team, label) are called `label`."""
         men = {i: dict(m, label=label) if (m["team"], m["label"]) in players else m for i, m in self.men.items()}
-        return Squad(men, self.stamp)
+        return Squad(men, self.stamp, self.play)
 
     def with_names(self, given):
         """The same with names that the user gave to actions: {(team, label): name}. Two who play at the same time are never one:
@@ -107,7 +128,7 @@ class Squad:
             later.append(max(men))
         for i in later:
             men[i] = dict(men[i], label=f"{team}-{k}")
-        return Squad(_with_numbers(who, men), self.stamp), f"{team}-{k}"
+        return Squad(_with_numbers(who, men, self.play), self.stamp, self.play), f"{team}-{k}"
 
     def carry(self, who, old, before):
         """This squad of a new analysis with what the user said about an earlier one: `old`, or None, and `before`, its Shown.
@@ -118,7 +139,7 @@ class Squad:
         if old is None:
             return self
         if old.stamp == self.stamp:
-            return Squad(_with_numbers(who, old.men), self.stamp)
+            return Squad(_with_numbers(who, old.men, old.play), self.stamp, old.play)
         rows, at = _same_boxes(who, before)
         was, names = _names(before, old.men)[at], who.name[rows]
         votes = []
@@ -139,7 +160,8 @@ class Squad:
             label = men[others[0]]["label"] if others else men[i]["label"] if automatic(key[1]) else key[1]
             men[i] = dict(men[i], label=label)
             others.append(i)
-        return Squad(men, self.stamp)
+        new = Squad(men, self.stamp)
+        return new.during(who, old.play) if old.play else new
 
     def now_called(self, who, old, before):
         """A function that tells how this squad calls the player whom an earlier one, `old` with its Shown `before`, called `player`:
@@ -196,7 +218,7 @@ class Squad:
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_name(path.name + ".part")
         try:
-            part.write_text(json.dumps(dict(layout=LAYOUT, stamp=self.stamp,
+            part.write_text(json.dumps(dict(layout=LAYOUT, stamp=self.stamp, play=self.play,
                                             men=[dict(m, name=i) for i, m in self.men.items()]), ensure_ascii=False), "utf-8")
             os.replace(part, path)
         except BaseException:
@@ -211,7 +233,7 @@ class Squad:
             if kept["layout"] != LAYOUT or kept["stamp"] != _stamp(who):
                 return None
             men = {m.pop("name"): dict(m, there=tuple(m["there"])) for m in kept["men"]}
-            return cls(men, kept["stamp"]) if all(KEPT <= set(m) for m in men.values()) else None
+            return cls(men, kept["stamp"], kept.get("play", ())) if all(KEPT <= set(m) for m in men.values()) else None
         except Exception:                      # half a file can raise anything
             return None
 
@@ -263,8 +285,12 @@ def _names(who, men):
     return out
 
 
-def _with_numbers(who, men):
-    """The same men with what each of them ran."""
-    ran = each(Shown(who.count, who.pitch, who.box, who.role, who.team, who.place, _names(who, men)), men)
+def _with_numbers(who, men, play=()):
+    """The same men with what each of them ran. Outside the times of the match nobody is of a team, so the game is not on."""
+    team = who.team
+    if len(play):
+        image = np.repeat(np.arange(len(who)), who.count)
+        team = np.where(np.any([(a <= image) & (image < b) for a, b in play], 0), team, -1).astype(team.dtype)
+    ran = each(Shown(who.count, who.pitch, who.box, who.role, team, who.place, _names(who, men)), men)
     bare = {i: {k: v for k, v in m.items() if k in KEPT} for i, m in men.items()}
     return {i: {**m, **ran.get(i, {})} for i, m in bare.items()}

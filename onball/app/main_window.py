@@ -25,7 +25,7 @@ from .pitch_map import PitchMap
 from .stats_view import StatsView, table
 from .strip import MomentView
 from .train_view import TrainView
-from .workers import PROJECT, Analyse, Pictures, Train, WentOff, missing_models, models_folder
+from .workers import PROJECT, Analyse, Pictures, Played, Train, WentOff, missing_models, models_folder
 
 VIDEOS = "Videos (*.mp4 *.mkv *.mov *.avi *.ts *.m2ts *.mts *.webm *.flv *.wmv *.m4v *.mpg);;All files (*)"
 # What the list shows: text, status of the events, least sure first.
@@ -187,6 +187,7 @@ class MainWindow(QMainWindow):
         self.stats.problem.connect(self.tell)
         self.stats.went_off.connect(self.player_went_off)
         self.stats.find.connect(self.show_player)
+        self.stats.match_times.connect(self.set_match_times)
         self.training.start.connect(lambda: self.start_training())
         self.training.start_full.connect(lambda: self.start_training(full=True))
         self.training.use_new.connect(lambda: self._use_models(self.trained))
@@ -789,13 +790,13 @@ class MainWindow(QMainWindow):
         self.squad = self.view.squad = squad
 
     def _late(self):
-        """True, with a message, while a new analysis is being stored, or it is worked out who went off: that has already read what
-        the user said."""
+        """True, with a message, while a new analysis is being stored, or it is worked out what the players ran: that
+        has already read what the user said."""
         late = isinstance(self.work, Analyse) and self.work.video == self.video and self.work.storing
-        off = isinstance(self.work, WentOff) and self.work.squad is self.squad
+        off = isinstance(self.work, (WentOff, Played)) and self.work.squad is self.squad
         if late or off:
             self.tell("The analysis has just finished and is being stored. Try this again in a moment." if late else
-                      "The app is still working out who went off. Try this again in a moment.")
+                      "The app is still working out what the players ran. Try this again in a moment.")
         return late or off
 
     def player_went_off(self, team, player, second):
@@ -821,6 +822,29 @@ class MainWindow(QMainWindow):
             self.tell(f"At {clock(second)[:-2]} {player} went off. " + (
                 f"Who came in is called {new} until you give another name." if seen else "Nobody was seen in that place after it."))
 
+    def set_match_times(self, spans):
+        """Only these times of the video, [(from, to)] in seconds, are the match. Without any all of it is."""
+        if self.work:
+            self.tell("Wait until the work below is done, or stop it.")
+            return
+        if not self.squad:
+            self.tell("The players of this match are not known any more, so the match times were not stored.")
+            return
+        play = tuple((round(a * FPS), round(b * FPS)) for a, b in spans)
+        if play == self.squad.play:
+            return
+        work = Played(self.squad, self.view.who, play)
+        work.ready.connect(self._played)
+        self._start(work, "Working out what the players ran in the match")
+
+    def _played(self, squad):
+        if not self.work or self.work.stopping:
+            return
+        if self.work.squad is not self.squad:
+            self.tell("Another match was opened, so the match times were not stored. Please say them again there.")
+            return
+        self._rename(squad, {})
+
     def show_player(self, team, player):
         """Show this player at a moment with a good view."""
         number = self.squad and self.squad.best_view(self.view.who, team, player)
@@ -833,12 +857,14 @@ class MainWindow(QMainWindow):
     def _refresh_tab(self):
         if self.tabs.currentWidget() is self.stats:
             events = [e for e in self.project.events(self.video) if e["status"] != "rejected"] if self.video else []
-            running = json.loads(self._kept("running") or "{}")
+            running = self.squad and self.squad.teams() or json.loads(self._kept("running") or "{}")
             why = self.view.why if self.view.who is None else \
                 "The pitch was not recognised in this video, so it is not known what the single players ran." if self.squad else \
                 "What the single players ran is not known yet for this match. Press Analyse again to see it."
             self.stats.show_events(events, self.names, self.path.parent if self.path else Path.home(), running,
-                                   self.squad.rows() if self.squad else [], why, self.view.time_s if self.view.clip else 0.0)
+                                   self.squad.rows() if self.squad else [], why, self.view.time_s if self.view.clip else 0.0,
+                                   [(a / FPS, b / FPS) for a, b in self.squad.play] if self.squad else [],
+                                   len(self.view.who) / FPS if self.view.who else 0.0)
         elif self.tabs.currentWidget() is self.training:
             videos = [v["id"] for v in self.project.videos()]
             answers = [len(self.project.events(v, "confirmed")) for v in videos]

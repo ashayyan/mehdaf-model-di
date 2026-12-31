@@ -78,3 +78,13 @@ two lay no name at all, on one only a third of its boxes. What limits this:
   checked action whose player only had a label gets the new label of the same box, or none.
 - If a new analysis can not be stored, the names wait beside it for the next one.
 - Where the pitch was never found there are no names. The actions then have the numbers of the first pass, as in version 1.
+
+## Match times (added after a look at two full matches)
+
+The halves of the tests had no warm-up and no break. In two full Saudi matches 7 to 10 people were still followed in the break, so
+it counted as play: the first halves had 68.6 and 34.8 minutes in place of 47.7 and 29.8, and the kilometres were 22% and 12% too high
+(second halves 6% and 2%). There is no true distance for these matches, so this says only what the extra minutes added.
+
+The user tells when play starts and ends (`Squad.play`). Outside of it nobody has a team when the numbers are worked out, so the
+measuring itself is the one that was tested. The numbers of the teams then come from the named players. A film of more than 50
+minutes without these times shows a warning. The app does not guess them: a threshold would have to be chosen on these same matches.
